@@ -94,6 +94,8 @@ public class CustomKeyboardApp extends InputMethodService
     @Override
     public void onDestroy() {
         super.onDestroy();
+        // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
+        stopService(new Intent(this, FloatingButtonService.class));
         // Desregistrar el receptor de CLIC
         if (buttonClickReceiver != null) {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(buttonClickReceiver);

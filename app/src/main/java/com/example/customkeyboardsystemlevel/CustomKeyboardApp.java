@@ -155,6 +155,7 @@ public class CustomKeyboardApp extends InputMethodService
                     InputConnection ic = getCurrentInputConnection();
                     if (ic != null) {
                         ic.commitText(textToWrite, 1);
+                        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
                     }
                 }
             }
@@ -185,6 +186,7 @@ public class CustomKeyboardApp extends InputMethodService
                     InputConnection ic = getCurrentInputConnection();
                     if (ic != null) {
                         ic.commitText(textToWrite, 1);
+                        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
                     }
                 }
             }

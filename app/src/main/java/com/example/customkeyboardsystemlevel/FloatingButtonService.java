@@ -18,6 +18,8 @@ import android.widget.LinearLayout;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.util.ArrayList;
 
 public class FloatingButtonService extends Service {
@@ -211,6 +213,7 @@ public class FloatingButtonService extends Service {
                         initialTouchY = event.getRawY();
                         startTime = System.currentTimeMillis();
                         isMoving = false; // Reiniciar la bandera
+                        EstadoPrueba.abajo(FloatingButtonService.this, itemNumber, state.name()); // señal de pruebas (SUG-37)
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         // Solo permitimos el *arrastre de la vista* si el estado es EDITING.
@@ -234,6 +237,7 @@ public class FloatingButtonService extends Service {
                             if (Math.abs(event.getRawX() - initialTouchX) > MAX_MOVE_TOLERANCE || 
                                 Math.abs(event.getRawY() - initialTouchY) > MAX_MOVE_TOLERANCE) {
                                 isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
+                                EstadoPrueba.mueve(calculateSwipeDirection(event.getRawX() - initialTouchX, event.getRawY() - initialTouchY).name()); // señal de pruebas (SUG-37)
                             }
                             // No se actualiza la posición de la vista en modo WORKING para impedir el arrastre.
                             return true; 
@@ -254,6 +258,7 @@ public class FloatingButtonService extends Service {
                                 Math.abs(deltaY) < MAX_MOVE_TOLERANCE) {
                                 
                                 // Si es un click, llamamos a la acción de la CustomView.
+                                EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
                                 if (viewToDrag instanceof StatefulButtonView) {
                                     ((StatefulButtonView) viewToDrag).performClickAction();
                                 }
@@ -269,6 +274,7 @@ public class FloatingButtonService extends Service {
                                     
                                     // Calcular la dirección
                                     StatefulButtonView.Direction direction = calculateSwipeDirection(deltaX, deltaY);
+                                    EstadoPrueba.suelta(direction == StatefulButtonView.Direction.NONE ? "ninguno" : "deslizamiento:" + direction.name()); // señal de pruebas (SUG-37)
                                     
                                     if (viewToDrag instanceof StatefulButtonView) {
                                         ((StatefulButtonView) viewToDrag).performSwipeAction(direction);
@@ -278,6 +284,7 @@ public class FloatingButtonService extends Service {
                             }
                             
                             // Si llegó hasta aquí, fue un movimiento que no calificó ni como click ni como swipe.
+                            EstadoPrueba.suelta("ninguno"); // señal de pruebas (SUG-37)
                             return true;
 
                         } else if (state == StatefulButtonView.State.EDITING) {
@@ -288,6 +295,7 @@ public class FloatingButtonService extends Service {
                                 Math.abs(deltaY) < MAX_MOVE_TOLERANCE) {
                                 
                                 // Si es un click, llamamos a la acción de la CustomView.
+                                EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
                                 if (viewToDrag instanceof StatefulButtonView) {
                                     ((StatefulButtonView) viewToDrag).performClickAction();
                                 }
@@ -301,10 +309,17 @@ public class FloatingButtonService extends Service {
                                 editor.putInt(Y_POS_KEY_PREFIX + itemNumber, viewParams.y);
                                 editor.apply();
                                 // ************ FIN MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
+                                EstadoPrueba.suelta("arrastre"); // señal de pruebas (SUG-37)
+                            } else {
+                                EstadoPrueba.suelta("ninguno"); // señal de pruebas (SUG-37)
                             }
                             return true; // Consumir el evento (fue un arrastre o un click).
                         }
                         return false; 
+                    case MotionEvent.ACTION_CANCEL:
+                        // El sistema canceló el toque: solo se deja de estar presionada (señal de pruebas, SUG-37).
+                        EstadoPrueba.cancela();
+                        return false; // igual que antes: no se pide consumir el evento
                 }
                 return false;
             }
@@ -429,5 +444,15 @@ public class FloatingButtonService extends Service {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(textUpdateReceiver);
         }
         // ***************************************************************
+        EstadoPrueba.limpiar(); // señal de pruebas (SUG-37): al ocultarse el teclado no queda nada anotado
+    }
+
+    // Señal de pruebas (SUG-37): lo que responde `adb shell dumpsys activity service .../.FloatingButtonService`.
+    // Solo la puede pedir adb (dumpsys exige un permiso que las apps normales no tienen). Dice qué tecla se
+    // presiona y en qué dirección, nunca el texto de una tecla. Con el interruptor apagado dice solo activo=no.
+    @Override
+    protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        super.dump(fd, writer, args);
+        writer.println(EstadoPrueba.linea(this));
     }
 }

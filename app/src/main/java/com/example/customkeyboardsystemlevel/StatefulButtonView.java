@@ -8,7 +8,6 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.widget.Toast;
 import android.content.SharedPreferences; // Importación necesaria
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
@@ -103,8 +102,6 @@ public class StatefulButtonView extends FrameLayout {
         switch (currentState) {
             case WORKING:
                 // Acción para el estado "working" (Toque simple)
-                Toast.makeText(getContext(), "Botón (Working): " + buttonValue + " - ESCRITURA PRINCIPAL", Toast.LENGTH_SHORT).show();
-                
                 // *** MODIFICACIÓN CLAVE: Enviar Broadcast local al hacer clic (Toque simple) ***
                 Intent intent = new Intent(ACTION_BUTTON_CLICKED);
                 intent.putExtra(BUTTON_VALUE_KEY, buttonValue); // El valor del botón (el número de ítem)
@@ -113,7 +110,7 @@ public class StatefulButtonView extends FrameLayout {
                 break;
             case EDITING:
                 // Acción para el estado "editing"
-                Toast.makeText(getContext(), "Botón (Editing): " + buttonValue + " - CLICK (NO-MOVE)", Toast.LENGTH_SHORT).show();
+                // Tocar no hace nada en edición; el arrastre lo maneja otra parte.
                 
                 break;
         }
@@ -126,8 +123,6 @@ public class StatefulButtonView extends FrameLayout {
     public void performSwipeAction(Direction direction) {
         if (currentState == State.WORKING) {
             // Acción para el estado "working" (Deslizamiento)
-            Toast.makeText(getContext(), "Botón (Working): " + buttonValue + " - ESCRITURA SWIPE: " + direction.name(), Toast.LENGTH_SHORT).show();
-            
             // *** NUEVA MODIFICACIÓN CLAVE: Enviar Broadcast local al deslizar ***
             Intent intent = new Intent(ACTION_BUTTON_SWIPED);
             intent.putExtra(BUTTON_VALUE_KEY, buttonValue); // El valor del botón (el número de ítem)

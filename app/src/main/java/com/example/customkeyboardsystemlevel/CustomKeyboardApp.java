@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.inputmethodservice.InputMethodService;
 import android.inputmethodservice.Keyboard;
 import android.inputmethodservice.KeyboardView;
+import android.os.Build;
 import android.provider.Settings;
 import android.view.View;
 import android.view.inputmethod.InputConnection;
@@ -25,9 +26,11 @@ public class CustomKeyboardApp extends InputMethodService
     private static WeakReference<KeyActionListener> activeListenerRef;
 
     private final Map<String, String> keyTexts = new HashMap<>();
+    private final ArrayList<Integer> dataList = new ArrayList<>();
     private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private KeyActionListener keyActionListener;
+    private boolean floatingServiceRequested = false;
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -57,10 +60,14 @@ public class CustomKeyboardApp extends InputMethodService
 
         sharedPreferences = getSharedPreferences(MainActivity.SHARED_PREFS_NAME, MODE_PRIVATE);
         loadKeyTextsFromPrefs();
+        loadDataListFromPrefs();
 
         prefsListener = (prefs, key) -> {
             if (key == null) {
                 loadKeyTextsFromPrefs();
+                loadDataListFromPrefs();
+            } else if (MainActivity.DATA_LIST_KEY.equals(key)) {
+                loadDataListFromPrefs();
             } else if (key.startsWith(MyAdapter.TEXT_KEY_PREFIX)) {
                 String updated = prefs.getString(key, null);
                 if (updated != null) {
@@ -99,44 +106,24 @@ public class CustomKeyboardApp extends InputMethodService
     @Override
     public void onWindowShown() {
         super.onWindowShown();
-        if (Settings.canDrawOverlays(this)) {
-            // <<--- INICIO DE MODIFICACIÓN --->>
-            // 1. Lectura de SharedPreferences MOVIDA a MainActivity para centralizar la gestión de datos.
-            
-            // 2. Iniciar el servicio y pasarle la lista de datos inicial (se mantendrá
-            // la lógica de iniciar el servicio solo al mostrar la ventana).
-            // La lista real y las actualizaciones se gestionarán a través de un Broadcast.
-            
-            SharedPreferences prefs = getSharedPreferences(MainActivity.SHARED_PREFS_NAME, MODE_PRIVATE);
-            String savedList = prefs.getString(MainActivity.DATA_LIST_KEY, "");
-            ArrayList<Integer> dataList = new ArrayList<>();
-
-            if (savedList != null && !savedList.isEmpty()) {
-                String[] items = savedList.split(",");
-                for (String item : items) {
-                    try {
-                        dataList.add(Integer.parseInt(item.trim()));
-                    } catch (NumberFormatException e) {
-                        // Ignorar valores no numéricos si los hubiera
-                    }
-                }
-            }
-            
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(this, FloatingButtonService.class);
-            intent.putIntegerArrayListExtra(MainActivity.DATA_LIST_KEY, dataList); // Pasar la lista inicial
-            
-            // MODIFICACIÓN: Establecer el estado inicial a WORKING
-            intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE); // WORKING
-            
+            intent.setAction(FloatingButtonService.ACTION_SHOW);
+            intent.putIntegerArrayListExtra(MainActivity.DATA_LIST_KEY, new ArrayList<>(dataList));
+            intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
             startService(intent);
-            // <<--- FIN DE MODIFICACIÓN --->>
+            floatingServiceRequested = true;
         }
     }
 
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
-        stopService(new Intent(this, FloatingButtonService.class));
+        if (floatingServiceRequested) {
+            Intent intent = new Intent(this, FloatingButtonService.class);
+            intent.setAction(FloatingButtonService.ACTION_HIDE);
+            startService(intent);
+        }
     }
 
     @Override
@@ -144,6 +131,7 @@ public class CustomKeyboardApp extends InputMethodService
         super.onDestroy();
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
         stopService(new Intent(this, FloatingButtonService.class));
+        floatingServiceRequested = false;
         if (activeListenerRef != null && activeListenerRef.get() == keyActionListener) {
             activeListenerRef.clear();
             activeListenerRef = null;
@@ -155,6 +143,7 @@ public class CustomKeyboardApp extends InputMethodService
         }
         sharedPreferences = null;
         keyTexts.clear();
+        dataList.clear();
     }
 
     // El resto de los métodos (onPress, onRelease, etc.) permanecen sin cambios...
@@ -188,6 +177,24 @@ public class CustomKeyboardApp extends InputMethodService
     @Override
     public void swipeUp() {}
     
+    private void loadDataListFromPrefs() {
+        dataList.clear();
+        if (sharedPreferences == null) {
+            return;
+        }
+        String savedList = sharedPreferences.getString(MainActivity.DATA_LIST_KEY, "");
+        if (savedList != null && !savedList.isEmpty()) {
+            String[] items = savedList.split(",");
+            for (String item : items) {
+                try {
+                    dataList.add(Integer.parseInt(item.trim()));
+                } catch (NumberFormatException e) {
+                    // Ignorar valores no numéricos si los hubiera
+                }
+            }
+        }
+    }
+
     private void loadKeyTextsFromPrefs() {
         keyTexts.clear();
         if (sharedPreferences == null) {

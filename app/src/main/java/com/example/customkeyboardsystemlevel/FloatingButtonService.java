@@ -26,10 +26,26 @@ import java.util.ArrayList;
 
 public class FloatingButtonService extends Service {
 
+    public static final String ACTION_SHOW = "com.example.customkeyboardsystemlevel.ACTION_SHOW";
+    public static final String ACTION_HIDE = "com.example.customkeyboardsystemlevel.ACTION_HIDE";
+
+    private static final class FloatingButtonEntry {
+        final StatefulButtonView view;
+        final WindowManager.LayoutParams params;
+
+        FloatingButtonEntry(StatefulButtonView view, WindowManager.LayoutParams params) {
+            this.view = view;
+            this.params = params;
+        }
+    }
+
     private WindowManager windowManager;
-    
-    // Lista para rastrear todas las vistas flotantes individuales (una por botón).
-    private final ArrayList<View> floatingViews = new ArrayList<>();
+
+    // Lista para rastrear cada vista flotante junto con sus parámetros de ventana.
+    private final ArrayList<FloatingButtonEntry> floatingButtons = new ArrayList<>();
+    private ArrayList<Integer> currentItems = null;
+    private boolean buttonsVisible = false;
+    private int viewCreationCount = 0;
     
     private DataUpdateReceiver dataUpdateReceiver;
     // NUEVO: Receiver para la actualización del texto
@@ -97,38 +113,96 @@ public class FloatingButtonService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent != null) {
+            String action = intent.getAction();
+            if (ACTION_HIDE.equals(action)) {
+                hideButtons();
+                return START_NOT_STICKY;
+            }
+
             // Leer el estado del Intent y actualizar la variable de clase
             if (intent.hasExtra(MainActivity.INITIAL_STATE_KEY)) {
-                int stateIndex = intent.getIntExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE); 
-                // Convertir el entero (0 o 1) a la constante enum
-                this.currentButtonState = StatefulButtonView.State.values()[stateIndex];
+                int stateIndex = intent.getIntExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
+                StatefulButtonView.State[] states = StatefulButtonView.State.values();
+                if (stateIndex >= 0 && stateIndex < states.length) {
+                    this.currentButtonState = states[stateIndex];
+                }
             }
-            
+
             if (intent.hasExtra(MainActivity.DATA_LIST_KEY)) {
                 ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
                 if (dataList != null) {
-                    updateButtons(dataList);
+                    showButtons(dataList);
                 }
             }
         }
         return START_NOT_STICKY;
     }
 
+    private int flagsForState(StatefulButtonView.State state, boolean visible) {
+        int flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
+        if (!visible) {
+            return flags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE;
+        }
+        if (state == StatefulButtonView.State.WORKING) {
+            flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
+        }
+        return flags;
+    }
+
+    private void showButtons(ArrayList<Integer> items) {
+        if (!floatingButtons.isEmpty() && items.equals(currentItems)) {
+            for (FloatingButtonEntry entry : floatingButtons) {
+                entry.view.setState(currentButtonState);
+                entry.params.flags = flagsForState(currentButtonState, true);
+                entry.view.setVisibility(View.VISIBLE);
+                if (entry.view.getParent() != null) {
+                    windowManager.updateViewLayout(entry.view, entry.params);
+                }
+            }
+            buttonsVisible = true;
+            return;
+        }
+        updateButtons(items);
+    }
+
+    private void hideButtons() {
+        buttonsVisible = false;
+        EstadoPrueba.limpiar();
+        if (floatingButtons.isEmpty()) {
+            stopSelf();
+            return;
+        }
+        for (FloatingButtonEntry entry : floatingButtons) {
+            entry.view.setVisibility(View.GONE);
+            entry.params.flags = flagsForState(currentButtonState, false);
+            if (entry.view.getParent() != null) {
+                windowManager.updateViewLayout(entry.view, entry.params);
+            }
+        }
+    }
+
+    private void removeAllFloatingViews() {
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view != null && entry.view.getParent() != null) {
+                windowManager.removeView(entry.view);
+            }
+        }
+        floatingButtons.clear();
+        currentItems = null;
+    }
+
     /**
-     * MODIFICADO: Ahora crea instancias de StatefulButtonView, carga su posición 
-     * guardada, *carga el texto asociado* y añade cada una como una ventana flotante 
+     * MODIFICADO: Ahora crea instancias de StatefulButtonView, carga su posición
+     * guardada, *carga el texto asociado* y añade cada una como una ventana flotante
      * separada al WindowManager.
      */
     private void updateButtons(ArrayList<Integer> items) {
         // PASO 1: Remover todas las vistas flotantes actuales.
-        for (View view : floatingViews) {
-            windowManager.removeView(view);
-        }
-        floatingViews.clear(); 
+        removeAllFloatingViews();
 
         SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        
-        StatefulButtonView.State initialState = this.currentButtonState; 
+
+        StatefulButtonView.State initialState = this.currentButtonState;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
         final int OFFSET_INCREMENT = 150; // Espaciado vertical entre botones
 
@@ -142,11 +216,11 @@ public class FloatingButtonService extends Service {
         for (Integer itemNumber : items) {
             // PASO 2: Crear la CustomView (será la ventana flotante).
             final StatefulButtonView statefulButton = new StatefulButtonView(
-                this, 
-                String.valueOf(itemNumber), 
+                this,
+                String.valueOf(itemNumber),
                 initialState
             );
-            
+
             // ************ NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
             // Cargar y establecer el texto del botón desde SharedPreferences (el contenido del EditText)
             statefulButton.setButtonTextFromPrefs();
@@ -161,16 +235,12 @@ public class FloatingButtonService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 layout_parms,
-                // MODIFICACIÓN: Si está en modo WORKING, añadimos FLAG_NOT_TOUCH_MODAL para 
-                // asegurar que los eventos de click pasen a la vista, pero no afecten el arrastre.
-                // En modo EDITING, se mantiene solo FLAG_NOT_FOCUSABLE.
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | 
-                (initialState == StatefulButtonView.State.WORKING ? WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL : 0),
+                flagsForState(initialState, true),
                 PixelFormat.TRANSLUCENT
             );
 
             individualParams.gravity = Gravity.TOP | Gravity.START;
-            
+
             // ************ MODIFICACIÓN CLAVE (CARGA DE POSICIÓN) ************
             // Cargar posición guardada o usar posición por defecto si no existe.
             int savedX = prefs.getInt(X_POS_KEY_PREFIX + itemNumber, DEFAULT_INITIAL_X);
@@ -188,24 +258,28 @@ public class FloatingButtonService extends Service {
             }
             // ************ FIN MODIFICACIÓN CLAVE (CARGA DE POSICIÓN) ************
 
-            
+
             // PASO 4: Añadir el listener de arrastre a esta nueva vista y sus parámetros.
             // MODIFICACIÓN: Se añade el itemNumber para guardar la posición.
-            setupDragListener(statefulButton, individualParams, initialState, itemNumber);
+            setupDragListener(statefulButton, individualParams, itemNumber);
 
             // PASO 5: Añadir la vista al WindowManager. Esto crea la ventana flotante.
             windowManager.addView(statefulButton, individualParams);
-            
-            // PASO 6: Rastrear la vista para poder eliminarla más tarde.
-            floatingViews.add(statefulButton);
+            viewCreationCount++;
+
+            // PASO 6: Rastrear la vista y sus parámetros para poder reutilizarla u ocultarla más tarde.
+            floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams));
         }
+
+        currentItems = new ArrayList<>(items);
+        buttonsVisible = !floatingButtons.isEmpty();
     }
     
     /**
      * MODIFICADO: Se añade el parámetro itemNumber para guardar la posición al finalizar el arrastre.
      * ADICIÓN: Lógica para detectar deslizamiento (swipe) en modo WORKING.
      */
-    private void setupDragListener(final View viewToDrag, final WindowManager.LayoutParams viewParams, final StatefulButtonView.State state, final int itemNumber) {
+    private void setupDragListener(final View viewToDrag, final WindowManager.LayoutParams viewParams, final int itemNumber) {
         viewToDrag.setOnTouchListener(new View.OnTouchListener() {
             private int initialX;
             private int initialY;
@@ -217,6 +291,10 @@ public class FloatingButtonService extends Service {
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
+                if (!buttonsVisible) {
+                    return false;
+                }
+                final StatefulButtonView.State state = currentButtonState;
                 
                 // NOTA: Se elimina la restricción de arrastre para WORKING en ACTION_MOVE.
                 // Ahora el arrastre/deslizamiento es posible en ambos estados, pero 
@@ -403,37 +481,48 @@ public class FloatingButtonService extends Service {
         public void onReceive(Context context, Intent intent) {
             if (MainActivity.ACTION_DATA_UPDATE.equals(intent.getAction())) {
                 ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
-                
-                // MODIFICACIÓN: Leer el estado del Intent antes de llamar a updateButtons.
+
+                // MODIFICACIÓN: Leer el estado del Intent antes de actualizar.
                 if (intent.hasExtra(MainActivity.INITIAL_STATE_KEY)) {
-                    int stateIndex = intent.getIntExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE); 
-                    FloatingButtonService.this.currentButtonState = StatefulButtonView.State.values()[stateIndex];
+                    int stateIndex = intent.getIntExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
+                    StatefulButtonView.State[] states = StatefulButtonView.State.values();
+                    if (stateIndex >= 0 && stateIndex < states.length) {
+                        FloatingButtonService.this.currentButtonState = states[stateIndex];
+                    }
                 }
-                
+
                 if (dataList != null) {
-                    updateButtons(dataList); 
+                    if (buttonsVisible) {
+                        if (!dataList.equals(currentItems)) {
+                            updateButtons(dataList);
+                        }
+                    } else {
+                        // Si las teclas están ocultas y cambió la lista, descartar las viejas sin mostrar nada
+                        // para reconstruirlas recién al abrir el teclado.
+                        if (!dataList.equals(currentItems)) {
+                            removeAllFloatingViews();
+                        }
+                    }
                 }
             }
         }
     }
-    
+
     // *** NUEVA CLASE: Receiver para la actualización del texto ***
     private class TextUpdateReceiver extends BroadcastReceiver {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (MyAdapter.ACTION_TEXT_UPDATE.equals(intent.getAction())) {
                 String updatedButtonValue = intent.getStringExtra(MyAdapter.UPDATED_BUTTON_VALUE_KEY);
-                
+
                 if (updatedButtonValue != null) {
                     // Buscar el StatefulButtonView correspondiente y actualizar su texto
-                    for (View view : floatingViews) {
-                        if (view instanceof StatefulButtonView) {
-                            StatefulButtonView statefulButton = (StatefulButtonView) view;
-                            if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
-                                // Se encontró el botón, ahora le pedimos que recargue su texto
-                                statefulButton.setButtonTextFromPrefs();
-                                break; // Ya lo encontramos, salimos del bucle
-                            }
+                    for (FloatingButtonEntry entry : floatingButtons) {
+                        StatefulButtonView statefulButton = entry.view;
+                        if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
+                            // Se encontró el botón, ahora le pedimos que recargue su texto
+                            statefulButton.setButtonTextFromPrefs();
+                            break; // Ya lo encontramos, salimos del bucle
                         }
                     }
                 }
@@ -445,18 +534,13 @@ public class FloatingButtonService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        // Recorrer la lista y eliminar cada vista flotante individualmente
-        for (View view : floatingViews) {
-            if (view != null && view.getParent() != null) {
-                windowManager.removeView(view);
-            }
-        }
-        floatingViews.clear(); 
-        
+        removeAllFloatingViews();
+        buttonsVisible = false;
+
         if (dataUpdateReceiver != null) {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(dataUpdateReceiver);
         }
-        
+
         // *** NUEVA MODIFICACIÓN: Desregistrar el TextUpdateReceiver ***
         if (textUpdateReceiver != null) {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(textUpdateReceiver);
@@ -471,6 +555,11 @@ public class FloatingButtonService extends Service {
     @Override
     protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
         super.dump(fd, writer, args);
-        writer.println(EstadoPrueba.linea(this));
+        String lineaEstado = EstadoPrueba.linea(this);
+        writer.println(lineaEstado);
+        if (lineaEstado.startsWith("SugarType-verificacion: activo=si")) {
+            writer.println("SugarType-vistas: creadas=" + viewCreationCount
+                    + " visibles=" + (buttonsVisible ? "si" : "no"));
+        }
     }
 }

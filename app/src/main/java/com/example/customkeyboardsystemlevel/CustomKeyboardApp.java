@@ -1,9 +1,6 @@
 package com.example.customkeyboardsystemlevel;
 
-import android.content.BroadcastReceiver;
-import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.inputmethodservice.InputMethodService;
 import android.inputmethodservice.Keyboard;
@@ -11,31 +8,82 @@ import android.inputmethodservice.KeyboardView;
 import android.provider.Settings;
 import android.view.View;
 import android.view.inputmethod.InputConnection;
-import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 
 public class CustomKeyboardApp extends InputMethodService
         implements KeyboardView.OnKeyboardActionListener {
 
-    // Receptor para los clics (Toque simple)
-    private ButtonClickReceiver buttonClickReceiver;
-    // NUEVO: Receptor para el deslizamiento (Swipe)
-    private ButtonSwipeReceiver buttonSwipeReceiver;
+    private interface KeyActionListener {
+        void onKeyClick(String buttonValue);
+        void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
+    }
+
+    private static WeakReference<KeyActionListener> activeListenerRef;
+
+    private final Map<String, String> keyTexts = new HashMap<>();
+    private SharedPreferences sharedPreferences;
+    private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
+    private KeyActionListener keyActionListener;
+
+    static void dispatchClick(String buttonValue) {
+        if (buttonValue == null) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onKeyClick(buttonValue);
+        }
+    }
+
+    static void dispatchSwipe(String buttonValue, StatefulButtonView.Direction direction) {
+        if (buttonValue == null || direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onKeySwipe(buttonValue, direction);
+        }
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
-        
-        // 1. Inicializar y registrar el receptor de CLIC
-        buttonClickReceiver = new ButtonClickReceiver();
-        LocalBroadcastManager.getInstance(this).registerReceiver(
-            buttonClickReceiver, new IntentFilter(StatefulButtonView.ACTION_BUTTON_CLICKED));
-            
-        // 2. NUEVO: Inicializar y registrar el receptor de SWIPE
-        buttonSwipeReceiver = new ButtonSwipeReceiver();
-        LocalBroadcastManager.getInstance(this).registerReceiver(
-            buttonSwipeReceiver, new IntentFilter(StatefulButtonView.ACTION_BUTTON_SWIPED));
+
+        sharedPreferences = getSharedPreferences(MainActivity.SHARED_PREFS_NAME, MODE_PRIVATE);
+        loadKeyTextsFromPrefs();
+
+        prefsListener = (prefs, key) -> {
+            if (key == null) {
+                loadKeyTextsFromPrefs();
+            } else if (key.startsWith(MyAdapter.TEXT_KEY_PREFIX)) {
+                String updated = prefs.getString(key, null);
+                if (updated != null) {
+                    keyTexts.put(key, updated);
+                } else {
+                    keyTexts.remove(key);
+                }
+            }
+        };
+        sharedPreferences.registerOnSharedPreferenceChangeListener(prefsListener);
+
+        keyActionListener = new KeyActionListener() {
+            @Override
+            public void onKeyClick(String buttonValue) {
+                handleKeyClick(buttonValue);
+            }
+
+            @Override
+            public void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
+                handleKeySwipe(buttonValue, direction);
+            }
+        };
+        activeListenerRef = new WeakReference<>(keyActionListener);
     }
 
     @Override
@@ -96,14 +144,17 @@ public class CustomKeyboardApp extends InputMethodService
         super.onDestroy();
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
         stopService(new Intent(this, FloatingButtonService.class));
-        // Desregistrar el receptor de CLIC
-        if (buttonClickReceiver != null) {
-            LocalBroadcastManager.getInstance(this).unregisterReceiver(buttonClickReceiver);
+        if (activeListenerRef != null && activeListenerRef.get() == keyActionListener) {
+            activeListenerRef.clear();
+            activeListenerRef = null;
         }
-        // NUEVO: Desregistrar el receptor de SWIPE
-        if (buttonSwipeReceiver != null) {
-            LocalBroadcastManager.getInstance(this).unregisterReceiver(buttonSwipeReceiver);
+        keyActionListener = null;
+        if (sharedPreferences != null && prefsListener != null) {
+            sharedPreferences.unregisterOnSharedPreferenceChangeListener(prefsListener);
+            prefsListener = null;
         }
+        sharedPreferences = null;
+        keyTexts.clear();
     }
 
     // El resto de los métodos (onPress, onRelease, etc.) permanecen sin cambios...
@@ -137,59 +188,43 @@ public class CustomKeyboardApp extends InputMethodService
     @Override
     public void swipeUp() {}
     
-    /**
-     * BroadcastReceiver para recibir el clic (Toque simple) del botón flotante.
-     */
-    private class ButtonClickReceiver extends BroadcastReceiver {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (StatefulButtonView.ACTION_BUTTON_CLICKED.equals(intent.getAction())) {
-                String buttonValue = intent.getStringExtra(StatefulButtonView.BUTTON_VALUE_KEY);
-                
-                if (buttonValue != null) {
-                    // 1. Obtener el texto asociado de SharedPreferences (del ítem principal)
-                    SharedPreferences prefs = context.getSharedPreferences(MainActivity.SHARED_PREFS_NAME, Context.MODE_PRIVATE);
-                    String textToWrite = prefs.getString(MyAdapter.TEXT_KEY_PREFIX + buttonValue, "");
-                    
-                    // 2. Escribir el texto en el input seleccionado (InputConnection)
-                    InputConnection ic = getCurrentInputConnection();
-                    if (ic != null) {
-                        ic.commitText(textToWrite, 1);
-                        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
-                    }
-                }
+    private void loadKeyTextsFromPrefs() {
+        keyTexts.clear();
+        if (sharedPreferences == null) {
+            return;
+        }
+        Map<String, ?> allEntries = sharedPreferences.getAll();
+        for (Map.Entry<String, ?> entry : allEntries.entrySet()) {
+            String key = entry.getKey();
+            Object value = entry.getValue();
+            if (key != null && key.startsWith(MyAdapter.TEXT_KEY_PREFIX) && value instanceof String) {
+                keyTexts.put(key, (String) value);
             }
         }
     }
 
-    /**
-     * NUEVO: BroadcastReceiver para recibir el deslizamiento (swipe) del botón flotante.
-     */
-    private class ButtonSwipeReceiver extends BroadcastReceiver {
-        @Override
-        public void onReceive(Context context, Intent intent) {
-            if (StatefulButtonView.ACTION_BUTTON_SWIPED.equals(intent.getAction())) {
-                String buttonValue = intent.getStringExtra(StatefulButtonView.BUTTON_VALUE_KEY); // e.g., "1"
-                String swipeDirection = intent.getStringExtra(StatefulButtonView.SWIPE_DIRECTION_KEY); // e.g., "RIGHT"
-                
-                if (buttonValue != null && swipeDirection != null && !swipeDirection.equals(StatefulButtonView.Direction.NONE.name())) {
-                    
-                    // 1. Construir la clave de SharedPreferences para el sub-ítem
-                    // e.g., "item_text_" + "1" + "." + "RIGHT" -> "item_text_1.RIGHT"
-                    String subItemKey = MyAdapter.TEXT_KEY_PREFIX + buttonValue + "." + swipeDirection;
-                    
-                    // 2. Obtener el texto asociado de SharedPreferences
-                    SharedPreferences prefs = context.getSharedPreferences(MainActivity.SHARED_PREFS_NAME, Context.MODE_PRIVATE);
-                    String textToWrite = prefs.getString(subItemKey, ""); // Usar la clave del sub-ítem
-                    
-                    // 3. Escribir el texto en el input seleccionado (InputConnection)
-                    InputConnection ic = getCurrentInputConnection();
-                    if (ic != null) {
-                        ic.commitText(textToWrite, 1);
-                        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
-                    }
-                }
-            }
+    private void handleKeyClick(String buttonValue) {
+        String textToWrite = keyTexts.get(MyAdapter.TEXT_KEY_PREFIX + buttonValue);
+        if (textToWrite == null) {
+            textToWrite = "";
+        }
+        commitKeyText(textToWrite);
+    }
+
+    private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
+        String subItemKey = MyAdapter.TEXT_KEY_PREFIX + buttonValue + "." + direction.name();
+        String textToWrite = keyTexts.get(subItemKey);
+        if (textToWrite == null) {
+            textToWrite = "";
+        }
+        commitKeyText(textToWrite);
+    }
+
+    private void commitKeyText(String textToWrite) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic != null) {
+            ic.commitText(textToWrite, 1);
+            EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
         }
     }
 }

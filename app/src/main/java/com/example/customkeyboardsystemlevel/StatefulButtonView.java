@@ -1,7 +1,6 @@
 package com.example.customkeyboardsystemlevel;
 
 import android.content.Context;
-import android.content.Intent;
 import android.content.res.TypedArray;
 import android.util.AttributeSet;
 import android.util.TypedValue;
@@ -9,8 +8,6 @@ import android.view.LayoutInflater;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.content.SharedPreferences; // Importación necesaria
-
-import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 public class StatefulButtonView extends FrameLayout {
 
@@ -35,13 +32,6 @@ public class StatefulButtonView extends FrameLayout {
     private State currentState;
     private String buttonValue; // Este es el número del ítem, no el texto
     private Button button;
-    
-    // NUEVA CONSTANTE para la acción de Broadcast cuando se hace clic
-    public static final String ACTION_BUTTON_CLICKED = "com.example.customkeyboardsystemlevel.BUTTON_CLICKED";
-    // NUEVA CONSTANTE para la acción de Broadcast cuando se hace deslizamiento (swipe)
-    public static final String ACTION_BUTTON_SWIPED = "com.example.customkeyboardsystemlevel.BUTTON_SWIPED";
-    public static final String BUTTON_VALUE_KEY = "buttonValue";
-    public static final String SWIPE_DIRECTION_KEY = "swipeDirection"; // Clave para la dirección del swipe
 
     // Constante para el desplazamiento en DP
     private static final int MOVE_DOWN_DP = 10;
@@ -95,39 +85,26 @@ public class StatefulButtonView extends FrameLayout {
     }
     
     /**
-     * MODIFICADO: Ejecuta la acción de clic y ahora envía un Broadcast local con el valor
-     * del botón cuando está en modo WORKING (Acción de "Toque simple").
+     * Ejecuta la acción de clic avisando directo al teclado cuando está en modo WORKING.
      */
     public void performClickAction() {
         switch (currentState) {
             case WORKING:
-                // Acción para el estado "working" (Toque simple)
-                // *** MODIFICACIÓN CLAVE: Enviar Broadcast local al hacer clic (Toque simple) ***
-                Intent intent = new Intent(ACTION_BUTTON_CLICKED);
-                intent.putExtra(BUTTON_VALUE_KEY, buttonValue); // El valor del botón (el número de ítem)
-                LocalBroadcastManager.getInstance(getContext()).sendBroadcast(intent);
-                
+                CustomKeyboardApp.dispatchClick(buttonValue);
                 break;
             case EDITING:
                 // Acción para el estado "editing"
                 // Tocar no hace nada en edición; el arrastre lo maneja otra parte.
-                
                 break;
         }
     }
     
     /**
-     * NUEVO: Ejecuta la acción de deslizamiento (swipe) y envía un Broadcast local con
-     * el valor del botón y la dirección del deslizamiento cuando está en modo WORKING.
+     * Ejecuta la acción de deslizamiento (swipe) avisando directo al teclado cuando está en modo WORKING.
      */
     public void performSwipeAction(Direction direction) {
         if (currentState == State.WORKING) {
-            // Acción para el estado "working" (Deslizamiento)
-            // *** NUEVA MODIFICACIÓN CLAVE: Enviar Broadcast local al deslizar ***
-            Intent intent = new Intent(ACTION_BUTTON_SWIPED);
-            intent.putExtra(BUTTON_VALUE_KEY, buttonValue); // El valor del botón (el número de ítem)
-            intent.putExtra(SWIPE_DIRECTION_KEY, direction.name()); // La dirección del deslizamiento
-            LocalBroadcastManager.getInstance(getContext()).sendBroadcast(intent);
+            CustomKeyboardApp.dispatchSwipe(buttonValue, direction);
         }
     }
 

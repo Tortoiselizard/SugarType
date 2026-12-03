@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.IBinder;
@@ -13,6 +14,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 
@@ -44,10 +46,14 @@ public class FloatingButtonService extends Service {
     private static final int DEFAULT_INITIAL_X = 0;
     private static final int DEFAULT_INITIAL_Y_OFFSET = 100;
     
-    // Constantes para la detección de gestos
-    private static final int SWIPE_MIN_DISTANCE_PIXELS = 100; // Mínima distancia para considerarlo un deslizamiento
-    private static final int DRAG_MAX_DISTANCE_PIXELS = 100; // Máxima distancia permitida para un click o arrastre en modo WORKING (evita mover el botón accidentalmente)
-    private static final int DRAG_MIN_DISTANCE_PIXELS_FOR_MOVE = 10; // Mínima distancia para un arrastre real en modo EDITING
+    // Constantes para la detección de gestos (en dp, independientes de la densidad de pantalla)
+    private static final float SWIPE_MIN_DISTANCE_DP = 36f; // Mínima distancia para considerarlo un deslizamiento
+    private static final float DRAG_MAX_DISTANCE_DP = 36f; // Máxima distancia permitida para un click o arrastre en modo WORKING (evita mover el botón accidentalmente)
+
+    // Umbrales de gestos calculados en píxeles reales para la pantalla actual
+    private float swipeMinDistancePx;
+    private float dragMaxDistancePx;
+    private int touchSlopPx;
 
     public FloatingButtonService() {
     }
@@ -62,6 +68,7 @@ public class FloatingButtonService extends Service {
         super.onCreate();
         
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        updateGestureThresholds();
 
         dataUpdateReceiver = new DataUpdateReceiver();
         LocalBroadcastManager.getInstance(this).registerReceiver(
@@ -72,6 +79,19 @@ public class FloatingButtonService extends Service {
         LocalBroadcastManager.getInstance(this).registerReceiver(
             textUpdateReceiver, new IntentFilter(MyAdapter.ACTION_TEXT_UPDATE));
         // ***********************************************************
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        updateGestureThresholds();
+    }
+
+    private void updateGestureThresholds() {
+        float density = getResources().getDisplayMetrics().density;
+        swipeMinDistancePx = SWIPE_MIN_DISTANCE_DP * density;
+        dragMaxDistancePx = DRAG_MAX_DISTANCE_DP * density;
+        touchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
     }
 
     @Override
@@ -194,8 +214,6 @@ public class FloatingButtonService extends Service {
             private long startTime;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
             private static final int MAX_CLICK_DURATION = 200;
-            // Se usa la constante DRAG_MIN_DISTANCE_PIXELS_FOR_MOVE para distinguir click de drag
-            private static final int MAX_MOVE_TOLERANCE = DRAG_MIN_DISTANCE_PIXELS_FOR_MOVE; 
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -220,8 +238,8 @@ public class FloatingButtonService extends Service {
                         if (state == StatefulButtonView.State.EDITING) {
                             // Solo procesar el movimiento si el movimiento excede la tolerancia para evitar
                             // un arrastre accidental al intentar un click.
-                            if (Math.abs(event.getRawX() - initialTouchX) > MAX_MOVE_TOLERANCE || 
-                                Math.abs(event.getRawY() - initialTouchY) > MAX_MOVE_TOLERANCE) {
+                            if (Math.abs(event.getRawX() - initialTouchX) > touchSlopPx || 
+                                Math.abs(event.getRawY() - initialTouchY) > touchSlopPx) {
                                 
                                 isMoving = true; // El arrastre ha comenzado (para modo EDITING).
                                 // Actualizamos los parámetros de la VISTA ESPECÍFICA
@@ -234,8 +252,8 @@ public class FloatingButtonService extends Service {
                         } else {
                             // En modo WORKING, solo necesitamos rastrear si hubo un movimiento significativo 
                             // que califique como deslizamieto (swipe).
-                            if (Math.abs(event.getRawX() - initialTouchX) > MAX_MOVE_TOLERANCE || 
-                                Math.abs(event.getRawY() - initialTouchY) > MAX_MOVE_TOLERANCE) {
+                            if (Math.abs(event.getRawX() - initialTouchX) > touchSlopPx || 
+                                Math.abs(event.getRawY() - initialTouchY) > touchSlopPx) {
                                 isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
                                 EstadoPrueba.mueve(calculateSwipeDirection(event.getRawX() - initialTouchX, event.getRawY() - initialTouchY).name()); // señal de pruebas (SUG-37)
                             }
@@ -254,8 +272,8 @@ public class FloatingButtonService extends Service {
                             
                             // 1. Detección de Click (Toque simple)
                             if (endTime - startTime < MAX_CLICK_DURATION && 
-                                Math.abs(deltaX) < MAX_MOVE_TOLERANCE && 
-                                Math.abs(deltaY) < MAX_MOVE_TOLERANCE) {
+                                Math.abs(deltaX) < touchSlopPx && 
+                                Math.abs(deltaY) < touchSlopPx) {
                                 
                                 // Si es un click, llamamos a la acción de la CustomView.
                                 EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
@@ -266,11 +284,11 @@ public class FloatingButtonService extends Service {
                             } 
                             
                             // 2. Detección de Swipe (Deslizamiento)
-                            if (isMoving && (Math.abs(deltaX) > SWIPE_MIN_DISTANCE_PIXELS || Math.abs(deltaY) > SWIPE_MIN_DISTANCE_PIXELS)) {
+                            if (isMoving && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)) {
                                 
                                 // Asegurarse de que el botón no se movió del lugar accidentalmente
-                                if (Math.abs(viewParams.x - initialX) < DRAG_MAX_DISTANCE_PIXELS &&
-                                    Math.abs(viewParams.y - initialY) < DRAG_MAX_DISTANCE_PIXELS) {
+                                if (Math.abs(viewParams.x - initialX) < dragMaxDistancePx &&
+                                    Math.abs(viewParams.y - initialY) < dragMaxDistancePx) {
                                     
                                     // Calcular la dirección
                                     StatefulButtonView.Direction direction = calculateSwipeDirection(deltaX, deltaY);
@@ -291,8 +309,8 @@ public class FloatingButtonService extends Service {
                             // --- Lógica para EDITING: Click vs Drag ---
                             
                              if (endTime - startTime < MAX_CLICK_DURATION && 
-                                Math.abs(deltaX) < MAX_MOVE_TOLERANCE && 
-                                Math.abs(deltaY) < MAX_MOVE_TOLERANCE) {
+                                Math.abs(deltaX) < touchSlopPx && 
+                                Math.abs(deltaY) < touchSlopPx) {
                                 
                                 // Si es un click, llamamos a la acción de la CustomView.
                                 EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
@@ -334,7 +352,7 @@ public class FloatingButtonService extends Service {
     private StatefulButtonView.Direction calculateSwipeDirection(float deltaX, float deltaY) {
         
         // La distancia mínima requerida para un swipe.
-        final float swipeThreshold = SWIPE_MIN_DISTANCE_PIXELS;
+        final float swipeThreshold = swipeMinDistancePx;
         
         // Umbral para considerar un movimiento en una dirección principal (horizontal o vertical)
         boolean isHorizontal = Math.abs(deltaY) <= swipeThreshold && Math.abs(deltaX) >= swipeThreshold;

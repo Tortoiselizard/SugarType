@@ -2,21 +2,22 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Color;
 import android.inputmethodservice.InputMethodService;
-import android.inputmethodservice.Keyboard;
-import android.inputmethodservice.KeyboardView;
 import android.os.Build;
 import android.provider.Settings;
+import android.util.TypedValue;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.inputmethod.InputConnection;
+import android.widget.FrameLayout;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Map;
 
-public class CustomKeyboardApp extends InputMethodService
-        implements KeyboardView.OnKeyboardActionListener {
+public class CustomKeyboardApp extends InputMethodService {
 
     private interface KeyActionListener {
         void onKeyClick(String buttonValue);
@@ -95,12 +96,20 @@ public class CustomKeyboardApp extends InputMethodService
 
     @Override
     public View onCreateInputView() {
-        View inputView = getLayoutInflater().inflate(R.layout.custom_keyboard_layout, null);
-        KeyboardView keyboardView = inputView.findViewById(R.id.keyboard_view);
-        Keyboard keyboard = new Keyboard(this, R.xml.custom_keypad);
-        keyboardView.setKeyboard(keyboard);
-        keyboardView.setOnKeyboardActionListener(this);
-        return inputView;
+        FrameLayout container = new FrameLayout(this);
+        container.setLayoutParams(new ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        int heightPx = Math.max(1, (int) TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP, 1f, getResources().getDisplayMetrics()));
+        View minimalView = new View(this);
+        minimalView.setBackgroundColor(Color.TRANSPARENT);
+        minimalView.setLayoutParams(new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                heightPx));
+        container.addView(minimalView);
+        return container;
     }
 
     @Override
@@ -146,37 +155,6 @@ public class CustomKeyboardApp extends InputMethodService
         dataList.clear();
     }
 
-    // El resto de los métodos (onPress, onRelease, etc.) permanecen sin cambios...
-    @Override
-    public void onPress(int i) {}
-
-    @Override
-    public void onRelease(int i) {}
-
-    @Override
-    public void onKey(int i, int[] ints) {
-        InputConnection inputConnection = getCurrentInputConnection();
-        if (inputConnection == null) {
-            return;
-        }
-        inputConnection.commitText(String.valueOf((char) i), 1);
-    }
-
-    @Override
-    public void onText(CharSequence charSequence) {}
-
-    @Override
-    public void swipeLeft() {}
-
-    @Override
-    public void swipeRight() {}
-
-    @Override
-    public void swipeDown() {}
-
-    @Override
-    public void swipeUp() {}
-    
     private void loadDataListFromPrefs() {
         dataList.clear();
         if (sharedPreferences == null) {

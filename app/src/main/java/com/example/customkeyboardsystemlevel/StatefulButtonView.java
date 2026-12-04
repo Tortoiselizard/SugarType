@@ -130,6 +130,15 @@ public class StatefulButtonView extends FrameLayout {
     }
     
     /**
+     * Ejecuta la acción de mantener presionado (hold) avisando directo al teclado cuando está en modo WORKING.
+     */
+    public void performHoldAction() {
+        if (currentState == State.WORKING) {
+            CustomKeyboardApp.dispatchHold(buttonValue);
+        }
+    }
+
+    /**
      * Ejecuta la acción de deslizamiento (swipe) avisando directo al teclado cuando está en modo WORKING.
      */
     public void performSwipeAction(Direction direction) {

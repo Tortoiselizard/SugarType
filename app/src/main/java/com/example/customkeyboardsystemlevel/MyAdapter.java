@@ -45,12 +45,9 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
     // NUEVO: Mapa para rastrear el estado de colapso/expansión
     private HashMap<Integer, Boolean> expandedState = new HashMap<>();
     
-    // Constante para el número de sub-items
-    private static final int SUB_ITEM_COUNT = 8;
-    
-    // NUEVO: Lista de nombres de sub-items
+    // Lista de nombres de sub-items (mantener presionado + 8 direcciones)
     private static final List<String> SUB_ITEM_NAMES = Arrays.asList(
-            "RIGHT", "LEFT", "UP", "DOWN", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT"
+            "HOLD", "RIGHT", "LEFT", "UP", "DOWN", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT"
     );
 
     public interface OnButtonStyleClickListener {
@@ -164,8 +161,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         // 3a. Limpiar el contenedor antes de añadir nuevos sub-items
         holder.sublistContainer.removeAllViews();
         
-        // 3b. Generar los 8 sub-items
-        for (int i = 0; i < SUB_ITEM_COUNT; i++) { // Cambiado a empezar en 0
+        // 3b. Generar los sub-items de gestos (HOLD + 8 direcciones)
+        for (int i = 0; i < SUB_ITEM_NAMES.size(); i++) {
             // Usar el nombre de la lista para el sub-ítem
             final String subItemName = SUB_ITEM_NAMES.get(i);
             // La clave de almacenamiento usará el número del padre y el nombre del sub-ítem (e.g., "1.RIGHT")
@@ -182,7 +179,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             LinearLayout subContainer = subItemView.findViewById(R.id.sublistContainer);
             
             // Ocultar el separador si es el último sub-item.
-            if (i == SUB_ITEM_COUNT - 1) { // i va de 0 a 7
+            if (i == SUB_ITEM_NAMES.size() - 1) {
                 View separator = subItemView.findViewById(subItemView.getId() + 1); // Asumiendo que el separador es el siguiente View
                 if (separator instanceof View && separator.getBackground() != null) {
                    // No se puede ocultar directamente, ya que el último <View> no tiene ID, lo dejamos visible.

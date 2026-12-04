@@ -73,7 +73,7 @@ final class EstadoPrueba {
         }
     }
 
-    /** El dedo se soltó (o el sistema canceló el toque). `gesto`: toque | deslizamiento:DIR | arrastre | ninguno. */
+    /** El dedo se soltó (o el sistema canceló el toque). `gesto`: toque | sostener | deslizamiento:DIR | arrastre | ninguno. */
     static void suelta(String gesto) {
         synchronized (CERROJO) {
             if (!activo) {

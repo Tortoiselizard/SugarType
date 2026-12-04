@@ -85,6 +85,7 @@ public class FloatingButtonService extends Service {
     private float swipeMinDistancePx;
     private float dragMaxDistancePx;
     private int touchSlopPx;
+    private long holdTimeoutMs;
 
     public FloatingButtonService() {
     }
@@ -128,6 +129,7 @@ public class FloatingButtonService extends Service {
         swipeMinDistancePx = SWIPE_MIN_DISTANCE_DP * density;
         dragMaxDistancePx = DRAG_MAX_DISTANCE_DP * density;
         touchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
+        holdTimeoutMs = ViewConfiguration.getLongPressTimeout();
     }
 
     @Override
@@ -405,10 +407,11 @@ public class FloatingButtonService extends Service {
                         // Lógica de "click" vs "drag/swipe"
 
                         if (state == StatefulButtonView.State.WORKING) {
-                            // --- Lógica para WORKING: Click vs Swipe ---
+                            // --- Lógica para WORKING: Click vs Hold vs Swipe ---
+                            long pressDuration = endTime - startTime;
                             
                             // 1. Detección de Click (Toque simple)
-                            if (endTime - startTime < MAX_CLICK_DURATION && 
+                            if (pressDuration < MAX_CLICK_DURATION && 
                                 Math.abs(deltaX) < touchSlopPx && 
                                 Math.abs(deltaY) < touchSlopPx) {
                                 
@@ -418,9 +421,22 @@ public class FloatingButtonService extends Service {
                                     ((StatefulButtonView) viewToDrag).performClickAction();
                                 }
                                 return true; // Consumir el evento de clic.
-                            } 
+                            }
+
+                            // 2. Detección de Hold (Mantener presionado sin moverse; dispara al soltar, SUG-45)
+                            if (!isMoving &&
+                                pressDuration >= holdTimeoutMs &&
+                                Math.abs(deltaX) < touchSlopPx &&
+                                Math.abs(deltaY) < touchSlopPx) {
+
+                                EstadoPrueba.suelta("sostener"); // señal de pruebas (SUG-45)
+                                if (viewToDrag instanceof StatefulButtonView) {
+                                    ((StatefulButtonView) viewToDrag).performHoldAction();
+                                }
+                                return true; // Consumir el evento de mantener presionado.
+                            }
                             
-                            // 2. Detección de Swipe (Deslizamiento)
+                            // 3. Detección de Swipe (Deslizamiento)
                             if (isMoving && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)) {
                                 
                                 // Asegurarse de que el botón no se movió del lugar accidentalmente

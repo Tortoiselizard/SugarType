@@ -29,6 +29,7 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private interface KeyActionListener {
         void onKeyClick(String buttonValue);
+        void onKeyHold(String buttonValue);
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
     }
 
@@ -50,6 +51,17 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyActionListener listener = (ref != null) ? ref.get() : null;
         if (listener != null) {
             listener.onKeyClick(buttonValue);
+        }
+    }
+
+    static void dispatchHold(String buttonValue) {
+        if (buttonValue == null) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onKeyHold(buttonValue);
         }
     }
 
@@ -83,6 +95,11 @@ public class CustomKeyboardApp extends InputMethodService {
             @Override
             public void onKeyClick(String buttonValue) {
                 handleKeyClick(buttonValue);
+            }
+
+            @Override
+            public void onKeyHold(String buttonValue) {
+                handleKeyHold(buttonValue);
             }
 
             @Override
@@ -183,6 +200,14 @@ public class CustomKeyboardApp extends InputMethodService {
     private void handleKeyClick(String buttonValue) {
         KeyAction action = activeBaseLayer != null
                 ? activeBaseLayer.getAction(buttonValue, GestureType.CLICK)
+                : KeyAction.none();
+        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
+        commitKeyText(textToWrite);
+    }
+
+    private void handleKeyHold(String buttonValue) {
+        KeyAction action = activeBaseLayer != null
+                ? activeBaseLayer.getAction(buttonValue, GestureType.HOLD)
                 : KeyAction.none();
         String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
         commitKeyText(textToWrite);

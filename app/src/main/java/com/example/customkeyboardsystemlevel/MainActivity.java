@@ -35,6 +35,7 @@ import android.widget.Toast;
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
+import com.example.customkeyboardsystemlevel.config.ConfigImportExport;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
@@ -46,7 +47,9 @@ import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -61,6 +64,7 @@ public class MainActivity extends AppCompatActivity {
     public static final String ACTION_DATA_UPDATE = "com.example.customkeyboardsystemlevel.DATA_UPDATE";
     public static final String ACTION_STYLE_UPDATE = "com.example.customkeyboardsystemlevel.STYLE_UPDATE";
     public static final String ACTION_LAYOUT_UPDATE = "com.example.customkeyboardsystemlevel.LAYOUT_UPDATE";
+    public static final String ACTION_CONFIG_IMPORTED = "com.example.customkeyboardsystemlevel.CONFIG_IMPORTED";
     public static final String EXTRA_ORIENTATION = "extraOrientation";
     public static final String EXTRA_LAYOUT_ID = "extraLayoutId";
     
@@ -87,13 +91,26 @@ public class MainActivity extends AppCompatActivity {
     private static final int MENU_LAYER_RENAME = 1;
     private static final int MENU_LAYER_DELETE = 2;
     private static final int MENU_BACKUP_EXPORT = 1;
+    private static final int MENU_BACKUP_IMPORT = 2;
     private static final String DEFAULT_BACKUP_FILENAME = "sugartype-config.json";
     private static final String MIME_TYPE_JSON = "application/json";
+    private static final String MIME_TYPE_ANY = "*/*";
+    private static final String MIME_TYPE_TEXT_PLAIN = "text/plain";
+    private static final int IMPORT_READ_BUFFER_SIZE = 8192;
+
+    private static final class ImportFileTooLargeException extends IOException {
+    }
 
     private final ActivityResultLauncher<Intent> exportConfigLauncher =
             registerForActivityResult(
                     new ActivityResultContracts.StartActivityForResult(),
                     this::handleExportConfigResult
+            );
+
+    private final ActivityResultLauncher<Intent> importConfigLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    this::handleImportConfigResult
             );
 
     private KeyboardConfigRepository configRepository;
@@ -181,6 +198,10 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void refreshSelectedLayout() {
+        refreshSelectedLayout(true);
+    }
+
+    private void refreshSelectedLayout(boolean notifyFloatingLayout) {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
@@ -210,7 +231,7 @@ public class MainActivity extends AppCompatActivity {
         refreshLayoutsUi(config, activeLayout);
         refreshLayersUi(activeLayout, currentLayer);
 
-        if (isFloatingButtonServiceActive) {
+        if (notifyFloatingLayout && isFloatingButtonServiceActive) {
             sendLayoutUpdateBroadcast();
         }
     }
@@ -332,6 +353,21 @@ public class MainActivity extends AppCompatActivity {
 
     private void sendLayoutUpdateBroadcast() {
         Intent intent = new Intent(ACTION_LAYOUT_UPDATE);
+        intent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
+        if (selectedOrientation != null) {
+            intent.putExtra(EXTRA_ORIENTATION, selectedOrientation.name());
+        }
+        if (selectedLayoutId != null) {
+            intent.putExtra(EXTRA_LAYOUT_ID, selectedLayoutId);
+        }
+        if (selectedLayerId != null) {
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, selectedLayerId);
+        }
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }
+
+    private void sendConfigImportedBroadcast() {
+        Intent intent = new Intent(ACTION_CONFIG_IMPORTED);
         intent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
         if (selectedOrientation != null) {
             intent.putExtra(EXTRA_ORIENTATION, selectedOrientation.name());
@@ -880,9 +916,14 @@ public class MainActivity extends AppCompatActivity {
         PopupMenu popupMenu = new PopupMenu(this, anchor);
         Menu menu = popupMenu.getMenu();
         menu.add(Menu.NONE, MENU_BACKUP_EXPORT, 0, R.string.backup_menu_export);
+        menu.add(Menu.NONE, MENU_BACKUP_IMPORT, 1, R.string.backup_menu_import);
         popupMenu.setOnMenuItemClickListener(item -> {
             if (item.getItemId() == MENU_BACKUP_EXPORT) {
                 launchExportConfigPicker();
+                return true;
+            }
+            if (item.getItemId() == MENU_BACKUP_IMPORT) {
+                launchImportConfigPicker();
                 return true;
             }
             return false;
@@ -902,6 +943,18 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void launchImportConfigPicker() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(MIME_TYPE_ANY);
+        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{MIME_TYPE_JSON, MIME_TYPE_TEXT_PLAIN});
+        try {
+            importConfigLauncher.launch(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
     private void handleExportConfigResult(ActivityResult result) {
         if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
             return;
@@ -911,6 +964,17 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         exportConfigToUri(uri);
+    }
+
+    private void handleImportConfigResult(ActivityResult result) {
+        if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
+            return;
+        }
+        Uri uri = result.getData().getData();
+        if (uri == null) {
+            return;
+        }
+        importConfigFromUri(uri);
     }
 
     private void exportConfigToUri(Uri uri) {
@@ -928,6 +992,85 @@ public class MainActivity extends AppCompatActivity {
         } catch (IOException | SecurityException | IllegalArgumentException e) {
             Toast.makeText(this, R.string.backup_export_error, Toast.LENGTH_LONG).show();
         }
+    }
+
+    private void importConfigFromUri(Uri uri) {
+        String rawJson;
+        try {
+            rawJson = readImportJsonWithLimit(uri);
+        } catch (ImportFileTooLargeException e) {
+            Toast.makeText(this, R.string.backup_import_error_too_large, Toast.LENGTH_LONG).show();
+            return;
+        } catch (IOException | SecurityException | IllegalArgumentException e) {
+            Toast.makeText(this, R.string.backup_import_error_read, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        ConfigImportExport.ImportResult importResult = ConfigImportExport.parseAndValidate(rawJson);
+        if (!importResult.isSuccess()) {
+            int errorRes = importResult.getErrorCode() == ConfigImportExport.ErrorCode.FILE_TOO_LARGE
+                    ? R.string.backup_import_error_too_large
+                    : R.string.backup_import_error_invalid;
+            Toast.makeText(this, errorRes, Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        KeyboardConfig validatedConfig = importResult.getConfig();
+        if (validatedConfig == null || isFinishing() || isDestroyed()) {
+            return;
+        }
+
+        int layoutCount = validatedConfig.getLayouts().size();
+        int buttonCount = countTotalButtons(validatedConfig);
+        BackupDialogHelper.showImportConfirmDialog(
+                this,
+                layoutCount,
+                buttonCount,
+                () -> applyImportedConfig(validatedConfig)
+        );
+    }
+
+    private String readImportJsonWithLimit(Uri uri) throws IOException {
+        final int maxAllowed = ConfigImportExport.MAX_IMPORT_BYTES;
+        final int hardReadLimit = maxAllowed + 1;
+        try (InputStream inputStream = getContentResolver().openInputStream(uri)) {
+            if (inputStream == null) {
+                throw new IOException("Null InputStream for import URI");
+            }
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[IMPORT_READ_BUFFER_SIZE];
+            int totalRead = 0;
+            while (totalRead < hardReadLimit) {
+                int toRead = Math.min(buffer.length, hardReadLimit - totalRead);
+                int read = inputStream.read(buffer, 0, toRead);
+                if (read == -1) {
+                    break;
+                }
+                totalRead += read;
+                if (totalRead > maxAllowed) {
+                    throw new ImportFileTooLargeException();
+                }
+                output.write(buffer, 0, read);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private int countTotalButtons(KeyboardConfig config) {
+        int total = 0;
+        for (KeyboardLayoutConfig layout : config.getLayouts()) {
+            total += layout.getButtons().size();
+        }
+        return total;
+    }
+
+    private void applyImportedConfig(KeyboardConfig validatedConfig) {
+        configRepository.save(validatedConfig);
+        selectedLayoutId = null;
+        selectedLayerId = null;
+        refreshSelectedLayout(false);
+        sendConfigImportedBroadcast();
+        Toast.makeText(this, R.string.backup_import_success, Toast.LENGTH_SHORT).show();
     }
 
     private OutputStream openExportOutputStream(Uri uri) throws IOException {

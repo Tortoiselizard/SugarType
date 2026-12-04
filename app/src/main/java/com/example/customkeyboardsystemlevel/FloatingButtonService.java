@@ -82,6 +82,7 @@ public class FloatingButtonService extends Service {
     private TextUpdateReceiver textUpdateReceiver;
     private StyleUpdateReceiver styleUpdateReceiver;
     private LayoutUpdateReceiver layoutUpdateReceiver;
+    private ConfigReloadReceiver configReloadReceiver;
     
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
@@ -159,6 +160,10 @@ public class FloatingButtonService extends Service {
         layoutUpdateReceiver = new LayoutUpdateReceiver();
         LocalBroadcastManager.getInstance(this).registerReceiver(
                 layoutUpdateReceiver, new IntentFilter(MainActivity.ACTION_LAYOUT_UPDATE));
+
+        configReloadReceiver = new ConfigReloadReceiver();
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+                configReloadReceiver, new IntentFilter(MainActivity.ACTION_CONFIG_IMPORTED));
     }
 
     @Override
@@ -1221,6 +1226,50 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private class ConfigReloadReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!MainActivity.ACTION_CONFIG_IMPORTED.equals(intent.getAction())) {
+                return;
+            }
+            currentModifierStates.clear();
+            hideEditSizeBar();
+            boolean wasVisible = buttonsVisible;
+            removeAllFloatingViews();
+
+            if (!wasVisible) {
+                buttonsVisible = false;
+                editingOrientation = null;
+                editingLayoutId = null;
+                workingOrientation = null;
+                workingLayoutId = null;
+                activeLayerId = null;
+                return;
+            }
+
+            if (currentButtonState == StatefulButtonView.State.EDITING) {
+                if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                    String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                    editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
+                } else {
+                    editingOrientation = null;
+                }
+                editingLayoutId = intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)
+                        ? intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID)
+                        : null;
+                activeLayerId = intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)
+                        ? intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID)
+                        : null;
+                ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
+                if (dataList != null) {
+                    updateButtons(dataList);
+                }
+            } else {
+                reloadWorkingLayoutForOrientation(currentDeviceOrientation);
+            }
+        }
+    }
+
     // *** NUEVA CLASE: Receiver para la actualización del texto ***
     private class TextUpdateReceiver extends BroadcastReceiver {
         @Override
@@ -1290,6 +1339,9 @@ public class FloatingButtonService extends Service {
         }
         if (layoutUpdateReceiver != null) {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(layoutUpdateReceiver);
+        }
+        if (configReloadReceiver != null) {
+            LocalBroadcastManager.getInstance(this).unregisterReceiver(configReloadReceiver);
         }
         EstadoPrueba.limpiar(); // señal de pruebas (SUG-37): al ocultarse el teclado no queda nada anotado
     }

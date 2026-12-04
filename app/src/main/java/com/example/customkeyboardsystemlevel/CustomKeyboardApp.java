@@ -1,18 +1,25 @@
 package com.example.customkeyboardsystemlevel;
 
+import android.app.Dialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.SystemClock;
 import android.provider.Settings;
-import android.util.TypedValue;
+import android.text.InputType;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Window;
+import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
+
+import androidx.core.view.WindowCompat;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
@@ -38,6 +45,9 @@ public class CustomKeyboardApp extends InputMethodService {
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
     }
 
+    private static final long ROTATION_REOPEN_WINDOW_MS = 2500L;
+    private static final long ROTATION_IGNORE_HIDE_MS = 1500L;
+
     private static WeakReference<KeyActionListener> activeListenerRef;
 
     private final ArrayList<Integer> dataList = new ArrayList<>();
@@ -48,6 +58,10 @@ public class CustomKeyboardApp extends InputMethodService {
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private KeyActionListener keyActionListener;
     private boolean floatingServiceRequested = false;
+    private boolean floatingButtonsVisible = false;
+    private long lastVisibleFinishUptimeMs = 0L;
+    private long reopenAfterConfigChangeUntilMs = 0L;
+    private long rotationIgnoreHideUntilMs = 0L;
     private Orientation currentOrientation = Orientation.PORTRAIT;
     private String currentLayoutId = null;
 
@@ -121,24 +135,174 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public View onCreateInputView() {
         FrameLayout container = new FrameLayout(this);
+        container.setBackgroundColor(Color.TRANSPARENT);
         container.setLayoutParams(new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+                0));
 
-        int heightPx = Math.max(1, (int) TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 1f, getResources().getDisplayMetrics()));
         View minimalView = new View(this);
         minimalView.setBackgroundColor(Color.TRANSPARENT);
         minimalView.setLayoutParams(new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
-                heightPx));
+                0));
         container.addView(minimalView);
         return container;
     }
 
     @Override
+    public boolean onEvaluateInputViewShown() {
+        super.onEvaluateInputViewShown();
+        return false;
+    }
+
+    @Override
+    public boolean onEvaluateFullscreenMode() {
+        return false;
+    }
+
+    @Override
+    public boolean onShowInputRequested(int flags, boolean configChange) {
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (isEditableInput(info)) {
+            showFloatingButtons();
+        }
+        return false;
+    }
+
+    @Override
+    public void onStartInput(EditorInfo attribute, boolean restarting) {
+        super.onStartInput(attribute, restarting);
+        if (!isEditableInput(attribute)) {
+            rotationIgnoreHideUntilMs = 0L;
+            hideFloatingButtons();
+            return;
+        }
+        if (reopenAfterConfigChangeUntilMs > 0L) {
+            long deadline = reopenAfterConfigChangeUntilMs;
+            reopenAfterConfigChangeUntilMs = 0L;
+            if (SystemClock.uptimeMillis() <= deadline) {
+                showFloatingButtons();
+            }
+        }
+    }
+
+    @Override
+    public void onFinishInput() {
+        super.onFinishInput();
+        if (floatingButtonsVisible) {
+            lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
+        }
+        hideFloatingButtons();
+    }
+
+    @Override
+    public void hideWindow() {
+        super.hideWindow();
+        if (shouldIgnoreHideDuringRotation()) {
+            return;
+        }
+        if (floatingButtonsVisible) {
+            lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
+        }
+        hideFloatingButtons();
+    }
+
+    @Override
+    public void onConfigureWindow(Window win, boolean isFullscreen, boolean isCandidatesOnly) {
+        super.onConfigureWindow(win, isFullscreen, isCandidatesOnly);
+        configureTransparentImeWindow(win);
+    }
+
+    @Override
+    public void onComputeInsets(Insets outInsets) {
+        super.onComputeInsets(outInsets);
+        int decorHeight = 0;
+        Dialog dialog = getWindow();
+        if (dialog != null && dialog.getWindow() != null) {
+            decorHeight = dialog.getWindow().getDecorView().getHeight();
+        }
+        if (decorHeight <= 0) {
+            decorHeight = getResources().getDisplayMetrics().heightPixels;
+        }
+        outInsets.contentTopInsets = decorHeight;
+        outInsets.visibleTopInsets = decorHeight;
+        outInsets.touchableInsets = Insets.TOUCHABLE_INSETS_REGION;
+        outInsets.touchableRegion.setEmpty();
+    }
+
+    private void configureTransparentImeWindow(Window window) {
+        if (window == null) {
+            return;
+        }
+        window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.setNavigationBarContrastEnforced(false);
+        }
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        View decorView = window.getDecorView();
+        if (decorView != null) {
+            decorView.setBackgroundColor(Color.TRANSPARENT);
+        }
+    }
+
+    @Override
     public void onWindowShown() {
         super.onWindowShown();
+        Dialog dialog = getWindow();
+        if (dialog != null) {
+            configureTransparentImeWindow(dialog.getWindow());
+        }
+        showFloatingButtons();
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        Orientation newOrientation = OrientationLayoutResolver.resolveOrientation(newConfig);
+        if (newOrientation == currentOrientation) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        boolean wasOpenBeforeRotation = floatingButtonsVisible
+                || (lastVisibleFinishUptimeMs > 0L && (now - lastVisibleFinishUptimeMs) <= ROTATION_REOPEN_WINDOW_MS);
+        loadConfigFromRepository(newOrientation);
+        activeLayerController.resetToBase();
+        clearAllModifiers();
+        if (wasOpenBeforeRotation) {
+            reopenAfterConfigChangeUntilMs = now + ROTATION_REOPEN_WINDOW_MS;
+            rotationIgnoreHideUntilMs = now + ROTATION_IGNORE_HIDE_MS;
+            if (!floatingButtonsVisible && isEditableInput(getCurrentInputEditorInfo())) {
+                showFloatingButtons();
+            }
+        }
+    }
+
+    @Override
+    public void onWindowHidden() {
+        super.onWindowHidden();
+        if (shouldIgnoreHideDuringRotation()) {
+            return;
+        }
+        if (floatingButtonsVisible) {
+            lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
+        }
+        hideFloatingButtons();
+    }
+
+    private boolean shouldIgnoreHideDuringRotation() {
+        return rotationIgnoreHideUntilMs > 0L
+                && SystemClock.uptimeMillis() <= rotationIgnoreHideUntilMs
+                && isEditableInput(getCurrentInputEditorInfo());
+    }
+
+    private boolean isEditableInput(EditorInfo info) {
+        return info != null && info.inputType != InputType.TYPE_NULL;
+    }
+
+    private void showFloatingButtons() {
+        reopenAfterConfigChangeUntilMs = 0L;
+        lastVisibleFinishUptimeMs = 0L;
         Orientation orientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
         loadConfigFromRepository(orientation);
         // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
@@ -156,26 +320,17 @@ public class CustomKeyboardApp extends InputMethodService {
             intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, baseLayerId);
             startService(intent);
             floatingServiceRequested = true;
+            floatingButtonsVisible = true;
             FloatingButtonService.updateActiveLayer(baseLayerId);
             syncModifierVisuals();
         }
     }
 
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        super.onConfigurationChanged(newConfig);
-        Orientation newOrientation = OrientationLayoutResolver.resolveOrientation(newConfig);
-        if (newOrientation == currentOrientation) {
+    private void hideFloatingButtons() {
+        if (!floatingButtonsVisible) {
             return;
         }
-        loadConfigFromRepository(newOrientation);
-        activeLayerController.resetToBase();
-        clearAllModifiers();
-    }
-
-    @Override
-    public void onWindowHidden() {
-        super.onWindowHidden();
+        floatingButtonsVisible = false;
         clearAllModifiers();
         String baseLayerId = activeLayerController.resetToBase();
         FloatingButtonService.updateActiveLayer(baseLayerId);
@@ -193,6 +348,10 @@ public class CustomKeyboardApp extends InputMethodService {
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
         stopService(new Intent(this, FloatingButtonService.class));
         floatingServiceRequested = false;
+        floatingButtonsVisible = false;
+        reopenAfterConfigChangeUntilMs = 0L;
+        lastVisibleFinishUptimeMs = 0L;
+        rotationIgnoreHideUntilMs = 0L;
         if (activeListenerRef != null && activeListenerRef.get() == keyActionListener) {
             activeListenerRef.clear();
             activeListenerRef = null;

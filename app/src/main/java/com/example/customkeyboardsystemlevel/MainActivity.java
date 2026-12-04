@@ -22,6 +22,7 @@ import android.text.style.StyleSpan;
 import android.util.TypedValue;
 import android.view.Menu;
 import android.view.View;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.TextView;
@@ -233,6 +234,10 @@ public class MainActivity extends AppCompatActivity {
             // DETENER EL SERVICIO (Toggle OFF)
             stopService(serviceIntent);
             isFloatingButtonServiceActive = false;
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && binding != null) {
+                imm.hideSoftInputFromWindow(binding.getRoot().getWindowToken(), 0);
+            }
             Toast.makeText(this, "Floating Button Service Stopped", Toast.LENGTH_SHORT).show();
             binding.buttonEditItem.setText("Edit (OFF)");
 

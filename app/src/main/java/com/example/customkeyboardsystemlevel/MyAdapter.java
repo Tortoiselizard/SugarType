@@ -29,6 +29,7 @@ import com.example.customkeyboardsystemlevel.config.LayerManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 
@@ -156,6 +157,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 clickAction,
                 itemNumberStr,
                 GestureType.CLICK,
+                activeLayout,
+                currentLayer,
                 repository,
                 holder
         );
@@ -214,6 +217,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                         subAction,
                         itemNumberStr,
                         subGesture,
+                        activeLayout,
+                        currentLayer,
                         repository,
                         holder
                 );
@@ -231,11 +236,13 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             KeyAction action,
             String buttonId,
             GestureType gesture,
+            KeyboardLayoutConfig activeLayout,
+            LayerConfig currentLayer,
             KeyboardConfigRepository repository,
             MyViewHolder holder
     ) {
         ActionType effectiveType = ActionLabelFormatter.effectiveType(action);
-        String summary = ActionLabelFormatter.formatListSummary(action);
+        String summary = ActionLabelFormatter.formatListSummary(action, activeLayout);
         summaryView.setText(summary);
 
         int bgColor;
@@ -262,6 +269,12 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 borderColor = Color.TRANSPARENT;
                 borderDp = 0;
                 break;
+            case LAYER_SWITCH:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_layer_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_layer_text);
+                borderColor = ContextCompat.getColor(context, R.color.action_chip_layer_border);
+                borderDp = 1;
+                break;
             case NONE:
             default:
                 bgColor = ContextCompat.getColor(context, R.color.action_chip_none_bg);
@@ -278,11 +291,18 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 context.getString(R.string.action_edit_desc, gesture.name(), buttonId)
         );
 
+        final List<LayerConfig> availableLayers = activeLayout != null
+                ? activeLayout.getLayers()
+                : Collections.emptyList();
+        final String editingLayerId = currentLayer != null ? currentLayer.getId() : null;
+
         chipView.setOnClickListener(v -> ActionPickerDialog.show(
                 context,
                 buttonId,
                 gesture,
                 action,
+                availableLayers,
+                editingLayerId,
                 newAction -> {
                     saveAction(context, repository, buttonId, gesture, newAction);
                     sendActionUpdateBroadcast(context, buttonId, gesture);

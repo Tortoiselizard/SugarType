@@ -61,10 +61,15 @@
     <string name="action_type_text">Texto</string>
     <string name="action_type_key">Tecla especial</string>
     <string name="action_type_modifier">Modificador</string>
+    <string name="action_type_layer_switch">Cambiar de capa</string>
     <string name="action_panel_none_hint">Este gesto quedará sin acción asignada. Si es el toque principal, la tecla mostrará su número.</string>
     <string name="action_panel_text_hint">Escribe una letra, símbolo o texto libre:</string>
     <string name="action_panel_text_placeholder">Ej. a, @, hola</string>
     <string name="action_panel_modifier_hint">Elige la tecla modificadora (combinable con letras y flechas):</string>
+    <string name="action_panel_layer_hint">Al tocar este botón en modo normal, el teclado cambiará a la capa elegida y se quedará ahí:</string>
+    <string name="action_layer_selected_mark">✓</string>
+    <string name="action_layer_arrow_mark">→</string>
+    <string name="action_layer_choice_desc">Cambiar a la capa %1$s</string>
     <string name="action_category_navigation">Navegación</string>
     <string name="action_category_editing">Edición</string>
     <string name="action_category_function">F1–F12</string>

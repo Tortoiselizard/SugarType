@@ -41,6 +41,7 @@ public class FloatingButtonService extends Service {
 
     public static final String ACTION_SHOW = "com.example.customkeyboardsystemlevel.ACTION_SHOW";
     public static final String ACTION_HIDE = "com.example.customkeyboardsystemlevel.ACTION_HIDE";
+    public static final String EXTRA_ACTIVE_LAYER_ID = "extraActiveLayerId";
 
     private static final class FloatingButtonEntry {
         final StatefulButtonView view;
@@ -71,6 +72,7 @@ public class FloatingButtonService extends Service {
     
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
+    private String activeLayerId = null;
     private KeyboardConfigRepository configRepository;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
@@ -161,6 +163,10 @@ public class FloatingButtonService extends Service {
                 }
             }
 
+            if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
+                this.activeLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
+            }
+
             if (intent.hasExtra(MainActivity.DATA_LIST_KEY)) {
                 ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
                 if (dataList != null) {
@@ -198,6 +204,39 @@ public class FloatingButtonService extends Service {
             return ButtonConfig.DEFAULT_SIZE_DP;
         }
         return ButtonConfig.clampSizeDp(buttonConfig.getSizeDp());
+    }
+
+    /**
+     * Actualiza al instante la capa activa en los botones flotantes ya montados
+     * sin destruir ni recrear ventanas de WindowManager (SUG-50 / SUG-22).
+     */
+    static void updateActiveLayer(String layerId) {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.applyActiveLayer(layerId);
+        } else {
+            new Handler(Looper.getMainLooper()).post(() -> service.applyActiveLayer(layerId));
+        }
+    }
+
+    private void applyActiveLayer(String layerId) {
+        this.activeLayerId = layerId;
+        if (floatingButtons.isEmpty() || configRepository == null) {
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        for (FloatingButtonEntry entry : floatingButtons) {
+            entry.view.refreshForLayer(activeLayout, activeLayerId);
+            applyModifierStateToView(entry.view);
+        }
     }
 
     /**
@@ -267,7 +306,7 @@ public class FloatingButtonService extends Service {
                 entry.view.setState(currentButtonState);
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, buttonId));
                 entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
-                entry.view.setButtonTextFromPrefs();
+                entry.view.refreshForLayer(activeLayout, activeLayerId);
                 applyModifierStateToView(entry.view);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 entry.view.setVisibility(View.VISIBLE);
@@ -285,6 +324,7 @@ public class FloatingButtonService extends Service {
         buttonsVisible = false;
         hideEditSizeBar();
         currentModifierStates.clear();
+        activeLayerId = null;
         EstadoPrueba.limpiar();
         if (floatingButtons.isEmpty()) {
             stopSelf();
@@ -349,8 +389,8 @@ public class FloatingButtonService extends Service {
             statefulButton.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
 
             // ************ NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
-            // Cargar y establecer el texto del botón desde SharedPreferences (el contenido del EditText)
-            statefulButton.setButtonTextFromPrefs();
+            // Cargar y establecer la etiqueta del botón para la capa activa
+            statefulButton.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
@@ -905,13 +945,20 @@ public class FloatingButtonService extends Service {
                 String updatedButtonValue = intent.getStringExtra(MyAdapter.UPDATED_BUTTON_VALUE_KEY);
 
                 if (updatedButtonValue != null) {
-                    // Buscar el StatefulButtonView correspondiente y actualizar su texto
+                    KeyboardConfig config = configRepository != null ? configRepository.load() : null;
+                    KeyboardLayoutConfig activeLayout = config != null
+                            ? KeyboardConfigRepository.resolveActiveLayout(
+                                    config,
+                                    KeyboardConfigRepository.resolveOrientation(FloatingButtonService.this)
+                            )
+                            : null;
+                    // Buscar el StatefulButtonView correspondiente y actualizar su etiqueta para la capa activa
                     for (FloatingButtonEntry entry : floatingButtons) {
                         StatefulButtonView statefulButton = entry.view;
                         if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
-                            // Se encontró el botón, ahora le pedimos que recargue su texto
-                            statefulButton.setButtonTextFromPrefs();
-                            break; // Ya lo encontramos, salimos del bucle
+                            statefulButton.refreshForLayer(activeLayout, activeLayerId);
+                            applyModifierStateToView(statefulButton);
+                            break;
                         }
                     }
                 }
@@ -948,6 +995,7 @@ public class FloatingButtonService extends Service {
             activeInstanceRef = null;
         }
         currentModifierStates.clear();
+        activeLayerId = null;
         removeAllFloatingViews();
         buttonsVisible = false;
 

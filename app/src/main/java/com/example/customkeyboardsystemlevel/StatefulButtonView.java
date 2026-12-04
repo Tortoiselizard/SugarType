@@ -26,6 +26,7 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
 public class StatefulButtonView extends FrameLayout {
@@ -62,6 +63,7 @@ public class StatefulButtonView extends FrameLayout {
     private boolean selectedForEditing = false;
     private ModifierKey assignedModifier = null;
     private ModifierVisualState modifierVisualState = ModifierVisualState.OFF;
+    private boolean layerSwitchAction = false;
     private String baseLabel = "";
 
     private static final int EDITING_BACKGROUND_COLOR = 0xFFF0F0F0;
@@ -80,6 +82,9 @@ public class StatefulButtonView extends FrameLayout {
     private static final int MOD_LOCKED_GLOW_COLOR = 0xB300BCD4;
     private static final int MOD_BORDER_WIDTH_DP = 3;
     private static final int MOD_GLOW_INSET_DP = 3;
+    private static final int LAYER_SWITCH_BACKGROUND_COLOR = 0xDBD97706;
+    private static final int LAYER_SWITCH_BORDER_COLOR = 0xD9FEF3C7;
+    private static final int LAYER_SWITCH_BORDER_WIDTH_DP = 2;
     private static final float MIN_TEXT_SIZE_SP = 12f;
     private static final float MAX_TEXT_SIZE_SP = 36f;
     private static final float TEXT_SIZE_RATIO = 0.4f;
@@ -282,9 +287,17 @@ public class StatefulButtonView extends FrameLayout {
                 config,
                 KeyboardConfigRepository.resolveOrientation(getContext())
         );
-        LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
-        KeyAction action = baseLayer != null
-                ? baseLayer.getAction(this.buttonValue, GestureType.CLICK)
+        refreshForLayer(activeLayout, null);
+    }
+
+    /**
+     * Actualiza la etiqueta y metadatos visuales del botón para la capa activa
+     * sin recrear la vista ni tocar WindowManager (SUG-50).
+     */
+    public void refreshForLayer(KeyboardLayoutConfig activeLayout, String layerId) {
+        LayerConfig layer = LayerManager.resolveLayer(activeLayout, layerId);
+        KeyAction action = layer != null
+                ? layer.getAction(this.buttonValue, GestureType.CLICK)
                 : KeyAction.none();
         if (action.getType() == ActionType.MODIFIER) {
             this.assignedModifier = ModifierKey.findByName(action.getValue());
@@ -292,7 +305,10 @@ public class StatefulButtonView extends FrameLayout {
             this.assignedModifier = null;
             this.modifierVisualState = ModifierVisualState.OFF;
         }
-        this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue);
+        this.layerSwitchAction = action.getType() == ActionType.LAYER_SWITCH
+                && activeLayout != null
+                && activeLayout.findLayerById(action.getValue()) != null;
+        this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue, activeLayout);
         applyTextSize();
         updateButtonLabel();
         updateButtonState();
@@ -379,6 +395,16 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
+        } else if (layerSwitchAction) {
+            background.setColor(LAYER_SWITCH_BACKGROUND_COLOR);
+            int strokePx = ButtonStyle.borderWidthToPx(LAYER_SWITCH_BORDER_WIDTH_DP, density);
+            if (strokePx > 0) {
+                background.setStroke(strokePx, LAYER_SWITCH_BORDER_COLOR);
+            }
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
+            button.setBackground(background);
         } else {
             ButtonStyle effectiveStyle = buttonStyle != null
                     ? buttonStyle

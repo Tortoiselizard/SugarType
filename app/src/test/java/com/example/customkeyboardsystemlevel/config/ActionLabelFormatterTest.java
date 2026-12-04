@@ -53,6 +53,36 @@ public class ActionLabelFormatterTest {
     }
 
     @Test
+    public void formatLayerSwitchUsesLayoutLayerNameAndHandlesDeletedLayer() {
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                java.util.Collections.emptyList(),
+                java.util.Arrays.asList(
+                        new LayerConfig("layer_base", "Base"),
+                        new LayerConfig("layer_symbols", "Símbolos")
+                ),
+                "layer_base"
+        );
+
+        assertEquals("Base", ActionLabelFormatter.formatButtonLabel(
+                KeyAction.layerSwitch("layer_base"), "3", layout));
+        assertEquals("Símb.", ActionLabelFormatter.formatButtonLabel(
+                KeyAction.layerSwitch("layer_symbols"), "3", layout));
+        assertEquals("3", ActionLabelFormatter.formatButtonLabel(
+                KeyAction.layerSwitch("layer_deleted"), "3", layout));
+
+        assertEquals("Capa: Base", ActionLabelFormatter.formatListSummary(
+                KeyAction.layerSwitch("layer_base"), layout));
+        assertEquals("Capa: Símbolos", ActionLabelFormatter.formatListSummary(
+                KeyAction.layerSwitch("layer_symbols"), layout));
+        assertEquals("Capa: (eliminada)", ActionLabelFormatter.formatListSummary(
+                KeyAction.layerSwitch("layer_deleted"), layout));
+    }
+
+    @Test
     public void effectiveTypeTreatsEmptyTextAndNullAsNone() {
         assertEquals(ActionType.NONE, ActionLabelFormatter.effectiveType(null));
         assertEquals(ActionType.NONE, ActionLabelFormatter.effectiveType(KeyAction.none()));

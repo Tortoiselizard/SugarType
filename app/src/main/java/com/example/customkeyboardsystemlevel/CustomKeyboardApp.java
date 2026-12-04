@@ -21,7 +21,6 @@ import com.example.customkeyboardsystemlevel.config.KeyCatalog;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
-import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
 
@@ -41,8 +40,8 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private final ArrayList<Integer> dataList = new ArrayList<>();
     private final ModifierStateManager modifierStateManager = new ModifierStateManager();
+    private final ActiveLayerController activeLayerController = new ActiveLayerController();
     private KeyboardConfigRepository configRepository;
-    private LayerConfig activeBaseLayer;
     private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private KeyActionListener keyActionListener;
@@ -137,13 +136,17 @@ public class CustomKeyboardApp extends InputMethodService {
     public void onWindowShown() {
         super.onWindowShown();
         loadConfigFromRepository();
+        // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
+        String baseLayerId = activeLayerController.resetToBase();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_SHOW);
             intent.putIntegerArrayListExtra(MainActivity.DATA_LIST_KEY, new ArrayList<>(dataList));
             intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, baseLayerId);
             startService(intent);
             floatingServiceRequested = true;
+            FloatingButtonService.updateActiveLayer(baseLayerId);
             syncModifierVisuals();
         }
     }
@@ -152,6 +155,8 @@ public class CustomKeyboardApp extends InputMethodService {
     public void onWindowHidden() {
         super.onWindowHidden();
         clearAllModifiers();
+        String baseLayerId = activeLayerController.resetToBase();
+        FloatingButtonService.updateActiveLayer(baseLayerId);
         if (floatingServiceRequested) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_HIDE);
@@ -177,14 +182,14 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         sharedPreferences = null;
         configRepository = null;
-        activeBaseLayer = null;
+        activeLayerController.clear();
         dataList.clear();
     }
 
     private void loadConfigFromRepository() {
         dataList.clear();
-        activeBaseLayer = null;
         if (configRepository == null) {
+            activeLayerController.clear();
             return;
         }
         KeyboardConfig config = configRepository.load();
@@ -193,6 +198,7 @@ public class CustomKeyboardApp extends InputMethodService {
                 KeyboardConfigRepository.resolveOrientation(this)
         );
         if (activeLayout == null) {
+            activeLayerController.clear();
             return;
         }
         for (ButtonConfig button : activeLayout.getButtons()) {
@@ -202,34 +208,35 @@ public class CustomKeyboardApp extends InputMethodService {
                 // Ignorar valores no numéricos si los hubiera
             }
         }
-        activeBaseLayer = activeLayout.getBaseLayer();
+        activeLayerController.loadLayout(activeLayout);
     }
 
     private void handleKeyClick(String buttonValue) {
-        KeyAction action = activeBaseLayer != null
-                ? activeBaseLayer.getAction(buttonValue, GestureType.CLICK)
-                : KeyAction.none();
+        KeyAction action = activeLayerController.resolveAction(buttonValue, GestureType.CLICK);
         executeAction(action);
     }
 
     private void handleKeyHold(String buttonValue) {
-        KeyAction action = activeBaseLayer != null
-                ? activeBaseLayer.getAction(buttonValue, GestureType.HOLD)
-                : KeyAction.none();
+        KeyAction action = activeLayerController.resolveAction(buttonValue, GestureType.HOLD);
         executeAction(action);
     }
 
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
         GestureType gesture = GestureType.fromName(direction.name());
-        KeyAction action = (activeBaseLayer != null && gesture != null)
-                ? activeBaseLayer.getAction(buttonValue, gesture)
-                : KeyAction.none();
+        KeyAction action = activeLayerController.resolveAction(buttonValue, gesture);
         executeAction(action);
     }
 
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
         ActionType type = safeAction.getType();
+        if (type == ActionType.LAYER_SWITCH) {
+            if (activeLayerController.switchToLayer(safeAction.getValue())) {
+                FloatingButtonService.updateActiveLayer(activeLayerController.getActiveLayerId());
+                syncModifierVisuals();
+            }
+            return;
+        }
         if (type == ActionType.MODIFIER) {
             ModifierKey modifier = ModifierKey.findByName(safeAction.getValue());
             if (modifier != null) {

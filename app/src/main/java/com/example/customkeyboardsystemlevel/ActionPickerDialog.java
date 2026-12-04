@@ -26,13 +26,16 @@ import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyCatalog;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
  * Diálogo modal para elegir la acción de un botón o gesto:
- * Sin acción, Texto libre, Tecla especial (organizada en 3 categorías) o Modificador.
+ * Sin acción, Texto libre, Tecla especial (organizada en 3 categorías), Modificador o Cambiar de capa.
  */
 public final class ActionPickerDialog {
 
@@ -46,23 +49,28 @@ public final class ActionPickerDialog {
     private final Context context;
     private final String buttonId;
     private final GestureType gesture;
+    private final List<LayerConfig> availableLayers;
+    private final String editingLayerId;
     private final OnActionSavedListener listener;
 
     private ActionType draftType;
     private String draftTextValue;
     private String draftKeyCodeName;
     private String draftModifierName;
+    private String draftTargetLayerId;
     private KeyCatalog.Category draftCategory;
 
     private TextView buttonTypeNone;
     private TextView buttonTypeText;
     private TextView buttonTypeKey;
     private TextView buttonTypeModifier;
+    private TextView buttonTypeLayerSwitch;
 
     private View panelNone;
     private View panelText;
     private View panelKey;
     private View panelModifier;
+    private View panelLayerSwitch;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -70,17 +78,24 @@ public final class ActionPickerDialog {
     private TextView tabKeyFunction;
     private LinearLayout gridSpecialKeys;
     private LinearLayout gridModifiers;
+    private LinearLayout listTargetLayers;
 
     private ActionPickerDialog(
             Context context,
             String buttonId,
             GestureType gesture,
             KeyAction initialAction,
+            List<LayerConfig> availableLayers,
+            String editingLayerId,
             OnActionSavedListener listener
     ) {
         this.context = context;
         this.buttonId = buttonId != null ? buttonId : "";
         this.gesture = gesture != null ? gesture : GestureType.CLICK;
+        this.availableLayers = availableLayers != null
+                ? new ArrayList<>(availableLayers)
+                : Collections.emptyList();
+        this.editingLayerId = editingLayerId;
         this.listener = listener;
         initDraft(initialAction);
     }
@@ -92,16 +107,37 @@ public final class ActionPickerDialog {
             KeyAction initialAction,
             @NonNull OnActionSavedListener listener
     ) {
-        return new ActionPickerDialog(context, buttonId, gesture, initialAction, listener).createAndShow();
+        return show(context, buttonId, gesture, initialAction, Collections.emptyList(), null, listener);
+    }
+
+    public static Dialog show(
+            @NonNull Context context,
+            @NonNull String buttonId,
+            @NonNull GestureType gesture,
+            KeyAction initialAction,
+            List<LayerConfig> availableLayers,
+            String editingLayerId,
+            @NonNull OnActionSavedListener listener
+    ) {
+        return new ActionPickerDialog(
+                context,
+                buttonId,
+                gesture,
+                initialAction,
+                availableLayers,
+                editingLayerId,
+                listener
+        ).createAndShow();
     }
 
     private void initDraft(KeyAction initialAction) {
         ActionType effective = ActionLabelFormatter.effectiveType(initialAction);
-        this.draftType = (effective == ActionType.LAYER_SWITCH) ? ActionType.NONE : effective;
+        this.draftType = effective;
         this.draftTextValue = "";
         this.draftKeyCodeName = KeyCatalog.getKeysByCategory(KeyCatalog.Category.NAVIGATION)
                 .get(0).getCodeName();
         this.draftModifierName = ModifierKey.CTRL.name();
+        this.draftTargetLayerId = pickDefaultTargetLayerId();
         this.draftCategory = KeyCatalog.Category.NAVIGATION;
 
         if (initialAction == null) {
@@ -120,7 +156,33 @@ public final class ActionPickerDialog {
             if (mod != null) {
                 this.draftModifierName = mod.name();
             }
+        } else if (effective == ActionType.LAYER_SWITCH) {
+            String initialTarget = initialAction.getValue();
+            if (hasLayer(initialTarget)) {
+                this.draftTargetLayerId = initialTarget;
+            }
         }
+    }
+
+    private boolean hasLayer(String layerId) {
+        if (layerId == null || layerId.isEmpty()) {
+            return false;
+        }
+        for (LayerConfig layer : availableLayers) {
+            if (layerId.equals(layer.getId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private String pickDefaultTargetLayerId() {
+        for (LayerConfig layer : availableLayers) {
+            if (editingLayerId == null || !editingLayerId.equals(layer.getId())) {
+                return layer.getId();
+            }
+        }
+        return availableLayers.isEmpty() ? "" : availableLayers.get(0).getId();
     }
 
     private Dialog createAndShow() {
@@ -164,11 +226,13 @@ public final class ActionPickerDialog {
         buttonTypeText = root.findViewById(R.id.buttonTypeText);
         buttonTypeKey = root.findViewById(R.id.buttonTypeKey);
         buttonTypeModifier = root.findViewById(R.id.buttonTypeModifier);
+        buttonTypeLayerSwitch = root.findViewById(R.id.buttonTypeLayerSwitch);
 
         buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
         buttonTypeText.setOnClickListener(v -> selectType(ActionType.TEXT));
         buttonTypeKey.setOnClickListener(v -> selectType(ActionType.KEY));
         buttonTypeModifier.setOnClickListener(v -> selectType(ActionType.MODIFIER));
+        buttonTypeLayerSwitch.setOnClickListener(v -> selectType(ActionType.LAYER_SWITCH));
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
         panelConfig.setBackground(makeRoundedDrawable(
@@ -182,6 +246,7 @@ public final class ActionPickerDialog {
         panelText = root.findViewById(R.id.panelText);
         panelKey = root.findViewById(R.id.panelKey);
         panelModifier = root.findViewById(R.id.panelModifier);
+        panelLayerSwitch = root.findViewById(R.id.panelLayerSwitch);
 
         editTextActionValue = root.findViewById(R.id.editTextActionValue);
         editTextActionValue.setBackground(makeRoundedDrawable(
@@ -216,6 +281,7 @@ public final class ActionPickerDialog {
 
         gridSpecialKeys = root.findViewById(R.id.gridSpecialKeys);
         gridModifiers = root.findViewById(R.id.gridModifiers);
+        listTargetLayers = root.findViewById(R.id.listTargetLayers);
 
         TextView cancelBtn = root.findViewById(R.id.buttonCancelAction);
         cancelBtn.setBackground(makeRoundedDrawable(
@@ -241,6 +307,9 @@ public final class ActionPickerDialog {
 
     private void selectType(ActionType type) {
         this.draftType = type;
+        if (type == ActionType.LAYER_SWITCH && !hasLayer(draftTargetLayerId)) {
+            this.draftTargetLayerId = pickDefaultTargetLayerId();
+        }
         renderAll();
         if (type == ActionType.TEXT && editTextActionValue != null) {
             editTextActionValue.requestFocus();
@@ -261,6 +330,8 @@ public final class ActionPickerDialog {
                 return KeyAction.key(draftKeyCodeName);
             case MODIFIER:
                 return KeyAction.modifier(draftModifierName);
+            case LAYER_SWITCH:
+                return KeyAction.layerSwitch(draftTargetLayerId);
             case NONE:
             default:
                 return KeyAction.none();
@@ -272,16 +343,113 @@ public final class ActionPickerDialog {
         styleTypeOption(buttonTypeText, draftType == ActionType.TEXT);
         styleTypeOption(buttonTypeKey, draftType == ActionType.KEY);
         styleTypeOption(buttonTypeModifier, draftType == ActionType.MODIFIER);
+        styleLayerTypeOption(buttonTypeLayerSwitch, draftType == ActionType.LAYER_SWITCH);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
         panelText.setVisibility(draftType == ActionType.TEXT ? View.VISIBLE : View.GONE);
         panelKey.setVisibility(draftType == ActionType.KEY ? View.VISIBLE : View.GONE);
         panelModifier.setVisibility(draftType == ActionType.MODIFIER ? View.VISIBLE : View.GONE);
+        panelLayerSwitch.setVisibility(draftType == ActionType.LAYER_SWITCH ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
         } else if (draftType == ActionType.MODIFIER) {
             renderModifierPanel();
+        } else if (draftType == ActionType.LAYER_SWITCH) {
+            renderLayerSwitchPanel();
+        }
+    }
+
+    private void styleLayerTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_layer_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_layer_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_layer_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void renderLayerSwitchPanel() {
+        listTargetLayers.removeAllViews();
+        int gapPx = dpToPx(6);
+        int padH = dpToPx(12);
+        int padV = dpToPx(10);
+
+        for (int i = 0; i < availableLayers.size(); i++) {
+            final LayerConfig layer = availableLayers.get(i);
+            boolean selected = layer.getId().equals(draftTargetLayerId);
+
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setClickable(true);
+            row.setFocusable(true);
+            row.setMinimumHeight(dpToPx(44));
+            row.setPadding(padH, padV, padH, padV);
+            row.setContentDescription(context.getString(R.string.action_layer_choice_desc, layer.getName()));
+
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) {
+                rowLp.topMargin = gapPx;
+            }
+            row.setLayoutParams(rowLp);
+
+            int textColor;
+            if (selected) {
+                row.setBackground(makeRoundedDrawable(
+                        ContextCompat.getColor(context, R.color.action_chip_layer_bg),
+                        ContextCompat.getColor(context, R.color.action_chip_layer_border),
+                        1.5f,
+                        10
+                ));
+                textColor = ContextCompat.getColor(context, R.color.action_chip_layer_text);
+            } else {
+                row.setBackground(makeRoundedDrawable(
+                        ContextCompat.getColor(context, R.color.style_sheet_bg),
+                        ContextCompat.getColor(context, R.color.style_border_soft),
+                        1.5f,
+                        10
+                ));
+                textColor = ContextCompat.getColor(context, R.color.style_text_main);
+            }
+
+            TextView nameView = new TextView(context);
+            nameView.setText(layer.getName());
+            nameView.setTextSize(13.5f);
+            nameView.setTypeface(null, Typeface.BOLD);
+            nameView.setSingleLine(true);
+            nameView.setEllipsize(TextUtils.TruncateAt.END);
+            nameView.setTextColor(textColor);
+            LinearLayout.LayoutParams nameLp = new LinearLayout.LayoutParams(
+                    0,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    1f
+            );
+            nameView.setLayoutParams(nameLp);
+
+            TextView markView = new TextView(context);
+            markView.setText(selected
+                    ? R.string.action_layer_selected_mark
+                    : R.string.action_layer_arrow_mark);
+            markView.setTextSize(14f);
+            markView.setTypeface(null, Typeface.BOLD);
+            markView.setTextColor(textColor);
+
+            row.addView(nameView);
+            row.addView(markView);
+            row.setOnClickListener(v -> {
+                draftTargetLayerId = layer.getId();
+                renderLayerSwitchPanel();
+            });
+            listTargetLayers.addView(row);
         }
     }
 

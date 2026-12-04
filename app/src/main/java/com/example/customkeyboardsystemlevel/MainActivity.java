@@ -73,6 +73,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String STATE_SELECTED_ORIENTATION = "selected_orientation";
     private static final String STATE_SELECTED_LAYOUT_ID = "selected_layout_id";
     private static final String STATE_SELECTED_LAYER_ID = "selected_layer_id";
+    private static final String STATE_EDITING_ACTIVE = "editing_active";
     private static final int MENU_LAYOUT_RENAME = 1;
     private static final int MENU_LAYOUT_DELETE = 2;
     private static final int MENU_LAYER_RENAME = 1;
@@ -101,6 +102,11 @@ public class MainActivity extends AppCompatActivity {
             }
             selectedLayoutId = savedInstanceState.getString(STATE_SELECTED_LAYOUT_ID);
             selectedLayerId = savedInstanceState.getString(STATE_SELECTED_LAYER_ID);
+            isFloatingButtonServiceActive = savedInstanceState.getBoolean(STATE_EDITING_ACTIVE, false)
+                    && FloatingButtonService.isEditingActive();
+            if (isFloatingButtonServiceActive) {
+                binding.buttonEditItem.setText(R.string.main_button_edit_on);
+            }
         }
 
         dataList = new ArrayList<>();
@@ -146,6 +152,7 @@ public class MainActivity extends AppCompatActivity {
         if (selectedLayerId != null) {
             outState.putString(STATE_SELECTED_LAYER_ID, selectedLayerId);
         }
+        outState.putBoolean(STATE_EDITING_ACTIVE, isFloatingButtonServiceActive);
     }
 
     private KeyboardLayoutConfig resolveSelectedLayout(KeyboardConfig config) {

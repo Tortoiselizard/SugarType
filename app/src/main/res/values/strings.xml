@@ -13,6 +13,7 @@
 
     <string name="main_title_keys">Teclas</string>
     <string name="main_button_style">Estilo</string>
+    <string name="main_button_edit_on">Edit (ON)</string>
 
     <string name="style_editor_title">Estilo general</string>
     <string name="style_editor_subtitle">Aplica a todos los botones sin estilo propio</string>

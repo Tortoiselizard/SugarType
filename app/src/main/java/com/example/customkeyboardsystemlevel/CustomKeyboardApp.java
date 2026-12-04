@@ -2,6 +2,7 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
@@ -22,6 +23,7 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
+import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
 
 import java.lang.ref.WeakReference;
@@ -46,6 +48,8 @@ public class CustomKeyboardApp extends InputMethodService {
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private KeyActionListener keyActionListener;
     private boolean floatingServiceRequested = false;
+    private Orientation currentOrientation = Orientation.PORTRAIT;
+    private String currentLayoutId = null;
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -135,20 +139,38 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onWindowShown() {
         super.onWindowShown();
-        loadConfigFromRepository();
+        Orientation orientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+        loadConfigFromRepository(orientation);
         // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
         String baseLayerId = activeLayerController.resetToBase();
+        clearAllModifiers();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_SHOW);
             intent.putIntegerArrayListExtra(MainActivity.DATA_LIST_KEY, new ArrayList<>(dataList));
             intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
+            intent.putExtra(MainActivity.EXTRA_ORIENTATION, orientation.name());
+            if (currentLayoutId != null) {
+                intent.putExtra(MainActivity.EXTRA_LAYOUT_ID, currentLayoutId);
+            }
             intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, baseLayerId);
             startService(intent);
             floatingServiceRequested = true;
             FloatingButtonService.updateActiveLayer(baseLayerId);
             syncModifierVisuals();
         }
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        Orientation newOrientation = OrientationLayoutResolver.resolveOrientation(newConfig);
+        if (newOrientation == currentOrientation) {
+            return;
+        }
+        loadConfigFromRepository(newOrientation);
+        activeLayerController.resetToBase();
+        clearAllModifiers();
     }
 
     @Override
@@ -182,11 +204,20 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         sharedPreferences = null;
         configRepository = null;
+        currentLayoutId = null;
         activeLayerController.clear();
         dataList.clear();
     }
 
     private void loadConfigFromRepository() {
+        Orientation orientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+        loadConfigFromRepository(orientation);
+    }
+
+    private void loadConfigFromRepository(Orientation orientation) {
+        Orientation targetOrientation = orientation != null ? orientation : Orientation.PORTRAIT;
+        currentOrientation = targetOrientation;
+        currentLayoutId = null;
         dataList.clear();
         if (configRepository == null) {
             activeLayerController.clear();
@@ -195,12 +226,13 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
                 config,
-                KeyboardConfigRepository.resolveOrientation(this)
+                targetOrientation
         );
         if (activeLayout == null) {
             activeLayerController.clear();
             return;
         }
+        currentLayoutId = activeLayout.getId();
         for (ButtonConfig button : activeLayout.getButtons()) {
             try {
                 dataList.add(Integer.parseInt(button.getId().trim()));

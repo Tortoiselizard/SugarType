@@ -49,10 +49,19 @@ public class FloatingButtonService extends Service {
     private static final class FloatingButtonEntry {
         final StatefulButtonView view;
         final WindowManager.LayoutParams params;
+        final Orientation orientation;
+        final String layoutId;
 
-        FloatingButtonEntry(StatefulButtonView view, WindowManager.LayoutParams params) {
+        FloatingButtonEntry(
+                StatefulButtonView view,
+                WindowManager.LayoutParams params,
+                Orientation orientation,
+                String layoutId
+        ) {
             this.view = view;
             this.params = params;
+            this.orientation = orientation;
+            this.layoutId = layoutId;
         }
     }
 
@@ -76,9 +85,15 @@ public class FloatingButtonService extends Service {
     
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
+    private Orientation currentDeviceOrientation = Orientation.PORTRAIT;
     private Orientation editingOrientation = null;
     private String editingLayoutId = null;
-    private String currentRenderedLayoutId = null;
+    private Orientation workingOrientation = null;
+    private String workingLayoutId = null;
+    private Orientation mountedOrientation = null;
+    private String mountedLayoutId = null;
+    private String mountedLayerId = null;
+    private int mountGeneration = 0;
     private String activeLayerId = null;
     private KeyboardConfigRepository configRepository;
 
@@ -90,6 +105,9 @@ public class FloatingButtonService extends Service {
     private TextView sizeBadgeView = null;
     private SeekBar sizeSeekBar = null;
     private String selectedButtonId = null;
+    private int editSizeBarGeneration = -1;
+    private Orientation editSizeBarOrientation = null;
+    private String editSizeBarLayoutId = null;
     private boolean updatingSizeControls = false;
 
     // Posición inicial por defecto si no se encuentra ninguna guardada.
@@ -121,6 +139,7 @@ public class FloatingButtonService extends Service {
         
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         configRepository = new KeyboardConfigRepository(this);
+        currentDeviceOrientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
         updateGestureThresholds();
 
         dataUpdateReceiver = new DataUpdateReceiver();
@@ -146,6 +165,62 @@ public class FloatingButtonService extends Service {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         updateGestureThresholds();
+
+        Orientation previousOrientation = currentDeviceOrientation;
+        Orientation newOrientation = OrientationLayoutResolver.resolveOrientation(newConfig);
+        currentDeviceOrientation = newOrientation;
+
+        OrientationLayoutResolver.Action action = OrientationLayoutResolver.resolveChange(
+                previousOrientation,
+                newOrientation,
+                buttonsVisible,
+                currentButtonState
+        );
+        if (action == OrientationLayoutResolver.Action.NO_OP) {
+            return;
+        }
+        if (action == OrientationLayoutResolver.Action.DISCARD_HIDDEN_CACHE) {
+            removeAllFloatingViews();
+            return;
+        }
+        if (action == OrientationLayoutResolver.Action.PRESERVE_EDITING_LAYOUT) {
+            mountGeneration++;
+            hideEditSizeBar();
+            return;
+        }
+        if (action == OrientationLayoutResolver.Action.RELOAD_WORKING_LAYOUT) {
+            reloadWorkingLayoutForOrientation(newOrientation);
+        }
+    }
+
+    private void reloadWorkingLayoutForOrientation(Orientation orientation) {
+        workingOrientation = orientation;
+        workingLayoutId = null;
+        currentModifierStates.clear();
+        if (configRepository == null) {
+            removeAllFloatingViews();
+            buttonsVisible = false;
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(config, orientation);
+        if (activeLayout == null) {
+            activeLayerId = null;
+            removeAllFloatingViews();
+            buttonsVisible = false;
+            return;
+        }
+        workingLayoutId = activeLayout.getId();
+        activeLayerId = activeLayout.getBaseLayerId();
+        ArrayList<Integer> newItems = new ArrayList<>();
+        for (ButtonConfig button : activeLayout.getButtons()) {
+            try {
+                newItems.add(Integer.parseInt(button.getId().trim()));
+            } catch (NumberFormatException e) {
+                // Ignorar valores no numéricos si los hubiera
+            }
+        }
+        updateButtons(newItems);
     }
 
     private void updateGestureThresholds() {
@@ -186,9 +261,23 @@ public class FloatingButtonService extends Service {
                 if (intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)) {
                     this.editingLayoutId = intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID);
                 }
+                this.workingOrientation = null;
+                this.workingLayoutId = null;
             } else {
                 this.editingOrientation = null;
                 this.editingLayoutId = null;
+                Orientation resolvedOrientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+                if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                    String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                    if (rawOrientation != null) {
+                        resolvedOrientation = Orientation.fromName(rawOrientation, resolvedOrientation);
+                    }
+                }
+                this.currentDeviceOrientation = resolvedOrientation;
+                this.workingOrientation = resolvedOrientation;
+                this.workingLayoutId = intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)
+                        ? intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID)
+                        : null;
             }
 
             if (intent.hasExtra(MainActivity.DATA_LIST_KEY)) {
@@ -247,25 +336,44 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    static boolean isEditingActive() {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        return service != null
+                && service.buttonsVisible
+                && service.currentButtonState == StatefulButtonView.State.EDITING;
+    }
+
+    private Orientation resolveTargetOrientation() {
+        if (currentButtonState == StatefulButtonView.State.EDITING && editingOrientation != null) {
+            return editingOrientation;
+        }
+        if (currentButtonState == StatefulButtonView.State.WORKING && workingOrientation != null) {
+            return workingOrientation;
+        }
+        return currentDeviceOrientation != null
+                ? currentDeviceOrientation
+                : OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+    }
+
     private KeyboardLayoutConfig resolveCurrentLayout(KeyboardConfig config) {
         if (config == null) {
             return null;
         }
+        Orientation targetOrientation = resolveTargetOrientation();
         if (currentButtonState == StatefulButtonView.State.EDITING
                 && (editingOrientation != null || editingLayoutId != null)) {
-            Orientation targetOrientation = editingOrientation != null
-                    ? editingOrientation
-                    : KeyboardConfigRepository.resolveOrientation(this);
             return LayoutManager.resolveLayout(config, targetOrientation, editingLayoutId);
         }
-        return KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        if (workingLayoutId != null) {
+            return LayoutManager.resolveLayout(config, targetOrientation, workingLayoutId);
+        }
+        return KeyboardConfigRepository.resolveActiveLayout(config, targetOrientation);
     }
 
     private void applyActiveLayer(String layerId) {
         this.activeLayerId = layerId;
+        this.mountedLayerId = layerId;
         if (floatingButtons.isEmpty() || configRepository == null) {
             return;
         }
@@ -334,11 +442,14 @@ public class FloatingButtonService extends Service {
             hideEditSizeBar();
         }
         KeyboardConfig config = configRepository.load();
+        Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         String targetLayoutId = activeLayout != null ? activeLayout.getId() : null;
         if (!floatingButtons.isEmpty()
                 && items.equals(currentItems)
-                && Objects.equals(targetLayoutId, currentRenderedLayoutId)) {
+                && Objects.equals(targetOrientation, mountedOrientation)
+                && Objects.equals(targetLayoutId, mountedLayoutId)) {
+            mountedLayerId = activeLayerId;
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
                 entry.view.setState(currentButtonState);
@@ -379,6 +490,7 @@ public class FloatingButtonService extends Service {
     }
 
     private void removeAllFloatingViews() {
+        mountGeneration++;
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null && entry.view.getParent() != null) {
@@ -387,7 +499,9 @@ public class FloatingButtonService extends Service {
         }
         floatingButtons.clear();
         currentItems = null;
-        currentRenderedLayoutId = null;
+        mountedOrientation = null;
+        mountedLayoutId = null;
+        mountedLayerId = null;
     }
 
     /**
@@ -400,8 +514,13 @@ public class FloatingButtonService extends Service {
         removeAllFloatingViews();
 
         KeyboardConfig config = configRepository.load();
+        Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
-        currentRenderedLayoutId = activeLayout != null ? activeLayout.getId() : null;
+        mountedOrientation = activeLayout != null ? activeLayout.getOrientation() : targetOrientation;
+        mountedLayoutId = activeLayout != null ? activeLayout.getId() : null;
+        mountedLayerId = activeLayerId;
+        final Orientation viewOrientation = mountedOrientation;
+        final String viewLayoutId = mountedLayoutId;
 
         StatefulButtonView.State initialState = this.currentButtonState;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
@@ -466,14 +585,14 @@ public class FloatingButtonService extends Service {
 
             // PASO 4: Añadir el listener de arrastre a esta nueva vista y sus parámetros.
             // MODIFICACIÓN: Se añade el itemNumber para guardar la posición.
-            setupDragListener(statefulButton, individualParams, itemNumber);
+            setupDragListener(statefulButton, individualParams, itemNumber, viewOrientation, viewLayoutId);
 
             // PASO 5: Añadir la vista al WindowManager. Esto crea la ventana flotante.
             windowManager.addView(statefulButton, individualParams);
             viewCreationCount++;
 
             // PASO 6: Rastrear la vista y sus parámetros para poder reutilizarla u ocultarla más tarde.
-            floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams));
+            floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams, viewOrientation, viewLayoutId));
         }
 
         currentItems = new ArrayList<>(items);
@@ -484,13 +603,21 @@ public class FloatingButtonService extends Service {
      * MODIFICADO: Se añade el parámetro itemNumber para guardar la posición al finalizar el arrastre.
      * ADICIÓN: Lógica para detectar deslizamiento (swipe) en modo WORKING.
      */
-    private void setupDragListener(final View viewToDrag, final WindowManager.LayoutParams viewParams, final int itemNumber) {
+    private void setupDragListener(
+            final View viewToDrag,
+            final WindowManager.LayoutParams viewParams,
+            final int itemNumber,
+            final Orientation viewOrientation,
+            final String viewLayoutId
+    ) {
         viewToDrag.setOnTouchListener(new View.OnTouchListener() {
             private int initialX;
             private int initialY;
             private float initialTouchX;
             private float initialTouchY;
             private long startTime;
+            private int touchGeneration = -1;
+            private boolean dragCancelledByRotation = false;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
             private static final int MAX_CLICK_DURATION = 200;
 
@@ -513,12 +640,27 @@ public class FloatingButtonService extends Service {
                         initialTouchX = event.getRawX();
                         initialTouchY = event.getRawY();
                         startTime = System.currentTimeMillis();
+                        touchGeneration = mountGeneration;
+                        dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
                         EstadoPrueba.abajo(FloatingButtonService.this, itemNumber, state.name()); // señal de pruebas (SUG-37)
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         // Solo permitimos el *arrastre de la vista* si el estado es EDITING.
                         if (state == StatefulButtonView.State.EDITING) {
+                            if (touchGeneration != mountGeneration) {
+                                if (!dragCancelledByRotation) {
+                                    dragCancelledByRotation = true;
+                                    isMoving = false;
+                                    viewParams.x = initialX;
+                                    viewParams.y = initialY;
+                                    if (viewToDrag.getParent() != null) {
+                                        windowManager.updateViewLayout(viewToDrag, viewParams);
+                                    }
+                                    EstadoPrueba.cancela();
+                                }
+                                return true;
+                            }
                             // Solo procesar el movimiento si el movimiento excede la tolerancia para evitar
                             // un arrastre accidental al intentar un click.
                             if (Math.abs(event.getRawX() - initialTouchX) > touchSlopPx || 
@@ -604,6 +746,19 @@ public class FloatingButtonService extends Service {
 
                         } else if (state == StatefulButtonView.State.EDITING) {
                             // --- Lógica para EDITING: Click vs Drag ---
+                            if (touchGeneration != mountGeneration) {
+                                if (isMoving && !dragCancelledByRotation) {
+                                    viewParams.x = initialX;
+                                    viewParams.y = initialY;
+                                    if (viewToDrag.getParent() != null) {
+                                        windowManager.updateViewLayout(viewToDrag, viewParams);
+                                    }
+                                }
+                                isMoving = false;
+                                dragCancelledByRotation = false;
+                                EstadoPrueba.cancela();
+                                return true;
+                            }
                             
                              if (endTime - startTime < MAX_CLICK_DURATION && 
                                 Math.abs(deltaX) < touchSlopPx && 
@@ -620,8 +775,9 @@ public class FloatingButtonService extends Service {
                                 return true; // Consumir el evento de clic.
                             } else if (isMoving) {
                                 // ************ MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
-                                // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio.
-                                saveButtonPosition(itemNumber, viewParams.x, viewParams.y);
+                                // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio
+                                // usando explícitamente el (orientation, layoutId) con el que se montó esta vista.
+                                saveButtonPosition(itemNumber, viewParams.x, viewParams.y, viewOrientation, viewLayoutId, touchGeneration);
                                 if (String.valueOf(itemNumber).equals(selectedButtonId)) {
                                     positionEditSizeBarForTarget(findFloatingButtonEntry(selectedButtonId));
                                 }
@@ -635,6 +791,8 @@ public class FloatingButtonService extends Service {
                         return false; 
                     case MotionEvent.ACTION_CANCEL:
                         // El sistema canceló el toque: solo se deja de estar presionada (señal de pruebas, SUG-37).
+                        isMoving = false;
+                        dragCancelledByRotation = false;
                         EstadoPrueba.cancela();
                         return false; // igual que antes: no se pide consumir el evento
                 }
@@ -643,12 +801,19 @@ public class FloatingButtonService extends Service {
         });
     }
 
-    private void saveButtonPosition(int itemNumber, int x, int y) {
-        if (configRepository == null) {
+    private void saveButtonPosition(
+            int itemNumber,
+            int x,
+            int y,
+            Orientation targetOrientation,
+            String targetLayoutId,
+            int expectedGeneration
+    ) {
+        if (configRepository == null || targetOrientation == null || expectedGeneration != mountGeneration) {
             return;
         }
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        KeyboardLayoutConfig activeLayout = LayoutManager.resolveLayout(config, targetOrientation, targetLayoutId);
         if (activeLayout == null) {
             return;
         }
@@ -719,6 +884,9 @@ public class FloatingButtonService extends Service {
         }
         String buttonId = target.view.getButtonValue();
         int sizeDp = target.view.getSizeDp();
+        editSizeBarGeneration = mountGeneration;
+        editSizeBarOrientation = target.orientation;
+        editSizeBarLayoutId = target.layoutId;
         if (editSizeBarView == null) {
             editSizeBarView = LayoutInflater.from(this).inflate(
                     R.layout.edit_size_bar,
@@ -803,7 +971,9 @@ public class FloatingButtonService extends Service {
     }
 
     private void applySelectedButtonSize(int requestedSizeDp, boolean persist) {
-        if (currentButtonState != StatefulButtonView.State.EDITING || selectedButtonId == null) {
+        if (currentButtonState != StatefulButtonView.State.EDITING
+                || selectedButtonId == null
+                || editSizeBarGeneration != mountGeneration) {
             return;
         }
         FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
@@ -835,16 +1005,35 @@ public class FloatingButtonService extends Service {
         }
 
         if (persist) {
-            saveButtonSizeAndPosition(selectedButtonId, newSizeDp, target.params.x, target.params.y);
+            saveButtonSizeAndPosition(
+                    selectedButtonId,
+                    newSizeDp,
+                    target.params.x,
+                    target.params.y,
+                    editSizeBarOrientation,
+                    editSizeBarLayoutId,
+                    editSizeBarGeneration
+            );
         }
     }
 
-    private void saveButtonSizeAndPosition(String buttonId, int sizeDp, int x, int y) {
-        if (configRepository == null || buttonId == null) {
+    private void saveButtonSizeAndPosition(
+            String buttonId,
+            int sizeDp,
+            int x,
+            int y,
+            Orientation targetOrientation,
+            String targetLayoutId,
+            int expectedGeneration
+    ) {
+        if (configRepository == null
+                || buttonId == null
+                || targetOrientation == null
+                || expectedGeneration != mountGeneration) {
             return;
         }
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        KeyboardLayoutConfig activeLayout = LayoutManager.resolveLayout(config, targetOrientation, targetLayoutId);
         if (activeLayout == null) {
             return;
         }
@@ -862,6 +1051,9 @@ public class FloatingButtonService extends Service {
 
     private void hideEditSizeBar() {
         selectedButtonId = null;
+        editSizeBarGeneration = -1;
+        editSizeBarOrientation = null;
+        editSizeBarLayoutId = null;
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setSelectedForEditing(false);
@@ -962,6 +1154,22 @@ public class FloatingButtonService extends Service {
                     if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
                         activeLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
                     }
+                } else {
+                    if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                        String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                        Orientation broadcastOrientation = rawOrientation != null
+                                ? Orientation.fromName(rawOrientation, null)
+                                : null;
+                        if (broadcastOrientation != null && broadcastOrientation != resolveTargetOrientation()) {
+                            return;
+                        }
+                    }
+                    if (intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID) && mountedLayoutId != null) {
+                        String broadcastLayoutId = intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID);
+                        if (broadcastLayoutId != null && !Objects.equals(broadcastLayoutId, mountedLayoutId)) {
+                            return;
+                        }
+                    }
                 }
 
                 if (dataList != null) {
@@ -1002,7 +1210,13 @@ public class FloatingButtonService extends Service {
             }
             ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
             if (dataList != null && buttonsVisible) {
-                updateButtons(dataList);
+                boolean sameMounted = Objects.equals(editingOrientation, mountedOrientation)
+                        && Objects.equals(editingLayoutId, mountedLayoutId)
+                        && Objects.equals(activeLayerId, mountedLayerId)
+                        && dataList.equals(currentItems);
+                if (!sameMounted) {
+                    updateButtons(dataList);
+                }
             }
         }
     }

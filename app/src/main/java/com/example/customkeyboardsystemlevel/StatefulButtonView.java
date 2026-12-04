@@ -16,6 +16,7 @@ import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
+import com.example.customkeyboardsystemlevel.config.ActionLabelFormatter;
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
@@ -241,8 +242,10 @@ public class StatefulButtonView extends FrameLayout {
         if (button == null) {
             return;
         }
+        boolean useCompactSize = assignedModifier != null
+                || (baseLabel != null && baseLabel.length() > 2);
         float textSizeSp;
-        if (assignedModifier != null) {
+        if (useCompactSize) {
             textSizeSp = Math.max(
                     MOD_MIN_TEXT_SIZE_SP,
                     Math.min(MOD_MAX_TEXT_SIZE_SP, Math.round(sizeDp * MOD_TEXT_SIZE_RATIO))
@@ -284,19 +287,12 @@ public class StatefulButtonView extends FrameLayout {
                 ? baseLayer.getAction(this.buttonValue, GestureType.CLICK)
                 : KeyAction.none();
         if (action.getType() == ActionType.MODIFIER) {
-            ModifierKey mod = ModifierKey.findByName(action.getValue());
-            this.assignedModifier = mod;
-            this.baseLabel = mod != null ? mod.getLabel() : this.buttonValue;
+            this.assignedModifier = ModifierKey.findByName(action.getValue());
         } else {
             this.assignedModifier = null;
             this.modifierVisualState = ModifierVisualState.OFF;
-            String savedText = action.getType() == ActionType.TEXT ? action.getValue() : "";
-            // Si el texto guardado está vacío, usa el número de ítem por defecto
-            if (savedText == null || savedText.isEmpty()) {
-                savedText = this.buttonValue;
-            }
-            this.baseLabel = savedText;
         }
+        this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue);
         applyTextSize();
         updateButtonLabel();
         updateButtonState();

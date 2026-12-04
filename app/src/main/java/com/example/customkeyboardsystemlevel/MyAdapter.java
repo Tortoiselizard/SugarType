@@ -2,13 +2,11 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
-import android.text.Editable;
-import android.text.TextWatcher;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
@@ -17,6 +15,7 @@ import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.example.customkeyboardsystemlevel.config.ActionLabelFormatter;
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
@@ -28,23 +27,22 @@ import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
 
 // El Adapter se encarga de crear ViewHolders y vincular los datos a ellos.
 public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
-    private ArrayList<Integer> mDataset;
-    // NUEVA CONSTANTE para la clave de SharedPreferences del texto
+    private final ArrayList<Integer> mDataset;
     public static final String TEXT_KEY_PREFIX = "item_text_";
-    
-    // NUEVA CONSTANTE para la acción de Broadcast cuando se actualiza el texto
-    public static final String ACTION_TEXT_UPDATE = "com.example.customkeyboardsystemlevel.TEXT_UPDATE";
-    public static final String UPDATED_BUTTON_VALUE_KEY = "updatedButtonValue"; // Clave para el número de ítem
 
-    // NUEVO: Mapa para rastrear el estado de colapso/expansión
-    private HashMap<Integer, Boolean> expandedState = new HashMap<>();
-    
+    // Constantes para el Broadcast cuando se actualiza una acción/texto
+    public static final String ACTION_TEXT_UPDATE = "com.example.customkeyboardsystemlevel.TEXT_UPDATE";
+    public static final String UPDATED_BUTTON_VALUE_KEY = "updatedButtonValue";
+
+    // Mapa para rastrear el estado de colapso/expansión por botón
+    private final HashMap<Integer, Boolean> expandedState = new HashMap<>();
+
     // Lista de nombres de sub-items (mantener presionado + 8 direcciones)
     private static final List<String> SUB_ITEM_NAMES = Arrays.asList(
             "HOLD", "RIGHT", "LEFT", "UP", "DOWN", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT"
@@ -56,7 +54,6 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
     private OnButtonStyleClickListener onButtonStyleClickListener;
 
-    // Constructor que acepta el conjunto de datos de números.
     public MyAdapter(ArrayList<Integer> myDataset) {
         mDataset = myDataset;
     }
@@ -65,15 +62,14 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         this.onButtonStyleClickListener = listener;
     }
 
-    // 1. ViewHolder: Proporciona una referencia a las vistas para cada elemento de datos.
     public static class MyViewHolder extends RecyclerView.ViewHolder {
-        public TextView textView;
-        public EditText editText;
-        // NUEVO: Listener para guardar el texto
-        public TextWatcher textWatcher;
-        
-        // NUEVOS: Vistas para la funcionalidad de colapso
         public LinearLayout itemParentLayout;
+        public LinearLayout buttonItemExpand;
+        public TextView textView;
+        public TextView textViewChevron;
+        public LinearLayout buttonActionChip;
+        public TextView textViewActionSummary;
+        public TextView textViewActionEditTag;
         public LinearLayout sublistContainer;
 
         // Vistas para el indicador de estilo individual
@@ -84,13 +80,13 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
         public MyViewHolder(View v) {
             super(v);
-            // Referencia al TextView del list_item.xml
-            textView = v.findViewById(R.id.textViewItemNumber);
-            // Referencia al EditText del list_item.xml
-            editText = v.findViewById(R.id.editTextItemInput);
-            
-            // Referencias a los nuevos layouts
             itemParentLayout = v.findViewById(R.id.itemParentLayout);
+            buttonItemExpand = v.findViewById(R.id.buttonItemExpand);
+            textView = v.findViewById(R.id.textViewItemNumber);
+            textViewChevron = v.findViewById(R.id.textViewItemChevron);
+            buttonActionChip = v.findViewById(R.id.buttonActionChip);
+            textViewActionSummary = v.findViewById(R.id.textViewActionSummary);
+            textViewActionEditTag = v.findViewById(R.id.textViewActionEditTag);
             sublistContainer = v.findViewById(R.id.sublistContainer);
 
             buttonItemStyle = v.findViewById(R.id.buttonItemStyle);
@@ -100,17 +96,14 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         }
     }
 
-    // 2. onCreateViewHolder: Crea nuevas vistas (infla el layout del ítem).
     @NonNull
     @Override
     public MyAdapter.MyViewHolder onCreateViewHolder(@NonNull ViewGroup parent, int viewType) {
-        // Crea una nueva vista a partir de list_item.xml
         View v = LayoutInflater.from(parent.getContext())
                 .inflate(R.layout.list_item, parent, false);
         return new MyViewHolder(v);
     }
 
-    // 3. onBindViewHolder: Reemplaza el contenido de la vista con el dato en la posición dada.
     @Override
     public void onBindViewHolder(@NonNull MyViewHolder holder, int position) {
         final Context context = holder.itemView.getContext();
@@ -124,15 +117,38 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         );
         final LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
 
-        // --- 1. Configuración del Item Padre ---
-
-        // Establecer el número de ítem
+        // --- 1. Fila principal (número + chip de CLICK + estilo individual) ---
+        boolean isExpanded = Boolean.TRUE.equals(expandedState.get(itemNumber));
         holder.textView.setText(itemNumberStr);
+        holder.textViewChevron.setText(isExpanded
+                ? R.string.action_chevron_expanded
+                : R.string.action_chevron_collapsed);
+        holder.buttonItemExpand.setBackground(makeRoundedDrawable(
+                context,
+                ContextCompat.getColor(context, R.color.style_surface_bg),
+                ContextCompat.getColor(context, R.color.style_border_soft),
+                1,
+                8
+        ));
+        holder.buttonItemExpand.setContentDescription(
+                context.getString(R.string.action_expand_desc, itemNumberStr)
+        );
 
-        // Cargar y gestionar el texto del padre
-        loadAndSetText(context, repository, baseLayer, holder.editText, holder, itemNumberStr);
+        KeyAction clickAction = baseLayer != null
+                ? baseLayer.getAction(itemNumberStr, GestureType.CLICK)
+                : KeyAction.none();
+        bindActionChip(
+                context,
+                holder.buttonActionChip,
+                holder.textViewActionSummary,
+                holder.textViewActionEditTag,
+                clickAction,
+                itemNumberStr,
+                GestureType.CLICK,
+                repository,
+                holder
+        );
 
-        // Configurar indicador de estilo individual
         ButtonConfig buttonConfig = activeLayout != null ? activeLayout.findButtonById(itemNumberStr) : null;
         boolean hasCustomStyle = buttonConfig != null && buttonConfig.getStyleOverride() != null;
         ButtonStyle effectiveStyle = activeLayout != null
@@ -140,149 +156,141 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 : ButtonStyle.defaultTranslucent();
         bindStyleIndicator(context, holder, itemNumber, effectiveStyle, hasCustomStyle);
 
-        // --- 2. Configuración de la Sublista (Colapso/Expansión) ---
-        
-        // 2a. Aplicar estado de expansión/colapso
-        boolean isExpanded = expandedState.get(itemNumber) != null && expandedState.get(itemNumber);
+        // --- 2. Expansión / colapso ---
         holder.sublistContainer.setVisibility(isExpanded ? View.VISIBLE : View.GONE);
-        
-        // 2b. Listener para colapsar/expandir al hacer clic en la vista padre
-        holder.itemParentLayout.setOnClickListener(v -> {
-            boolean currentState = expandedState.get(itemNumber) != null && expandedState.get(itemNumber);
-            boolean newState = !currentState;
+        View.OnClickListener toggleExpandListener = v -> {
+            boolean newState = !Boolean.TRUE.equals(expandedState.get(itemNumber));
             expandedState.put(itemNumber, newState);
-            holder.sublistContainer.setVisibility(newState ? View.VISIBLE : View.GONE);
-            // Notificar el cambio para asegurar que el RecyclerView se redibuje correctamente
-            notifyItemChanged(position); 
-        });
-        
-        // --- 3. Generación y Configuración Dinámica de Sub-Items ---
-        
-        // 3a. Limpiar el contenedor antes de añadir nuevos sub-items
-        holder.sublistContainer.removeAllViews();
-        
-        // 3b. Generar los sub-items de gestos (HOLD + 8 direcciones)
-        for (int i = 0; i < SUB_ITEM_NAMES.size(); i++) {
-            // Usar el nombre de la lista para el sub-ítem
-            final String subItemName = SUB_ITEM_NAMES.get(i);
-            // La clave de almacenamiento usará el número del padre y el nombre del sub-ítem (e.g., "1.RIGHT")
-            final String subItemKey = itemNumberStr + "." + subItemName; 
-            
-            // Inflar el layout de un sub-ítem (reutilizaremos la estructura base de list_item para simplificar)
-            // NOTA: Para un diseño más limpio, se debería crear un layout separado para el sub-ítem.
-            View subItemView = LayoutInflater.from(context).inflate(R.layout.list_item, holder.sublistContainer, false);
-            
-            // Encontrar las vistas dentro del sub-ítem inflado
-            TextView subTextView = subItemView.findViewById(R.id.textViewItemNumber);
-            EditText subEditText = subItemView.findViewById(R.id.editTextItemInput);
-            LinearLayout subParentLayout = subItemView.findViewById(R.id.itemParentLayout);
-            LinearLayout subContainer = subItemView.findViewById(R.id.sublistContainer);
-            
-            // Ocultar el separador si es el último sub-item.
-            if (i == SUB_ITEM_NAMES.size() - 1) {
-                View separator = subItemView.findViewById(subItemView.getId() + 1); // Asumiendo que el separador es el siguiente View
-                if (separator instanceof View && separator.getBackground() != null) {
-                   // No se puede ocultar directamente, ya que el último <View> no tiene ID, lo dejamos visible.
-                }
-            }
-            
-            // El sub-ítem no debe ser clickeable para colapsar/expandir, y no tiene su propia sublista.
-            subParentLayout.setOnClickListener(null);
-            subContainer.setVisibility(View.GONE);
-            View subStyleButton = subItemView.findViewById(R.id.buttonItemStyle);
-            if (subStyleButton != null) {
-                subStyleButton.setVisibility(View.GONE);
-            }
-            
-            // Establecer el nombre del sub-ítem
-            subTextView.setText(subItemName);
-            
-            // Cargar y gestionar el texto del sub-ítem desde el repositorio.
-            final GestureType subGesture = GestureType.fromName(subItemName);
-            String savedText = getActionText(baseLayer, itemNumberStr, subGesture);
-            subEditText.setText(savedText);
-            
-            // Remover y crear un nuevo TextWatcher para el Sub-Item
-            TextWatcher subTextWatcher = new TextWatcher() {
-                @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-                @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-                @Override
-                public void afterTextChanged(Editable s) {
-                    // Guardar el texto en el repositorio para el gesto del sub-ítem
-                    saveActionText(context, repository, itemNumberStr, subGesture, s.toString());
-                    
-                    // Enviar Broadcast Local con la clave del sub-ítem actualizado
-                    Intent intent = new Intent(ACTION_TEXT_UPDATE);
-                    intent.putExtra(UPDATED_BUTTON_VALUE_KEY, subItemKey);
-                    LocalBroadcastManager.getInstance(context).sendBroadcast(intent);
-                }
-            };
-            
-            // El subItemView contiene el layout del padre. 
-            // Necesitamos acceder al EditText específico del sub-ítem.
-            subEditText.addTextChangedListener(subTextWatcher);
-            
-            // Añadir el sub-ítem al contenedor
-            holder.sublistContainer.addView(subItemView);
-        }
-    }
-    
-    /**
-     * Método auxiliar para cargar el texto, aplicarlo y configurar el TextWatcher para el item padre.
-     */
-    private void loadAndSetText(
-            Context context,
-            KeyboardConfigRepository repository,
-            LayerConfig baseLayer,
-            EditText editText,
-            MyViewHolder holder,
-            String itemNumberStr
-    ) {
-        // 1. Cargar el texto guardado
-        String savedText = getActionText(baseLayer, itemNumberStr, GestureType.CLICK);
-        
-        // 2. Remover el listener anterior
-        if (holder.textWatcher != null) {
-            editText.removeTextChangedListener(holder.textWatcher);
-        }
-        
-        // 3. Establecer el texto cargado
-        editText.setText(savedText);
-
-        // 4. Crear y asignar un nuevo listener de texto para el item padre
-        holder.textWatcher = new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
-
-            @Override
-            public void afterTextChanged(Editable s) {
-                // Guardar el texto en el repositorio
-                saveActionText(context, repository, itemNumberStr, GestureType.CLICK, s.toString());
-                
-                // Enviar Broadcast Local con el número de ítem actualizado
-                Intent intent = new Intent(ACTION_TEXT_UPDATE);
-                intent.putExtra(UPDATED_BUTTON_VALUE_KEY, itemNumberStr);
-                LocalBroadcastManager.getInstance(context).sendBroadcast(intent);
+            int adapterPos = holder.getAdapterPosition();
+            if (adapterPos != RecyclerView.NO_POSITION) {
+                notifyItemChanged(adapterPos);
+            } else {
+                notifyDataSetChanged();
             }
         };
-        editText.addTextChangedListener(holder.textWatcher);
-    }
+        holder.buttonItemExpand.setOnClickListener(toggleExpandListener);
+        holder.itemParentLayout.setOnClickListener(toggleExpandListener);
 
-    private String getActionText(LayerConfig baseLayer, String buttonId, GestureType gesture) {
-        if (baseLayer == null || gesture == null) {
-            return "";
+        // --- 3. Sub-ítems de gestos (HOLD + 8 direcciones) ---
+        holder.sublistContainer.removeAllViews();
+        if (isExpanded) {
+            LayoutInflater inflater = LayoutInflater.from(context);
+            for (String subItemName : SUB_ITEM_NAMES) {
+                final GestureType subGesture = GestureType.fromName(subItemName);
+                if (subGesture == null) {
+                    continue;
+                }
+                View subItemView = inflater.inflate(R.layout.list_gesture_item, holder.sublistContainer, false);
+                TextView nameView = subItemView.findViewById(R.id.textViewGestureName);
+                LinearLayout chipView = subItemView.findViewById(R.id.buttonGestureActionChip);
+                TextView summaryView = subItemView.findViewById(R.id.textViewGestureSummary);
+                TextView editTagView = subItemView.findViewById(R.id.textViewGestureEditTag);
+
+                nameView.setText(subItemName);
+                nameView.setTextColor(ContextCompat.getColor(
+                        context,
+                        subGesture == GestureType.HOLD ? R.color.style_primary : R.color.style_text_muted
+                ));
+
+                KeyAction subAction = baseLayer != null
+                        ? baseLayer.getAction(itemNumberStr, subGesture)
+                        : KeyAction.none();
+                bindActionChip(
+                        context,
+                        chipView,
+                        summaryView,
+                        editTagView,
+                        subAction,
+                        itemNumberStr,
+                        subGesture,
+                        repository,
+                        holder
+                );
+
+                holder.sublistContainer.addView(subItemView);
+            }
         }
-        KeyAction action = baseLayer.getAction(buttonId, gesture);
-        return action.getType() == ActionType.TEXT ? action.getValue() : "";
     }
 
-    private void saveActionText(
+    private void bindActionChip(
+            Context context,
+            LinearLayout chipView,
+            TextView summaryView,
+            TextView editTagView,
+            KeyAction action,
+            String buttonId,
+            GestureType gesture,
+            KeyboardConfigRepository repository,
+            MyViewHolder holder
+    ) {
+        ActionType effectiveType = ActionLabelFormatter.effectiveType(action);
+        String summary = ActionLabelFormatter.formatListSummary(action);
+        summaryView.setText(summary);
+
+        int bgColor;
+        int textColor;
+        int borderColor;
+        int borderDp;
+
+        switch (effectiveType) {
+            case TEXT:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_text_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_text_text);
+                borderColor = Color.TRANSPARENT;
+                borderDp = 0;
+                break;
+            case KEY:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_key_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_key_text);
+                borderColor = Color.TRANSPARENT;
+                borderDp = 0;
+                break;
+            case MODIFIER:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_mod_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_mod_text);
+                borderColor = Color.TRANSPARENT;
+                borderDp = 0;
+                break;
+            case NONE:
+            default:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_none_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_none_text);
+                borderColor = ContextCompat.getColor(context, R.color.style_border_soft);
+                borderDp = 1;
+                break;
+        }
+
+        chipView.setBackground(makeRoundedDrawable(context, bgColor, borderColor, borderDp, 10));
+        summaryView.setTextColor(textColor);
+        editTagView.setTextColor(textColor);
+        chipView.setContentDescription(
+                context.getString(R.string.action_edit_desc, gesture.name(), buttonId)
+        );
+
+        chipView.setOnClickListener(v -> ActionPickerDialog.show(
+                context,
+                buttonId,
+                gesture,
+                action,
+                newAction -> {
+                    saveAction(context, repository, buttonId, gesture, newAction);
+                    sendActionUpdateBroadcast(context, buttonId, gesture);
+                    int adapterPos = holder.getAdapterPosition();
+                    if (adapterPos != RecyclerView.NO_POSITION) {
+                        notifyItemChanged(adapterPos);
+                    } else {
+                        notifyDataSetChanged();
+                    }
+                }
+        ));
+    }
+
+    private void saveAction(
             Context context,
             KeyboardConfigRepository repository,
             String buttonId,
             GestureType gesture,
-            String text
+            KeyAction action
     ) {
         if (gesture == null) {
             return;
@@ -296,8 +304,17 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         if (baseLayer == null) {
             return;
         }
-        baseLayer.setAction(buttonId, gesture, KeyAction.text(text));
+        baseLayer.setAction(buttonId, gesture, action != null ? action : KeyAction.none());
         repository.save(config);
+    }
+
+    private void sendActionUpdateBroadcast(Context context, String buttonId, GestureType gesture) {
+        String key = (gesture == GestureType.CLICK)
+                ? buttonId
+                : (buttonId + "." + gesture.name());
+        Intent intent = new Intent(ACTION_TEXT_UPDATE);
+        intent.putExtra(UPDATED_BUTTON_VALUE_KEY, key);
+        LocalBroadcastManager.getInstance(context).sendBroadcast(intent);
     }
 
     private void bindStyleIndicator(
@@ -369,11 +386,28 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         });
     }
 
+    private static GradientDrawable makeRoundedDrawable(
+            Context context,
+            int fillColor,
+            int strokeColor,
+            int strokeWidthDp,
+            int radiusDp
+    ) {
+        float density = context.getResources().getDisplayMetrics().density;
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setColor(fillColor);
+        drawable.setCornerRadius(Math.round(radiusDp * density));
+        if (strokeWidthDp > 0 && strokeColor != Color.TRANSPARENT) {
+            drawable.setStroke(dpToPx(density, strokeWidthDp), strokeColor);
+        }
+        return drawable;
+    }
+
     private static int dpToPx(float density, int dp) {
         return Math.max(1, Math.round(dp * density));
     }
 
-    // 4. getItemCount: Devuelve el tamaño del dataset.
     @Override
     public int getItemCount() {
         return mDataset.size();

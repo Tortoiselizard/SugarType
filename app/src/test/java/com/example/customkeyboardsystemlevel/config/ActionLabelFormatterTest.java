@@ -1,0 +1,86 @@
+package com.example.customkeyboardsystemlevel.config;
+
+import org.junit.Test;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
+
+public class ActionLabelFormatterTest {
+
+    @Test
+    public void formatButtonLabelHandlesAllActionTypes() {
+        // NONE y null usan el número del botón como fallback
+        assertEquals("1", ActionLabelFormatter.formatButtonLabel(null, "1"));
+        assertEquals("2", ActionLabelFormatter.formatButtonLabel(KeyAction.none(), "2"));
+        assertEquals("3", ActionLabelFormatter.formatButtonLabel(new KeyAction(ActionType.TEXT, ""), "3"));
+
+        // TEXT muestra el texto tal cual
+        assertEquals("b", ActionLabelFormatter.formatButtonLabel(KeyAction.text("b"), "1"));
+        assertEquals("@", ActionLabelFormatter.formatButtonLabel(KeyAction.text("@"), "1"));
+
+        // KEY muestra etiqueta corta del catálogo
+        assertEquals("Esc", ActionLabelFormatter.formatButtonLabel(KeyAction.key("KEYCODE_ESCAPE"), "1"));
+        assertEquals("←", ActionLabelFormatter.formatButtonLabel(KeyAction.key("KEYCODE_DPAD_LEFT"), "1"));
+        assertEquals("⌫ Back", ActionLabelFormatter.formatButtonLabel(KeyAction.key("KEYCODE_DEL"), "2"));
+        assertEquals("F12", ActionLabelFormatter.formatButtonLabel(KeyAction.key("KEYCODE_F12"), "1"));
+        assertEquals("PgUp", ActionLabelFormatter.formatButtonLabel(KeyAction.key("KEYCODE_PAGE_UP"), "1"));
+
+        // MODIFIER muestra etiqueta corta del modificador
+        assertEquals("Ctrl", ActionLabelFormatter.formatButtonLabel(KeyAction.modifier("CTRL"), "1"));
+        assertEquals("Alt", ActionLabelFormatter.formatButtonLabel(KeyAction.modifier("ALT"), "1"));
+        assertEquals("Shift", ActionLabelFormatter.formatButtonLabel(KeyAction.modifier("SHIFT"), "3"));
+        assertEquals("Meta", ActionLabelFormatter.formatButtonLabel(KeyAction.modifier("META"), "1"));
+    }
+
+    @Test
+    public void formatListSummaryHandlesAllActionTypes() {
+        assertEquals("Sin acción", ActionLabelFormatter.formatListSummary(null));
+        assertEquals("Sin acción", ActionLabelFormatter.formatListSummary(KeyAction.none()));
+        assertEquals("Sin acción", ActionLabelFormatter.formatListSummary(new KeyAction(ActionType.TEXT, "")));
+
+        assertEquals("Texto: \"a\"", ActionLabelFormatter.formatListSummary(KeyAction.text("a")));
+        assertEquals("Texto: \"hola\"", ActionLabelFormatter.formatListSummary(KeyAction.text("hola")));
+
+        assertEquals("Tecla: Esc", ActionLabelFormatter.formatListSummary(KeyAction.key("KEYCODE_ESCAPE")));
+        assertEquals("Tecla: →", ActionLabelFormatter.formatListSummary(KeyAction.key("KEYCODE_DPAD_RIGHT")));
+
+        assertEquals("Mod: Ctrl", ActionLabelFormatter.formatListSummary(KeyAction.modifier("CTRL")));
+        assertEquals("Mod: Shift", ActionLabelFormatter.formatListSummary(KeyAction.modifier("SHIFT")));
+    }
+
+    @Test
+    public void effectiveTypeTreatsEmptyTextAndNullAsNone() {
+        assertEquals(ActionType.NONE, ActionLabelFormatter.effectiveType(null));
+        assertEquals(ActionType.NONE, ActionLabelFormatter.effectiveType(KeyAction.none()));
+        assertEquals(ActionType.NONE, ActionLabelFormatter.effectiveType(new KeyAction(ActionType.TEXT, "")));
+        assertEquals(ActionType.TEXT, ActionLabelFormatter.effectiveType(KeyAction.text("x")));
+        assertEquals(ActionType.KEY, ActionLabelFormatter.effectiveType(KeyAction.key("KEYCODE_TAB")));
+        assertEquals(ActionType.MODIFIER, ActionLabelFormatter.effectiveType(KeyAction.modifier("ALT")));
+    }
+
+    @Test
+    public void keyCatalogCategoriesCoverAll33KeysWithoutDuplicates() {
+        List<KeyCatalog.SpecialKey> nav = KeyCatalog.getKeysByCategory(KeyCatalog.Category.NAVIGATION);
+        List<KeyCatalog.SpecialKey> edit = KeyCatalog.getKeysByCategory(KeyCatalog.Category.EDITING);
+        List<KeyCatalog.SpecialKey> func = KeyCatalog.getKeysByCategory(KeyCatalog.Category.FUNCTION);
+
+        assertEquals(8, nav.size());
+        assertEquals(13, edit.size());
+        assertEquals(12, func.size());
+        assertEquals(33, nav.size() + edit.size() + func.size());
+        assertTrue(KeyCatalog.getKeysByCategory(null).isEmpty());
+
+        Set<String> seen = new HashSet<>();
+        for (KeyCatalog.Category cat : KeyCatalog.Category.values()) {
+            for (KeyCatalog.SpecialKey key : KeyCatalog.getKeysByCategory(cat)) {
+                assertEquals(cat, key.getCategory());
+                assertTrue("Duplicated key across categories: " + key.getCodeName(), seen.add(key.getCodeName()));
+            }
+        }
+        assertEquals(KeyCatalog.getAll().size(), seen.size());
+    }
+}

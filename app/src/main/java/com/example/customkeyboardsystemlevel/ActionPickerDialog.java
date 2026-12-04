@@ -1,0 +1,517 @@
+package com.example.customkeyboardsystemlevel;
+
+import android.app.Dialog;
+import android.content.Context;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.GradientDrawable;
+import android.text.Editable;
+import android.text.TextUtils;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
+
+import com.example.customkeyboardsystemlevel.config.ActionLabelFormatter;
+import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
+import com.example.customkeyboardsystemlevel.config.KeyCatalog;
+import com.example.customkeyboardsystemlevel.config.ModifierKey;
+
+import java.util.List;
+
+/**
+ * Diálogo modal para elegir la acción de un botón o gesto:
+ * Sin acción, Texto libre, Tecla especial (organizada en 3 categorías) o Modificador.
+ */
+public final class ActionPickerDialog {
+
+    public interface OnActionSavedListener {
+        void onActionSaved(@NonNull KeyAction action);
+    }
+
+    private static final int KEY_GRID_COLUMNS = 4;
+    private static final int MOD_GRID_COLUMNS = 2;
+
+    private final Context context;
+    private final String buttonId;
+    private final GestureType gesture;
+    private final OnActionSavedListener listener;
+
+    private ActionType draftType;
+    private String draftTextValue;
+    private String draftKeyCodeName;
+    private String draftModifierName;
+    private KeyCatalog.Category draftCategory;
+
+    private TextView buttonTypeNone;
+    private TextView buttonTypeText;
+    private TextView buttonTypeKey;
+    private TextView buttonTypeModifier;
+
+    private View panelNone;
+    private View panelText;
+    private View panelKey;
+    private View panelModifier;
+
+    private EditText editTextActionValue;
+    private TextView tabKeyNav;
+    private TextView tabKeyEditing;
+    private TextView tabKeyFunction;
+    private LinearLayout gridSpecialKeys;
+    private LinearLayout gridModifiers;
+
+    private ActionPickerDialog(
+            Context context,
+            String buttonId,
+            GestureType gesture,
+            KeyAction initialAction,
+            OnActionSavedListener listener
+    ) {
+        this.context = context;
+        this.buttonId = buttonId != null ? buttonId : "";
+        this.gesture = gesture != null ? gesture : GestureType.CLICK;
+        this.listener = listener;
+        initDraft(initialAction);
+    }
+
+    public static Dialog show(
+            @NonNull Context context,
+            @NonNull String buttonId,
+            @NonNull GestureType gesture,
+            KeyAction initialAction,
+            @NonNull OnActionSavedListener listener
+    ) {
+        return new ActionPickerDialog(context, buttonId, gesture, initialAction, listener).createAndShow();
+    }
+
+    private void initDraft(KeyAction initialAction) {
+        ActionType effective = ActionLabelFormatter.effectiveType(initialAction);
+        this.draftType = (effective == ActionType.LAYER_SWITCH) ? ActionType.NONE : effective;
+        this.draftTextValue = "";
+        this.draftKeyCodeName = KeyCatalog.getKeysByCategory(KeyCatalog.Category.NAVIGATION)
+                .get(0).getCodeName();
+        this.draftModifierName = ModifierKey.CTRL.name();
+        this.draftCategory = KeyCatalog.Category.NAVIGATION;
+
+        if (initialAction == null) {
+            return;
+        }
+        if (effective == ActionType.TEXT) {
+            this.draftTextValue = initialAction.getValue();
+        } else if (effective == ActionType.KEY) {
+            KeyCatalog.SpecialKey found = KeyCatalog.findByName(initialAction.getValue());
+            if (found != null) {
+                this.draftKeyCodeName = found.getCodeName();
+                this.draftCategory = found.getCategory();
+            }
+        } else if (effective == ActionType.MODIFIER) {
+            ModifierKey mod = ModifierKey.findByName(initialAction.getValue());
+            if (mod != null) {
+                this.draftModifierName = mod.name();
+            }
+        }
+    }
+
+    private Dialog createAndShow() {
+        Dialog dialog = new Dialog(context);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        View content = LayoutInflater.from(context).inflate(R.layout.dialog_action_picker, null, false);
+        dialog.setContentView(content);
+
+        Window window = dialog.getWindow();
+        if (window != null) {
+            window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+            int screenWidth = context.getResources().getDisplayMetrics().widthPixels;
+            int dialogWidth = Math.min(Math.round(screenWidth * 0.92f), dpToPx(380));
+            window.setLayout(dialogWidth, ViewGroup.LayoutParams.WRAP_CONTENT);
+        }
+
+        bindViews(content, dialog);
+        renderAll();
+        dialog.show();
+        return dialog;
+    }
+
+    private void bindViews(View root, Dialog dialog) {
+        View pickerRoot = root.findViewById(R.id.actionPickerRoot);
+        pickerRoot.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.style_border_soft),
+                1,
+                16
+        ));
+
+        TextView titleView = root.findViewById(R.id.textActionPickerTitle);
+        titleView.setText(context.getString(
+                R.string.action_picker_title,
+                buttonId,
+                formatGestureLabel(gesture)
+        ));
+
+        buttonTypeNone = root.findViewById(R.id.buttonTypeNone);
+        buttonTypeText = root.findViewById(R.id.buttonTypeText);
+        buttonTypeKey = root.findViewById(R.id.buttonTypeKey);
+        buttonTypeModifier = root.findViewById(R.id.buttonTypeModifier);
+
+        buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
+        buttonTypeText.setOnClickListener(v -> selectType(ActionType.TEXT));
+        buttonTypeKey.setOnClickListener(v -> selectType(ActionType.KEY));
+        buttonTypeModifier.setOnClickListener(v -> selectType(ActionType.MODIFIER));
+
+        View panelConfig = root.findViewById(R.id.panelActionConfig);
+        panelConfig.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_surface_bg),
+                ContextCompat.getColor(context, R.color.style_border_soft),
+                1,
+                12
+        ));
+
+        panelNone = root.findViewById(R.id.panelNone);
+        panelText = root.findViewById(R.id.panelText);
+        panelKey = root.findViewById(R.id.panelKey);
+        panelModifier = root.findViewById(R.id.panelModifier);
+
+        editTextActionValue = root.findViewById(R.id.editTextActionValue);
+        editTextActionValue.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.style_border_soft),
+                1.5f,
+                8
+        ));
+        editTextActionValue.setText(draftTextValue);
+        editTextActionValue.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable s) {
+                draftTextValue = s != null ? s.toString() : "";
+            }
+        });
+
+        tabKeyNav = root.findViewById(R.id.tabKeyNav);
+        tabKeyEditing = root.findViewById(R.id.tabKeyEditing);
+        tabKeyFunction = root.findViewById(R.id.tabKeyFunction);
+
+        tabKeyNav.setOnClickListener(v -> selectCategory(KeyCatalog.Category.NAVIGATION));
+        tabKeyEditing.setOnClickListener(v -> selectCategory(KeyCatalog.Category.EDITING));
+        tabKeyFunction.setOnClickListener(v -> selectCategory(KeyCatalog.Category.FUNCTION));
+
+        gridSpecialKeys = root.findViewById(R.id.gridSpecialKeys);
+        gridModifiers = root.findViewById(R.id.gridModifiers);
+
+        TextView cancelBtn = root.findViewById(R.id.buttonCancelAction);
+        cancelBtn.setBackground(makeRoundedDrawable(
+                Color.TRANSPARENT,
+                ContextCompat.getColor(context, R.color.style_border_soft),
+                1,
+                18
+        ));
+        cancelBtn.setOnClickListener(v -> dialog.dismiss());
+
+        TextView saveBtn = root.findViewById(R.id.buttonSaveAction);
+        saveBtn.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_primary),
+                Color.TRANSPARENT,
+                0,
+                18
+        ));
+        saveBtn.setOnClickListener(v -> {
+            listener.onActionSaved(buildSelectedAction());
+            dialog.dismiss();
+        });
+    }
+
+    private void selectType(ActionType type) {
+        this.draftType = type;
+        renderAll();
+        if (type == ActionType.TEXT && editTextActionValue != null) {
+            editTextActionValue.requestFocus();
+            editTextActionValue.setSelection(editTextActionValue.getText().length());
+        }
+    }
+
+    private void selectCategory(KeyCatalog.Category category) {
+        this.draftCategory = category;
+        renderKeyPanel();
+    }
+
+    private KeyAction buildSelectedAction() {
+        switch (draftType) {
+            case TEXT:
+                return KeyAction.text(draftTextValue);
+            case KEY:
+                return KeyAction.key(draftKeyCodeName);
+            case MODIFIER:
+                return KeyAction.modifier(draftModifierName);
+            case NONE:
+            default:
+                return KeyAction.none();
+        }
+    }
+
+    private void renderAll() {
+        styleTypeOption(buttonTypeNone, draftType == ActionType.NONE);
+        styleTypeOption(buttonTypeText, draftType == ActionType.TEXT);
+        styleTypeOption(buttonTypeKey, draftType == ActionType.KEY);
+        styleTypeOption(buttonTypeModifier, draftType == ActionType.MODIFIER);
+
+        panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
+        panelText.setVisibility(draftType == ActionType.TEXT ? View.VISIBLE : View.GONE);
+        panelKey.setVisibility(draftType == ActionType.KEY ? View.VISIBLE : View.GONE);
+        panelModifier.setVisibility(draftType == ActionType.MODIFIER ? View.VISIBLE : View.GONE);
+
+        if (draftType == ActionType.KEY) {
+            renderKeyPanel();
+        } else if (draftType == ActionType.MODIFIER) {
+            renderModifierPanel();
+        }
+    }
+
+    private void styleTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_tonal_bg),
+                    ContextCompat.getColor(context, R.color.style_primary),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.style_primary));
+        } else {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_surface_bg),
+                    ContextCompat.getColor(context, R.color.style_border_soft),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.style_text_main));
+        }
+    }
+
+    private void renderKeyPanel() {
+        styleCategoryTab(tabKeyNav, draftCategory == KeyCatalog.Category.NAVIGATION);
+        styleCategoryTab(tabKeyEditing, draftCategory == KeyCatalog.Category.EDITING);
+        styleCategoryTab(tabKeyFunction, draftCategory == KeyCatalog.Category.FUNCTION);
+
+        gridSpecialKeys.removeAllViews();
+        List<KeyCatalog.SpecialKey> keys = KeyCatalog.getKeysByCategory(draftCategory);
+        int gapPx = dpToPx(6);
+
+        for (int i = 0; i < keys.size(); i += KEY_GRID_COLUMNS) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) {
+                rowLp.topMargin = gapPx;
+            }
+            row.setLayoutParams(rowLp);
+
+            for (int col = 0; col < KEY_GRID_COLUMNS; col++) {
+                int index = i + col;
+                LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                );
+                if (col < KEY_GRID_COLUMNS - 1) {
+                    cellLp.setMarginEnd(gapPx);
+                }
+
+                if (index < keys.size()) {
+                    KeyCatalog.SpecialKey key = keys.get(index);
+                    TextView cell = createChoiceCell(
+                            key.getShortLabel(),
+                            key.getCodeName().equals(draftKeyCodeName),
+                            R.color.action_chip_key_bg,
+                            R.color.action_chip_key_text,
+                            12f,
+                            8,
+                            8
+                    );
+                    cell.setLayoutParams(cellLp);
+                    cell.setContentDescription(key.getLabel());
+                    cell.setOnClickListener(v -> {
+                        draftKeyCodeName = key.getCodeName();
+                        renderKeyPanel();
+                    });
+                    row.addView(cell);
+                } else {
+                    View spacer = new View(context);
+                    spacer.setLayoutParams(cellLp);
+                    row.addView(spacer);
+                }
+            }
+            gridSpecialKeys.addView(row);
+        }
+    }
+
+    private void renderModifierPanel() {
+        gridModifiers.removeAllViews();
+        ModifierKey[] modifiers = ModifierKey.values();
+        int gapPx = dpToPx(8);
+
+        for (int i = 0; i < modifiers.length; i += MOD_GRID_COLUMNS) {
+            LinearLayout row = new LinearLayout(context);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+            );
+            if (i > 0) {
+                rowLp.topMargin = gapPx;
+            }
+            row.setLayoutParams(rowLp);
+
+            for (int col = 0; col < MOD_GRID_COLUMNS; col++) {
+                int index = i + col;
+                LinearLayout.LayoutParams cellLp = new LinearLayout.LayoutParams(
+                        0,
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        1f
+                );
+                if (col < MOD_GRID_COLUMNS - 1) {
+                    cellLp.setMarginEnd(gapPx);
+                }
+
+                if (index < modifiers.length) {
+                    ModifierKey mod = modifiers[index];
+                    TextView cell = createChoiceCell(
+                            mod.getLabel(),
+                            mod.name().equals(draftModifierName),
+                            R.color.action_chip_mod_bg,
+                            R.color.action_chip_mod_text,
+                            14f,
+                            12,
+                            10
+                    );
+                    cell.setLayoutParams(cellLp);
+                    cell.setOnClickListener(v -> {
+                        draftModifierName = mod.name();
+                        renderModifierPanel();
+                    });
+                    row.addView(cell);
+                } else {
+                    View spacer = new View(context);
+                    spacer.setLayoutParams(cellLp);
+                    row.addView(spacer);
+                }
+            }
+            gridModifiers.addView(row);
+        }
+    }
+
+    private TextView createChoiceCell(
+            String label,
+            boolean selected,
+            int selectedBgColorRes,
+            int selectedTextColorRes,
+            float textSizeSp,
+            int verticalPaddingDp,
+            int radiusDp
+    ) {
+        TextView cell = new TextView(context);
+        cell.setText(label);
+        cell.setTextSize(textSizeSp);
+        cell.setTypeface(null, Typeface.BOLD);
+        cell.setGravity(Gravity.CENTER);
+        cell.setSingleLine(true);
+        cell.setEllipsize(TextUtils.TruncateAt.END);
+        cell.setClickable(true);
+        cell.setFocusable(true);
+        int padH = dpToPx(4);
+        int padV = dpToPx(verticalPaddingDp);
+        cell.setPadding(padH, padV, padH, padV);
+
+        if (selected) {
+            int selColor = ContextCompat.getColor(context, selectedTextColorRes);
+            cell.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, selectedBgColorRes),
+                    selColor,
+                    1.5f,
+                    radiusDp
+            ));
+            cell.setTextColor(selColor);
+        } else {
+            cell.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_sheet_bg),
+                    ContextCompat.getColor(context, R.color.style_border_soft),
+                    1f,
+                    radiusDp
+            ));
+            cell.setTextColor(ContextCompat.getColor(context, R.color.style_text_main));
+        }
+        return cell;
+    }
+
+    private void styleCategoryTab(TextView tab, boolean active) {
+        if (active) {
+            tab.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_primary),
+                    ContextCompat.getColor(context, R.color.style_primary),
+                    1f,
+                    999
+            ));
+            tab.setTextColor(ContextCompat.getColor(context, R.color.style_on_primary));
+        } else {
+            tab.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_sheet_bg),
+                    ContextCompat.getColor(context, R.color.style_border_soft),
+                    1f,
+                    999
+            ));
+            tab.setTextColor(ContextCompat.getColor(context, R.color.style_text_muted));
+        }
+    }
+
+    private String formatGestureLabel(GestureType gestureType) {
+        if (gestureType == GestureType.CLICK) {
+            return context.getString(R.string.action_gesture_click);
+        }
+        if (gestureType == GestureType.HOLD) {
+            return context.getString(R.string.action_gesture_hold);
+        }
+        return context.getString(R.string.action_gesture_swipe, gestureType.name());
+    }
+
+    private GradientDrawable makeRoundedDrawable(
+            int fillColor,
+            int strokeColor,
+            float strokeWidthDp,
+            int radiusDp
+    ) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setShape(GradientDrawable.RECTANGLE);
+        drawable.setColor(fillColor);
+        drawable.setCornerRadius(dpToPx(radiusDp));
+        if (strokeWidthDp > 0f && strokeColor != Color.TRANSPARENT) {
+            float density = context.getResources().getDisplayMetrics().density;
+            drawable.setStroke(Math.max(1, Math.round(strokeWidthDp * density)), strokeColor);
+        }
+        return drawable;
+    }
+
+    private int dpToPx(int dp) {
+        float density = context.getResources().getDisplayMetrics().density;
+        return Math.round(dp * density);
+    }
+}

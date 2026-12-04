@@ -14,4 +14,13 @@
     <color name="style_checker_b">#F4F6FA</color>
     <color name="style_danger_text">#B3261E</color>
     <color name="style_badge_ring">#FFFFFF</color>
+
+    <color name="action_chip_none_bg">#EDF0F4</color>
+    <color name="action_chip_none_text">#5F6B7A</color>
+    <color name="action_chip_text_bg">#EDE7F6</color>
+    <color name="action_chip_text_text">#4527A0</color>
+    <color name="action_chip_key_bg">#E3F2FD</color>
+    <color name="action_chip_key_text">#1565C0</color>
+    <color name="action_chip_mod_bg">#E0F7FA</color>
+    <color name="action_chip_mod_text">#006064</color>
 </resources>

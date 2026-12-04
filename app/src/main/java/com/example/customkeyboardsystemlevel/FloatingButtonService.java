@@ -15,7 +15,9 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
-import android.widget.LinearLayout;
+import android.widget.FrameLayout;
+import android.widget.SeekBar;
+import android.widget.TextView;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
@@ -59,6 +61,16 @@ public class FloatingButtonService extends Service {
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
     private KeyboardConfigRepository configRepository;
+
+    // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
+    private static final int SIZE_STEP_DP = 4;
+    private View editSizeBarView = null;
+    private WindowManager.LayoutParams editSizeBarParams = null;
+    private TextView selectedButtonLabel = null;
+    private TextView sizeBadgeView = null;
+    private SeekBar sizeSeekBar = null;
+    private String selectedButtonId = null;
+    private boolean updatingSizeControls = false;
 
     // Posición inicial por defecto si no se encuentra ninguna guardada.
     private static final int DEFAULT_INITIAL_X = 0;
@@ -159,7 +171,21 @@ public class FloatingButtonService extends Service {
         return activeLayout.resolveStyle(activeLayout.findButtonById(buttonId));
     }
 
+    private int resolveButtonSizeDp(KeyboardLayoutConfig activeLayout, String buttonId) {
+        if (activeLayout == null) {
+            return ButtonConfig.DEFAULT_SIZE_DP;
+        }
+        ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
+        if (buttonConfig == null) {
+            return ButtonConfig.DEFAULT_SIZE_DP;
+        }
+        return ButtonConfig.clampSizeDp(buttonConfig.getSizeDp());
+    }
+
     private void showButtons(ArrayList<Integer> items) {
+        if (currentButtonState != StatefulButtonView.State.EDITING) {
+            hideEditSizeBar();
+        }
         if (!floatingButtons.isEmpty() && items.equals(currentItems)) {
             KeyboardConfig config = configRepository.load();
             KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
@@ -167,8 +193,10 @@ public class FloatingButtonService extends Service {
                     KeyboardConfigRepository.resolveOrientation(this)
             );
             for (FloatingButtonEntry entry : floatingButtons) {
+                String buttonId = entry.view.getButtonValue();
                 entry.view.setState(currentButtonState);
-                entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
+                entry.view.applyStyle(resolveButtonStyle(activeLayout, buttonId));
+                entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
                 entry.view.setButtonTextFromPrefs();
                 entry.params.flags = flagsForState(currentButtonState, true);
                 entry.view.setVisibility(View.VISIBLE);
@@ -184,6 +212,7 @@ public class FloatingButtonService extends Service {
 
     private void hideButtons() {
         buttonsVisible = false;
+        hideEditSizeBar();
         EstadoPrueba.limpiar();
         if (floatingButtons.isEmpty()) {
             stopSelf();
@@ -199,6 +228,7 @@ public class FloatingButtonService extends Service {
     }
 
     private void removeAllFloatingViews() {
+        hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null && entry.view.getParent() != null) {
                 windowManager.removeView(entry.view);
@@ -243,6 +273,7 @@ public class FloatingButtonService extends Service {
                 initialState
             );
             statefulButton.applyStyle(resolveButtonStyle(activeLayout, buttonId));
+            statefulButton.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
 
             // ************ NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
             // Cargar y establecer el texto del botón desde SharedPreferences (el contenido del EditText)
@@ -416,7 +447,9 @@ public class FloatingButtonService extends Service {
                                 // Si es un click, llamamos a la acción de la CustomView.
                                 EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
                                 if (viewToDrag instanceof StatefulButtonView) {
-                                    ((StatefulButtonView) viewToDrag).performClickAction();
+                                    StatefulButtonView tappedButton = (StatefulButtonView) viewToDrag;
+                                    tappedButton.performClickAction();
+                                    selectButtonForEditing(tappedButton.getButtonValue());
                                 }
                                 
                                 return true; // Consumir el evento de clic.
@@ -424,6 +457,9 @@ public class FloatingButtonService extends Service {
                                 // ************ MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
                                 // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio.
                                 saveButtonPosition(itemNumber, viewParams.x, viewParams.y);
+                                if (String.valueOf(itemNumber).equals(selectedButtonId)) {
+                                    positionEditSizeBarForTarget(findFloatingButtonEntry(selectedButtonId));
+                                }
                                 // ************ FIN MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
                                 EstadoPrueba.suelta("arrastre"); // señal de pruebas (SUG-37)
                             } else {
@@ -463,6 +499,225 @@ public class FloatingButtonService extends Service {
             activeLayout.addButton(new ButtonConfig(buttonId, x, y));
         }
         configRepository.save(config);
+    }
+
+    private FloatingButtonEntry findFloatingButtonEntry(String buttonId) {
+        if (buttonId == null) {
+            return null;
+        }
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (buttonId.equals(entry.view.getButtonValue())) {
+                return entry;
+            }
+        }
+        return null;
+    }
+
+    private void selectButtonForEditing(String buttonId) {
+        if (currentButtonState != StatefulButtonView.State.EDITING || !buttonsVisible) {
+            return;
+        }
+        FloatingButtonEntry target = findFloatingButtonEntry(buttonId);
+        if (target == null) {
+            return;
+        }
+        selectedButtonId = buttonId;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            entry.view.setSelectedForEditing(buttonId.equals(entry.view.getButtonValue()));
+        }
+        showOrUpdateEditSizeBar(target);
+    }
+
+    private void positionEditSizeBarForTarget(FloatingButtonEntry target) {
+        if (editSizeBarParams == null || target == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        int buttonHalfPx = Math.round(target.view.getSizeDp() * density / 2f);
+        int buttonCenterY = target.params.y + buttonHalfPx;
+
+        boolean placeAtBottom = buttonCenterY < (screenHeight / 2);
+        int desiredGravity = (placeAtBottom ? Gravity.BOTTOM : Gravity.TOP) | Gravity.START;
+        // Margen inferior suficiente para no tapar los botones de acción (Edit ON/OFF) ni el campo de prueba.
+        int desiredY = placeAtBottom ? Math.round(164f * density) : 0;
+
+        boolean changed = editSizeBarParams.gravity != desiredGravity || editSizeBarParams.y != desiredY;
+        editSizeBarParams.gravity = desiredGravity;
+        editSizeBarParams.y = desiredY;
+
+        if (changed && editSizeBarView != null && editSizeBarView.getParent() != null) {
+            windowManager.updateViewLayout(editSizeBarView, editSizeBarParams);
+        }
+    }
+
+    private void showOrUpdateEditSizeBar(FloatingButtonEntry target) {
+        if (currentButtonState != StatefulButtonView.State.EDITING || !buttonsVisible || target == null) {
+            return;
+        }
+        String buttonId = target.view.getButtonValue();
+        int sizeDp = target.view.getSizeDp();
+        if (editSizeBarView == null) {
+            editSizeBarView = LayoutInflater.from(this).inflate(
+                    R.layout.edit_size_bar,
+                    new FrameLayout(this),
+                    false
+            );
+            selectedButtonLabel = editSizeBarView.findViewById(R.id.textSelectedButton);
+            sizeBadgeView = editSizeBarView.findViewById(R.id.textSizeBadge);
+            sizeSeekBar = editSizeBarView.findViewById(R.id.seekBarButtonSize);
+            View minusButton = editSizeBarView.findViewById(R.id.buttonSizeMinus);
+            View plusButton = editSizeBarView.findViewById(R.id.buttonSizePlus);
+            View closeButton = editSizeBarView.findViewById(R.id.buttonCloseSizeBar);
+
+            sizeSeekBar.setMax(ButtonConfig.MAX_SIZE_DP - ButtonConfig.MIN_SIZE_DP);
+            sizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (updatingSizeControls || !fromUser || selectedButtonId == null) {
+                        return;
+                    }
+                    int newSizeDp = ButtonConfig.clampSizeDp(ButtonConfig.MIN_SIZE_DP + progress);
+                    applySelectedButtonSize(newSizeDp, false);
+                }
+
+                @Override
+                public void onStartTrackingTouch(SeekBar seekBar) {
+                    // Sin acción al empezar a deslizar.
+                }
+
+                @Override
+                public void onStopTrackingTouch(SeekBar seekBar) {
+                    if (selectedButtonId == null) {
+                        return;
+                    }
+                    int finalSizeDp = ButtonConfig.clampSizeDp(
+                            ButtonConfig.MIN_SIZE_DP + seekBar.getProgress()
+                    );
+                    applySelectedButtonSize(finalSizeDp, true);
+                }
+            });
+
+            minusButton.setOnClickListener(v -> adjustSelectedButtonSize(-SIZE_STEP_DP));
+            plusButton.setOnClickListener(v -> adjustSelectedButtonSize(SIZE_STEP_DP));
+            closeButton.setOnClickListener(v -> hideEditSizeBar());
+
+            int layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+            editSizeBarParams = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    layoutType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT
+            );
+            editSizeBarParams.x = 0;
+            positionEditSizeBarForTarget(target);
+            windowManager.addView(editSizeBarView, editSizeBarParams);
+        } else {
+            positionEditSizeBarForTarget(target);
+        }
+
+        int clampedSizeDp = ButtonConfig.clampSizeDp(sizeDp);
+        updatingSizeControls = true;
+        selectedButtonLabel.setText(getString(R.string.edit_size_selected_button, buttonId));
+        sizeBadgeView.setText(getString(R.string.edit_size_dp_value, clampedSizeDp));
+        sizeSeekBar.setProgress(clampedSizeDp - ButtonConfig.MIN_SIZE_DP);
+        updatingSizeControls = false;
+    }
+
+    private void adjustSelectedButtonSize(int deltaDp) {
+        if (currentButtonState != StatefulButtonView.State.EDITING || selectedButtonId == null) {
+            return;
+        }
+        FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
+        if (target == null) {
+            return;
+        }
+        int newSizeDp = ButtonConfig.clampSizeDp(target.view.getSizeDp() + deltaDp);
+        applySelectedButtonSize(newSizeDp, true);
+    }
+
+    private void applySelectedButtonSize(int requestedSizeDp, boolean persist) {
+        if (currentButtonState != StatefulButtonView.State.EDITING || selectedButtonId == null) {
+            return;
+        }
+        FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
+        if (target == null) {
+            return;
+        }
+
+        int oldSizeDp = target.view.getSizeDp();
+        int newSizeDp = ButtonConfig.clampSizeDp(requestedSizeDp);
+        if (newSizeDp != oldSizeDp) {
+            float density = getResources().getDisplayMetrics().density;
+            int oldSizePx = Math.round(oldSizeDp * density);
+            int newSizePx = Math.round(newSizeDp * density);
+            int deltaHalfPx = (newSizePx - oldSizePx) / 2;
+
+            target.params.x = Math.max(0, target.params.x - deltaHalfPx);
+            target.params.y = Math.max(0, target.params.y - deltaHalfPx);
+            target.view.setSizeDp(newSizeDp);
+            if (target.view.getParent() != null) {
+                windowManager.updateViewLayout(target.view, target.params);
+            }
+        }
+
+        if (sizeBadgeView != null && sizeSeekBar != null) {
+            updatingSizeControls = true;
+            sizeBadgeView.setText(getString(R.string.edit_size_dp_value, newSizeDp));
+            sizeSeekBar.setProgress(newSizeDp - ButtonConfig.MIN_SIZE_DP);
+            updatingSizeControls = false;
+        }
+
+        if (persist) {
+            saveButtonSizeAndPosition(selectedButtonId, newSizeDp, target.params.x, target.params.y);
+        }
+    }
+
+    private void saveButtonSizeAndPosition(String buttonId, int sizeDp, int x, int y) {
+        if (configRepository == null || buttonId == null) {
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        int clampedSizeDp = ButtonConfig.clampSizeDp(sizeDp);
+        ButtonConfig button = activeLayout.findButtonById(buttonId);
+        if (button != null) {
+            button.setSizeDp(clampedSizeDp);
+            button.setX(x);
+            button.setY(y);
+        } else {
+            activeLayout.addButton(new ButtonConfig(buttonId, x, y, clampedSizeDp, clampedSizeDp, null));
+        }
+        configRepository.save(config);
+    }
+
+    private void hideEditSizeBar() {
+        selectedButtonId = null;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view != null) {
+                entry.view.setSelectedForEditing(false);
+            }
+        }
+        if (editSizeBarView != null) {
+            if (editSizeBarView.getParent() != null) {
+                windowManager.removeView(editSizeBarView);
+            }
+            editSizeBarView = null;
+            editSizeBarParams = null;
+            selectedButtonLabel = null;
+            sizeBadgeView = null;
+            sizeSeekBar = null;
+        }
     }
     
     /**
@@ -531,6 +786,9 @@ public class FloatingButtonService extends Service {
                     StatefulButtonView.State[] states = StatefulButtonView.State.values();
                     if (stateIndex >= 0 && stateIndex < states.length) {
                         FloatingButtonService.this.currentButtonState = states[stateIndex];
+                    }
+                    if (FloatingButtonService.this.currentButtonState != StatefulButtonView.State.EDITING) {
+                        hideEditSizeBar();
                     }
                 }
 

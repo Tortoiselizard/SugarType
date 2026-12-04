@@ -7,10 +7,12 @@ import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
+import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
@@ -43,13 +45,20 @@ public class StatefulButtonView extends FrameLayout {
     private String buttonValue; // Este es el número del ítem, no el texto
     private Button button;
     private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
+    private int sizeDp = ButtonConfig.DEFAULT_SIZE_DP;
+    private boolean selectedForEditing = false;
 
     private static final int EDITING_BACKGROUND_COLOR = 0xFFF0F0F0;
     private static final int EDITING_BORDER_COLOR = 0xFF4DD0E1;
     private static final int EDITING_BORDER_WIDTH_DP = 2;
+    private static final int EDITING_SELECTED_BORDER_COLOR = 0xFF6750A4;
+    private static final float EDITING_SELECTED_BORDER_WIDTH_DP = 3.5f;
     private static final int EDITING_TEXT_COLOR = 0xFF1C1B1F;
     private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
     private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
+    private static final float MIN_TEXT_SIZE_SP = 12f;
+    private static final float MAX_TEXT_SIZE_SP = 36f;
+    private static final float TEXT_SIZE_RATIO = 0.4f;
 
     // Constante para el desplazamiento en DP
     private static final int MOVE_DOWN_DP = 10;
@@ -94,6 +103,7 @@ public class StatefulButtonView extends FrameLayout {
             }
         }
 
+        applySize();
         updateButtonState();
         // MODIFICACIÓN: Ya no se establece el texto del botón aquí. Se usará el nuevo método setButtonText.
         // button.setText(buttonValue);
@@ -130,11 +140,51 @@ public class StatefulButtonView extends FrameLayout {
 
     public void setState(State state) {
         this.currentState = state;
+        if (state != State.EDITING) {
+            this.selectedForEditing = false;
+        }
         updateButtonState();
     }
 
     public State getState() {
         return currentState;
+    }
+
+    public void setSizeDp(int sizeDp) {
+        this.sizeDp = ButtonConfig.clampSizeDp(sizeDp);
+        applySize();
+    }
+
+    public int getSizeDp() {
+        return sizeDp;
+    }
+
+    public void setSelectedForEditing(boolean selected) {
+        this.selectedForEditing = selected;
+        updateButtonState();
+    }
+
+    public boolean isSelectedForEditing() {
+        return currentState == State.EDITING && selectedForEditing;
+    }
+
+    private void applySize() {
+        if (button == null) {
+            return;
+        }
+        int sizePx = Math.round(dpToPx(getContext(), sizeDp));
+        ViewGroup.LayoutParams lp = button.getLayoutParams();
+        if (lp != null) {
+            lp.width = sizePx;
+            lp.height = sizePx;
+            button.setLayoutParams(lp);
+        }
+        float textSizeSp = Math.max(
+                MIN_TEXT_SIZE_SP,
+                Math.min(MAX_TEXT_SIZE_SP, Math.round(sizeDp * TEXT_SIZE_RATIO))
+        );
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
+        requestLayout();
     }
 
     public void applyStyle(ButtonStyle style) {
@@ -186,11 +236,17 @@ public class StatefulButtonView extends FrameLayout {
 
         if (currentState == State.EDITING) {
             background.setColor(EDITING_BACKGROUND_COLOR);
-            int strokePx = ButtonStyle.borderWidthToPx(EDITING_BORDER_WIDTH_DP, density);
-            background.setStroke(strokePx, EDITING_BORDER_COLOR);
+            if (selectedForEditing) {
+                int strokePx = Math.max(1, Math.round(EDITING_SELECTED_BORDER_WIDTH_DP * density));
+                background.setStroke(strokePx, EDITING_SELECTED_BORDER_COLOR);
+                button.setElevation(4f * density);
+            } else {
+                int strokePx = ButtonStyle.borderWidthToPx(EDITING_BORDER_WIDTH_DP, density);
+                background.setStroke(strokePx, EDITING_BORDER_COLOR);
+                button.setElevation(2f * density);
+            }
             button.setTextColor(EDITING_TEXT_COLOR);
             button.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
-            button.setElevation(2f * density);
         } else {
             ButtonStyle effectiveStyle = buttonStyle != null
                     ? buttonStyle

@@ -3,9 +3,11 @@ package com.example.customkeyboardsystemlevel.config;
 import java.util.Objects;
 
 public final class ButtonConfig {
-    public static final int DEFAULT_WIDTH_DP = 60;
-    public static final int DEFAULT_HEIGHT_DP = 60;
-    public static final int MIN_SIZE_DP = 24;
+    public static final int DEFAULT_SIZE_DP = 60;
+    public static final int DEFAULT_WIDTH_DP = DEFAULT_SIZE_DP;
+    public static final int DEFAULT_HEIGHT_DP = DEFAULT_SIZE_DP;
+    public static final int MIN_SIZE_DP = 32;
+    public static final int MAX_SIZE_DP = 140;
 
     private final String id;
     private int x;
@@ -32,9 +34,13 @@ public final class ButtonConfig {
         this.id = id.trim();
         this.x = x;
         this.y = y;
-        this.widthDp = Math.max(MIN_SIZE_DP, widthDp);
-        this.heightDp = Math.max(MIN_SIZE_DP, heightDp);
+        this.widthDp = clampSizeDp(widthDp);
+        this.heightDp = clampSizeDp(heightDp);
         this.styleOverride = styleOverride != null ? styleOverride.copy() : null;
+    }
+
+    public static int clampSizeDp(int dp) {
+        return Math.max(MIN_SIZE_DP, Math.min(MAX_SIZE_DP, dp));
     }
 
     public String getId() {
@@ -62,7 +68,7 @@ public final class ButtonConfig {
     }
 
     public void setWidthDp(int widthDp) {
-        this.widthDp = Math.max(MIN_SIZE_DP, widthDp);
+        this.widthDp = clampSizeDp(widthDp);
     }
 
     public int getHeightDp() {
@@ -70,7 +76,17 @@ public final class ButtonConfig {
     }
 
     public void setHeightDp(int heightDp) {
-        this.heightDp = Math.max(MIN_SIZE_DP, heightDp);
+        this.heightDp = clampSizeDp(heightDp);
+    }
+
+    public int getSizeDp() {
+        return widthDp;
+    }
+
+    public void setSizeDp(int sizeDp) {
+        int clamped = clampSizeDp(sizeDp);
+        this.widthDp = clamped;
+        this.heightDp = clamped;
     }
 
     public ButtonStyle getStyleOverride() {

@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Custom KeyBoard System Level</string>
-
+    <string name="edit_size_selected_button">Tecla %1$s seleccionada</string>
+    <string name="edit_size_dp_value">%1$d dp</string>
+    <string name="edit_size_minus_symbol">−</string>
+    <string name="edit_size_plus_symbol">+</string>
+    <string name="edit_size_decrease">Achicar tecla</string>
+    <string name="edit_size_increase">Agrandar tecla</string>
+    <string name="edit_size_close_symbol">✕</string>
+    <string name="edit_size_close">Cerrar barra de tamaño</string>
+    <string name="edit_size_hint">Toca otra tecla para cambiar su tamaño · Arrastra para moverla</string>
 </resources>

@@ -1,0 +1,249 @@
+package com.example.customkeyboardsystemlevel.config;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class KeyboardConfigRepositoryTest {
+
+    private static final class InMemoryConfigStorage implements ConfigStorage {
+        private String configJson;
+        private int migratedVersion;
+        private String legacyDataList;
+        private final Map<String, String> legacyTexts = new HashMap<>();
+        private final Map<Integer, Integer> legacyX = new HashMap<>();
+        private final Map<Integer, Integer> legacyY = new HashMap<>();
+
+        @Override
+        public String getConfigJson() {
+            return configJson;
+        }
+
+        @Override
+        public void saveConfigJson(String json) {
+            this.configJson = json;
+        }
+
+        @Override
+        public int getMigratedVersion() {
+            return migratedVersion;
+        }
+
+        @Override
+        public void setMigratedVersion(int version) {
+            this.migratedVersion = version;
+        }
+
+        @Override
+        public String getLegacyDataList() {
+            return legacyDataList != null ? legacyDataList : "";
+        }
+
+        @Override
+        public String getLegacyItemText(String keySuffix) {
+            String value = legacyTexts.get(keySuffix);
+            return value != null ? value : "";
+        }
+
+        @Override
+        public boolean hasLegacyButtonX(int buttonNumber) {
+            return legacyX.containsKey(buttonNumber);
+        }
+
+        @Override
+        public int getLegacyButtonX(int buttonNumber, int defaultValue) {
+            Integer val = legacyX.get(buttonNumber);
+            return val != null ? val : defaultValue;
+        }
+
+        @Override
+        public boolean hasLegacyButtonY(int buttonNumber) {
+            return legacyY.containsKey(buttonNumber);
+        }
+
+        @Override
+        public int getLegacyButtonY(int buttonNumber, int defaultValue) {
+            Integer val = legacyY.get(buttonNumber);
+            return val != null ? val : defaultValue;
+        }
+    }
+
+    @Test
+    public void migratesLegacyDataWithoutDeletingOldKeys() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        storage.legacyDataList = "1, 2, invalido, 1";
+        storage.legacyTexts.put("1", "a");
+        storage.legacyTexts.put("1.LEFT", "b");
+        storage.legacyTexts.put("1.UP_RIGHT", "c");
+        storage.legacyTexts.put("2", "x");
+        storage.legacyX.put(1, 120);
+        storage.legacyY.put(1, 340);
+
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+        KeyboardConfig config = repository.load();
+
+        assertTrue(repository.isMigrated());
+        assertEquals(KeyboardConfig.CURRENT_SCHEMA_VERSION, config.getSchemaVersion());
+        assertNotNull(storage.getConfigJson());
+
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        assertEquals(ButtonStyle.defaultTranslucent(), portrait.getDefaultStyle());
+        assertEquals(2, portrait.getButtons().size());
+
+        ButtonConfig btn1 = portrait.findButtonById("1");
+        assertNotNull(btn1);
+        assertEquals(120, btn1.getX());
+        assertEquals(340, btn1.getY());
+        assertEquals(ButtonConfig.DEFAULT_WIDTH_DP, btn1.getWidthDp());
+        assertEquals(ButtonConfig.DEFAULT_HEIGHT_DP, btn1.getHeightDp());
+        assertNull(btn1.getStyleOverride());
+
+        ButtonConfig btn2 = portrait.findButtonById("2");
+        assertNotNull(btn2);
+        assertEquals(0, btn2.getX());
+        assertEquals(100, btn2.getY());
+
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        assertEquals(KeyAction.text("a"), baseLayer.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.text("b"), baseLayer.getAction("1", GestureType.LEFT));
+        assertEquals(KeyAction.text("c"), baseLayer.getAction("1", GestureType.UP_RIGHT));
+        assertEquals(KeyAction.none(), baseLayer.getAction("1", GestureType.RIGHT));
+        assertEquals(KeyAction.text("x"), baseLayer.getAction("2", GestureType.CLICK));
+
+        KeyboardLayoutConfig landscape = config.getActiveLayout(Orientation.LANDSCAPE);
+        assertNotNull(landscape);
+        assertFalse(landscape.getButtons().isEmpty());
+        assertNotNull(landscape.getBaseLayer());
+
+        // Las claves viejas siguen exactamente intactas.
+        assertEquals("1, 2, invalido, 1", storage.getLegacyDataList());
+        assertEquals("a", storage.getLegacyItemText("1"));
+        assertEquals("b", storage.getLegacyItemText("1.LEFT"));
+        assertEquals(120, storage.getLegacyButtonX(1, -1));
+        assertEquals(340, storage.getLegacyButtonY(1, -1));
+    }
+
+    @Test
+    public void createsDefaultPortraitAndLandscapeWhenNoPreviousDataExists() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig config = repository.load();
+
+        assertTrue(repository.isMigrated());
+        assertEquals(KeyboardConfig.CURRENT_SCHEMA_VERSION, config.getSchemaVersion());
+
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        KeyboardLayoutConfig landscape = config.getActiveLayout(Orientation.LANDSCAPE);
+        assertNotNull(portrait);
+        assertNotNull(landscape);
+
+        assertEquals(Orientation.PORTRAIT, portrait.getOrientation());
+        assertEquals(Orientation.LANDSCAPE, landscape.getOrientation());
+        assertTrue(portrait.getButtons().size() >= 1);
+        assertTrue(landscape.getButtons().size() >= 1);
+        assertNotNull(portrait.getBaseLayer());
+        assertNotNull(landscape.getBaseLayer());
+        assertEquals(ButtonStyle.defaultTranslucent(), portrait.getDefaultStyle());
+        assertEquals(ButtonStyle.defaultTranslucent(), landscape.getDefaultStyle());
+    }
+
+    @Test
+    public void roundTripSaveAndLoadPreservesAllLayoutsLayersActionsAndStyles() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        ButtonStyle generalStyle = new ButtonStyle(0x112233, 180, 0xAABBCC, 220, 2);
+        ButtonStyle overrideStyle = new ButtonStyle(0x445566, 255, 0xFF0000, 200, 3);
+
+        ButtonConfig btn1 = new ButtonConfig("1", 50, 200, 72, 64, overrideStyle);
+        ButtonConfig btn2 = new ButtonConfig("2", 180, 200, 60, 60, null);
+
+        LayerConfig baseLayer = new LayerConfig("base", "Base");
+        baseLayer.setAction("1", GestureType.CLICK, KeyAction.text("hola"));
+        baseLayer.setAction("1", GestureType.HOLD, KeyAction.key("ENTER"));
+        baseLayer.setAction("1", GestureType.LEFT, KeyAction.modifier("SHIFT"));
+        baseLayer.setAction("1", GestureType.RIGHT, KeyAction.layerSwitch("symbols"));
+        baseLayer.setAction("1", GestureType.UP, KeyAction.none());
+        baseLayer.setAction("2", GestureType.DOWN_LEFT, KeyAction.text("!"));
+
+        LayerConfig symbolsLayer = new LayerConfig("symbols", "Símbolos");
+        symbolsLayer.setAction("1", GestureType.CLICK, KeyAction.text("@"));
+        symbolsLayer.setAction("1", GestureType.DOWN_RIGHT, KeyAction.layerSwitch("base"));
+
+        KeyboardLayoutConfig portraitMain = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical Principal",
+                Orientation.PORTRAIT,
+                generalStyle,
+                Arrays.asList(btn1, btn2),
+                Arrays.asList(baseLayer, symbolsLayer),
+                "base"
+        );
+
+        KeyboardLayoutConfig portraitAlt = new KeyboardLayoutConfig(
+                "portrait_alt",
+                "Vertical Alterna",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 10, 120)),
+                Collections.singletonList(new LayerConfig("base", "Base")),
+                "base"
+        );
+
+        KeyboardLayoutConfig landscapeMain = new KeyboardLayoutConfig(
+                "landscape_main",
+                "Horizontal",
+                Orientation.LANDSCAPE,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 40, 80, 80, 56, null)),
+                Collections.singletonList(new LayerConfig("base", "Base")),
+                "base"
+        );
+
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+        activeIds.put(Orientation.LANDSCAPE, "landscape_main");
+
+        KeyboardConfig original = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Arrays.asList(portraitMain, portraitAlt, landscapeMain),
+                activeIds
+        );
+
+        repository.save(original);
+        KeyboardConfig reloaded = repository.load();
+
+        assertEquals(original, reloaded);
+
+        KeyboardLayoutConfig loadedPortrait = reloaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(loadedPortrait);
+        assertEquals(overrideStyle, loadedPortrait.resolveStyle(loadedPortrait.findButtonById("1")));
+        assertEquals(generalStyle, loadedPortrait.resolveStyle(loadedPortrait.findButtonById("2")));
+
+        LayerConfig loadedBase = loadedPortrait.findLayerById("base");
+        assertNotNull(loadedBase);
+        assertEquals(KeyAction.text("hola"), loadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.key("ENTER"), loadedBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.modifier("SHIFT"), loadedBase.getAction("1", GestureType.LEFT));
+        assertEquals(KeyAction.layerSwitch("symbols"), loadedBase.getAction("1", GestureType.RIGHT));
+        assertEquals(KeyAction.none(), loadedBase.getAction("1", GestureType.UP));
+        assertEquals(KeyAction.text("!"), loadedBase.getAction("2", GestureType.DOWN_LEFT));
+
+        // Verificar que toString() nunca expone el texto configurado.
+        assertFalse(KeyAction.text("secreto123").toString().contains("secreto123"));
+    }
+}

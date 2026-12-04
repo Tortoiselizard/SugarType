@@ -1,0 +1,86 @@
+package com.example.customkeyboardsystemlevel.config;
+
+import java.util.Objects;
+
+public final class KeyAction {
+    private static final KeyAction NONE_INSTANCE = new KeyAction(ActionType.NONE, "");
+
+    private final ActionType type;
+    private final String value;
+
+    public KeyAction(ActionType type, String value) {
+        this.type = type != null ? type : ActionType.NONE;
+        this.value = (this.type == ActionType.NONE || value == null) ? "" : value;
+    }
+
+    public static KeyAction none() {
+        return NONE_INSTANCE;
+    }
+
+    public static KeyAction text(String text) {
+        if (text == null || text.isEmpty()) {
+            return NONE_INSTANCE;
+        }
+        return new KeyAction(ActionType.TEXT, text);
+    }
+
+    public static KeyAction key(String keyCodeName) {
+        if (keyCodeName == null || keyCodeName.isEmpty()) {
+            return NONE_INSTANCE;
+        }
+        return new KeyAction(ActionType.KEY, keyCodeName);
+    }
+
+    public static KeyAction modifier(String modifierName) {
+        if (modifierName == null || modifierName.isEmpty()) {
+            return NONE_INSTANCE;
+        }
+        return new KeyAction(ActionType.MODIFIER, modifierName);
+    }
+
+    public static KeyAction layerSwitch(String targetLayerId) {
+        if (targetLayerId == null || targetLayerId.isEmpty()) {
+            return NONE_INSTANCE;
+        }
+        return new KeyAction(ActionType.LAYER_SWITCH, targetLayerId);
+    }
+
+    public ActionType getType() {
+        return type;
+    }
+
+    public String getValue() {
+        return value;
+    }
+
+    public boolean isNone() {
+        return type == ActionType.NONE;
+    }
+
+    public KeyAction copy() {
+        return this;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof KeyAction)) {
+            return false;
+        }
+        KeyAction keyAction = (KeyAction) o;
+        return type == keyAction.type && Objects.equals(value, keyAction.value);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(type, value);
+    }
+
+    @Override
+    public String toString() {
+        // Nunca exponer el texto configurado en toString para evitar filtraciones en logs.
+        return "KeyAction{type=" + type + "}";
+    }
+}

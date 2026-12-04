@@ -1,0 +1,409 @@
+package com.example.customkeyboardsystemlevel.config;
+
+import org.junit.Test;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.Map;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class ConfigImportExportTest {
+
+    private static final class InMemoryConfigStorage implements ConfigStorage {
+        private String configJson;
+        private int migratedVersion;
+        private int saveCount;
+
+        @Override
+        public String getConfigJson() {
+            return configJson;
+        }
+
+        @Override
+        public void saveConfigJson(String json) {
+            this.configJson = json;
+            this.saveCount++;
+        }
+
+        @Override
+        public int getMigratedVersion() {
+            return migratedVersion;
+        }
+
+        @Override
+        public void setMigratedVersion(int version) {
+            this.migratedVersion = version;
+        }
+
+        @Override
+        public String getLegacyDataList() {
+            return "";
+        }
+
+        @Override
+        public String getLegacyItemText(String keySuffix) {
+            return "";
+        }
+
+        @Override
+        public boolean hasLegacyButtonX(int buttonNumber) {
+            return false;
+        }
+
+        @Override
+        public int getLegacyButtonX(int buttonNumber, int defaultValue) {
+            return defaultValue;
+        }
+
+        @Override
+        public boolean hasLegacyButtonY(int buttonNumber) {
+            return false;
+        }
+
+        @Override
+        public int getLegacyButtonY(int buttonNumber, int defaultValue) {
+            return defaultValue;
+        }
+    }
+
+    private KeyboardConfig buildRichConfig() {
+        ButtonStyle portraitDefaultStyle = new ButtonStyle(0x112233, 180, 0xAABBCC, 220, 2);
+        ButtonStyle buttonOverrideStyle = new ButtonStyle(0x445566, 255, 0xFF00AA, 200, 3);
+        ButtonStyle landscapeDefaultStyle = new ButtonStyle(0x102030, 150, 0xDDEEFF, 190, 1);
+
+        ButtonConfig pBtn1 = new ButtonConfig("1", 45, 210, 76, 68, buttonOverrideStyle);
+        ButtonConfig pBtn2 = new ButtonConfig("2", 180, 210, 60, 60, null);
+
+        LayerConfig pBase = new LayerConfig("base", "Base");
+        pBase.setAction("1", GestureType.CLICK, KeyAction.text("hola"));
+        pBase.setAction("1", GestureType.HOLD, KeyAction.key("ENTER"));
+        pBase.setAction("1", GestureType.LEFT, KeyAction.modifier("SHIFT"));
+        pBase.setAction("1", GestureType.RIGHT, KeyAction.layerSwitch("symbols"));
+        pBase.setAction("1", GestureType.UP, KeyAction.none());
+        pBase.setAction("2", GestureType.DOWN_LEFT, KeyAction.text("!"));
+        pBase.setAction("2", GestureType.UP_RIGHT, KeyAction.key("DEL"));
+
+        LayerConfig pSymbols = new LayerConfig("symbols", "Símbolos");
+        pSymbols.setAction("1", GestureType.CLICK, KeyAction.text("@"));
+        pSymbols.setAction("1", GestureType.DOWN_RIGHT, KeyAction.layerSwitch("base"));
+
+        KeyboardLayoutConfig portraitMain = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical Principal",
+                Orientation.PORTRAIT,
+                portraitDefaultStyle,
+                Arrays.asList(pBtn1, pBtn2),
+                Arrays.asList(pBase, pSymbols),
+                "base"
+        );
+
+        KeyboardLayoutConfig portraitAlt = new KeyboardLayoutConfig(
+                "portrait_alt",
+                "Vertical Gaming",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 12, 130, 80, 80, null)),
+                Collections.singletonList(new LayerConfig("base", "Base")),
+                "base"
+        );
+
+        LayerConfig lBase = new LayerConfig("base", "Base");
+        lBase.setAction("1", GestureType.CLICK, KeyAction.text("w"));
+        lBase.setAction("1", GestureType.UP, KeyAction.modifier("CTRL"));
+
+        KeyboardLayoutConfig landscapeMain = new KeyboardLayoutConfig(
+                "landscape_main",
+                "Horizontal Principal",
+                Orientation.LANDSCAPE,
+                landscapeDefaultStyle,
+                Collections.singletonList(new ButtonConfig("1", 30, 90, 90, 56, buttonOverrideStyle)),
+                Collections.singletonList(lBase),
+                "base"
+        );
+
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+        activeIds.put(Orientation.LANDSCAPE, "landscape_main");
+
+        return new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Arrays.asList(portraitMain, portraitAlt, landscapeMain),
+                activeIds
+        );
+    }
+
+    @Test
+    public void roundTripExportAndImportPreservesFullConfiguration() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        // Pretty print con saltos de línea y sangría de 2 espacios.
+        assertTrue(exportedJson.contains("\n"));
+        assertTrue(exportedJson.contains("  \"schemaVersion\""));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(ConfigImportExport.ErrorCode.NONE, result.getErrorCode());
+        assertNull(result.getErrorMessage());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+
+        KeyboardLayoutConfig loadedPortrait = reloaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(loadedPortrait);
+        assertEquals("portrait_main", loadedPortrait.getId());
+        assertEquals(2, loadedPortrait.getButtons().size());
+        assertEquals(2, loadedPortrait.getLayers().size());
+
+        ButtonConfig loadedBtn1 = loadedPortrait.findButtonById("1");
+        assertNotNull(loadedBtn1);
+        assertEquals(45, loadedBtn1.getX());
+        assertEquals(210, loadedBtn1.getY());
+        assertEquals(76, loadedBtn1.getWidthDp());
+        assertEquals(68, loadedBtn1.getHeightDp());
+        assertNotNull(loadedBtn1.getStyleOverride());
+
+        LayerConfig loadedBase = loadedPortrait.findLayerById("base");
+        assertNotNull(loadedBase);
+        assertEquals(KeyAction.text("hola"), loadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.key("ENTER"), loadedBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.modifier("SHIFT"), loadedBase.getAction("1", GestureType.LEFT));
+        assertEquals(KeyAction.layerSwitch("symbols"), loadedBase.getAction("1", GestureType.RIGHT));
+        assertEquals(KeyAction.none(), loadedBase.getAction("1", GestureType.UP));
+        assertEquals(KeyAction.text("!"), loadedBase.getAction("2", GestureType.DOWN_LEFT));
+        assertEquals(KeyAction.key("DEL"), loadedBase.getAction("2", GestureType.UP_RIGHT));
+
+        KeyboardLayoutConfig loadedLandscape = reloaded.getActiveLayout(Orientation.LANDSCAPE);
+        assertNotNull(loadedLandscape);
+        assertEquals("landscape_main", loadedLandscape.getId());
+        assertEquals(KeyAction.modifier("CTRL"),
+                loadedLandscape.getBaseLayer().getAction("1", GestureType.UP));
+    }
+
+    @Test
+    public void rejectsInvalidInputsWithoutAlteringSavedConfig() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+        KeyboardConfig existing = buildRichConfig();
+        repo.save(existing);
+        String savedJsonBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+
+        // 1. Nulo y vacío
+        assertRejected(repo, null, ConfigImportExport.ErrorCode.EMPTY_INPUT);
+        assertRejected(repo, "", ConfigImportExport.ErrorCode.EMPTY_INPUT);
+        assertRejected(repo, "   \n\t  ", ConfigImportExport.ErrorCode.EMPTY_INPUT);
+
+        // 2. JSON mal formado, array raíz y basura al final
+        assertRejected(repo, "{mal formado", ConfigImportExport.ErrorCode.INVALID_JSON);
+        assertRejected(repo, "[1, 2, 3]", ConfigImportExport.ErrorCode.INVALID_JSON);
+        assertRejected(repo, "{\"schemaVersion\": 1} extra", ConfigImportExport.ErrorCode.INVALID_JSON);
+
+        // 3. schemaVersion ausente, cero, negativo, futuro o tipo incorrecto
+        assertRejected(repo, "{\"layouts\": []}", ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+        assertRejected(repo, "{\"schemaVersion\": 0, \"layouts\": []}",
+                ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+        assertRejected(repo, "{\"schemaVersion\": -1, \"layouts\": []}",
+                ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+        assertRejected(repo,
+                "{\"schemaVersion\": " + (KeyboardConfig.CURRENT_SCHEMA_VERSION + 1) + ", \"layouts\": []}",
+                ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+        assertRejected(repo, "{\"schemaVersion\": \"1\", \"layouts\": []}",
+                ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+        assertRejected(repo, "{\"schemaVersion\": 1.5, \"layouts\": []}",
+                ConfigImportExport.ErrorCode.UNSUPPORTED_SCHEMA_VERSION);
+
+        // 4. Sin distribuciones válidas
+        assertRejected(repo, "{\"schemaVersion\": 1}", ConfigImportExport.ErrorCode.NO_VALID_LAYOUTS);
+        assertRejected(repo, "{\"schemaVersion\": 1, \"layouts\": []}",
+                ConfigImportExport.ErrorCode.NO_VALID_LAYOUTS);
+        assertRejected(repo, "{\"schemaVersion\": 1, \"layouts\": \"invalido\"}",
+                ConfigImportExport.ErrorCode.NO_VALID_LAYOUTS);
+
+        // 5. Estructura inválida en distribuciones (sin capas, orientación inválida, IDs duplicados, tipos malos)
+        String layoutWithoutLayers = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"buttons\": [], \"layers\": []"
+                + "}]}";
+        assertRejected(repo, layoutWithoutLayers, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+
+        String layoutInvalidOrientation = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\", \"orientation\": \"DIAGONAL\", \"layers\": [{\"id\": \"base\"}]"
+                + "}]}";
+        assertRejected(repo, layoutInvalidOrientation, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+
+        String duplicateLayoutIds = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": ["
+                + "  {\"id\": \"dup\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]},"
+                + "  {\"id\": \"dup\", \"orientation\": \"LANDSCAPE\", \"layers\": [{\"id\": \"base\"}]}"
+                + "]}";
+        assertRejected(repo, duplicateLayoutIds, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+
+        String duplicateLayerIds = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + "  \"layers\": [{\"id\": \"base\"}, {\"id\": \"base\"}]"
+                + "}]}";
+        assertRejected(repo, duplicateLayerIds, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+
+        String invalidButtonCoord = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + "  \"buttons\": [{\"id\": \"1\", \"x\": \"no_num\"}],"
+                + "  \"layers\": [{\"id\": \"base\"}]"
+                + "}]}";
+        assertRejected(repo, invalidButtonCoord, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+
+        // 6. Archivo mayor a 1 MB (ASCII y multibyte UTF-8)
+        StringBuilder oversizedAscii = new StringBuilder(ConfigImportExport.MAX_IMPORT_BYTES + 64);
+        oversizedAscii.append("{\"schemaVersion\":1,\"padding\":\"");
+        while (oversizedAscii.length() <= ConfigImportExport.MAX_IMPORT_BYTES + 10) {
+            oversizedAscii.append('a');
+        }
+        oversizedAscii.append("\"}");
+        assertRejected(repo, oversizedAscii.toString(), ConfigImportExport.ErrorCode.FILE_TOO_LARGE);
+
+        // Caracteres multibyte (3 bytes por carácter en UTF-8): length < 1 MB pero bytes UTF-8 > 1 MB.
+        int multiByteChars = (ConfigImportExport.MAX_IMPORT_BYTES / 3) + 100;
+        assertTrue(multiByteChars < ConfigImportExport.MAX_IMPORT_BYTES);
+        StringBuilder oversizedUtf8 = new StringBuilder(multiByteChars + 64);
+        oversizedUtf8.append("{\"schemaVersion\":1,\"padding\":\"");
+        for (int i = 0; i < multiByteChars; i++) {
+            oversizedUtf8.append('\u20AC'); // '€' = 3 bytes en UTF-8
+        }
+        oversizedUtf8.append("\"}");
+        assertTrue(oversizedUtf8.length() < ConfigImportExport.MAX_IMPORT_BYTES);
+        assertTrue(oversizedUtf8.toString().getBytes(StandardCharsets.UTF_8).length
+                > ConfigImportExport.MAX_IMPORT_BYTES);
+        assertRejected(repo, oversizedUtf8.toString(), ConfigImportExport.ErrorCode.FILE_TOO_LARGE);
+
+        // Confirmar que nunca se tocó el almacenamiento ni se alteró la configuración guardada.
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedJsonBefore, storage.getConfigJson());
+        assertEquals(existing, repo.load());
+    }
+
+    @Test
+    public void normalizesMissingOrientationAndInvalidActiveLayoutIds() {
+        // Solo trae una distribución PORTRAIT y activeLayoutIds apunta a un ID inexistente.
+        String portraitOnlyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"activeLayoutIds\": {\"PORTRAIT\": \"no_existe\", \"LANDSCAPE\": \"tampoco\"},"
+                + "\"layouts\": [{"
+                + "  \"id\": \"mi_vertical\","
+                + "  \"name\": \"Mi Vertical\","
+                + "  \"orientation\": \"PORTRAIT\","
+                + "  \"buttons\": [{\"id\": \"1\", \"x\": 10, \"y\": 20}],"
+                + "  \"layers\": [{\"id\": \"base\", \"name\": \"Base\"}]"
+                + "}]}";
+
+        ConfigImportExport.ImportResult result = ConfigImportExport.parseAndValidate(portraitOnlyJson);
+        assertTrue(result.isSuccess());
+
+        KeyboardConfig config = result.getConfig();
+        assertNotNull(config);
+        assertEquals("mi_vertical", config.getActiveLayoutId(Orientation.PORTRAIT));
+        assertNotNull(config.getActiveLayout(Orientation.PORTRAIT));
+        assertNotNull(config.getActiveLayout(Orientation.LANDSCAPE));
+        assertEquals(Orientation.LANDSCAPE, config.getActiveLayout(Orientation.LANDSCAPE).getOrientation());
+        assertEquals(
+                config.getActiveLayout(Orientation.LANDSCAPE).getId(),
+                config.getActiveLayoutId(Orientation.LANDSCAPE)
+        );
+    }
+
+    @Test
+    public void normalizesMissingPortraitEvenIfDefaultIdCollides() {
+        // Solo trae una distribución LANDSCAPE cuyo ID coincide con DEFAULT_PORTRAIT_LAYOUT_ID.
+        String landscapeOnlyCollidingId = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"" + LegacyConfigMigrator.DEFAULT_PORTRAIT_LAYOUT_ID + "\","
+                + "  \"name\": \"Horizontal Rara\","
+                + "  \"orientation\": \"LANDSCAPE\","
+                + "  \"buttons\": [{\"id\": \"1\", \"x\": 10, \"y\": 20}],"
+                + "  \"layers\": [{\"id\": \"base\", \"name\": \"Base\"}]"
+                + "}]}";
+
+        ConfigImportExport.ImportResult result =
+                ConfigImportExport.parseAndValidate(landscapeOnlyCollidingId);
+        assertTrue(result.isSuccess());
+
+        KeyboardConfig config = result.getConfig();
+        assertNotNull(config);
+        assertEquals(2, config.getLayouts().size());
+        assertNotNull(config.getActiveLayout(Orientation.PORTRAIT));
+        assertNotNull(config.getActiveLayout(Orientation.LANDSCAPE));
+        assertEquals(
+                LegacyConfigMigrator.DEFAULT_PORTRAIT_LAYOUT_ID,
+                config.getActiveLayoutId(Orientation.LANDSCAPE)
+        );
+        assertFalse(LegacyConfigMigrator.DEFAULT_PORTRAIT_LAYOUT_ID.equals(
+                config.getActiveLayoutId(Orientation.PORTRAIT)));
+    }
+
+    @Test
+    public void errorMessagesAndToStringNeverLeakSecretJsonContent() {
+        String secret = "MI_TEXTO_CONFIDENCIAL_987654321";
+
+        ConfigImportExport.ImportResult brokenJsonResult =
+                ConfigImportExport.parseAndValidate("{\"texto\": \"" + secret + "\"");
+        assertFalse(brokenJsonResult.isSuccess());
+        assertFalse(brokenJsonResult.getErrorMessage().contains(secret));
+        assertFalse(brokenJsonResult.toString().contains(secret));
+
+        String badStructureWithSecret = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"" + secret + "\","
+                + "  \"orientation\": \"INVALIDA\","
+                + "  \"layers\": [{\"id\": \"base\"}]"
+                + "}]}";
+        ConfigImportExport.ImportResult badStructureResult =
+                ConfigImportExport.parseAndValidate(badStructureWithSecret);
+        assertFalse(badStructureResult.isSuccess());
+        assertFalse(badStructureResult.getErrorMessage().contains(secret));
+        assertFalse(badStructureResult.toString().contains(secret));
+
+        // Incluso en resultado exitoso, toString() nunca expone los textos de las teclas.
+        KeyboardConfig config = buildRichConfig();
+        String exported = ConfigImportExport.exportConfig(config);
+        ConfigImportExport.ImportResult okResult = ConfigImportExport.parseAndValidate(exported);
+        assertTrue(okResult.isSuccess());
+        assertFalse(okResult.toString().contains("hola"));
+    }
+
+    private void assertRejected(
+            KeyboardConfigRepository repo,
+            String input,
+            ConfigImportExport.ErrorCode expectedCode
+    ) {
+        ConfigImportExport.ImportResult result = repo.importConfigJson(input);
+        assertFalse(result.isSuccess());
+        assertEquals(expectedCode, result.getErrorCode());
+        assertNotNull(result.getErrorMessage());
+        assertFalse(result.getErrorMessage().trim().isEmpty());
+        assertNull(result.getConfig());
+    }
+}

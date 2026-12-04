@@ -47,6 +47,18 @@ public final class KeyboardConfigRepository {
         return storage.getMigratedVersion() >= KeyboardConfig.CURRENT_SCHEMA_VERSION;
     }
 
+    public String exportConfigJson() {
+        return ConfigImportExport.exportConfig(load());
+    }
+
+    public ConfigImportExport.ImportResult importConfigJson(String json) {
+        ConfigImportExport.ImportResult result = ConfigImportExport.parseAndValidate(json);
+        if (result.isSuccess()) {
+            save(result.getConfig());
+        }
+        return result;
+    }
+
     public LayerConfig addLayer(Orientation orientation, String name) {
         return addLayer(orientation, null, name);
     }

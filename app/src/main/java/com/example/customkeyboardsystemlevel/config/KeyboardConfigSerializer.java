@@ -11,23 +11,23 @@ import java.util.List;
 import java.util.Map;
 
 public final class KeyboardConfigSerializer {
-    private static final String KEY_SCHEMA_VERSION = "schemaVersion";
-    private static final String KEY_ACTIVE_LAYOUT_IDS = "activeLayoutIds";
-    private static final String KEY_LAYOUTS = "layouts";
+    static final String KEY_SCHEMA_VERSION = "schemaVersion";
+    static final String KEY_ACTIVE_LAYOUT_IDS = "activeLayoutIds";
+    static final String KEY_LAYOUTS = "layouts";
 
-    private static final String KEY_ID = "id";
-    private static final String KEY_NAME = "name";
-    private static final String KEY_ORIENTATION = "orientation";
-    private static final String KEY_BASE_LAYER_ID = "baseLayerId";
-    private static final String KEY_DEFAULT_STYLE = "defaultStyle";
-    private static final String KEY_BUTTONS = "buttons";
-    private static final String KEY_LAYERS = "layers";
+    static final String KEY_ID = "id";
+    static final String KEY_NAME = "name";
+    static final String KEY_ORIENTATION = "orientation";
+    static final String KEY_BASE_LAYER_ID = "baseLayerId";
+    static final String KEY_DEFAULT_STYLE = "defaultStyle";
+    static final String KEY_BUTTONS = "buttons";
+    static final String KEY_LAYERS = "layers";
 
     private static final String KEY_X = "x";
     private static final String KEY_Y = "y";
     private static final String KEY_WIDTH_DP = "widthDp";
     private static final String KEY_HEIGHT_DP = "heightDp";
-    private static final String KEY_STYLE_OVERRIDE = "styleOverride";
+    static final String KEY_STYLE_OVERRIDE = "styleOverride";
 
     private static final String KEY_BG_COLOR = "backgroundColor";
     private static final String KEY_BG_OPACITY = "backgroundOpacity";
@@ -35,9 +35,11 @@ public final class KeyboardConfigSerializer {
     private static final String KEY_BORDER_OPACITY = "borderOpacity";
     private static final String KEY_BORDER_WIDTH_DP = "borderWidthDp";
 
-    private static final String KEY_BUTTON_ACTIONS = "buttonActions";
+    static final String KEY_BUTTON_ACTIONS = "buttonActions";
     private static final String KEY_TYPE = "type";
     private static final String KEY_VALUE = "value";
+
+    private static final int PRETTY_INDENT_SPACES = 2;
 
     private KeyboardConfigSerializer() {
     }
@@ -47,25 +49,40 @@ public final class KeyboardConfigSerializer {
             throw new IllegalArgumentException("KeyboardConfig must not be null");
         }
         try {
-            JSONObject root = new JSONObject();
-            root.put(KEY_SCHEMA_VERSION, config.getSchemaVersion());
-
-            JSONObject activeIdsObj = new JSONObject();
-            for (Map.Entry<Orientation, String> entry : config.getActiveLayoutIds().entrySet()) {
-                activeIdsObj.put(entry.getKey().name(), entry.getValue());
-            }
-            root.put(KEY_ACTIVE_LAYOUT_IDS, activeIdsObj);
-
-            JSONArray layoutsArray = new JSONArray();
-            for (KeyboardLayoutConfig layout : config.getLayouts()) {
-                layoutsArray.put(layoutToJson(layout));
-            }
-            root.put(KEY_LAYOUTS, layoutsArray);
-
-            return root.toString();
+            return toRootJsonObject(config).toString();
         } catch (JSONException e) {
             throw new IllegalStateException("Failed to serialize keyboard configuration", e);
         }
+    }
+
+    public static String toPrettyJson(KeyboardConfig config) {
+        if (config == null) {
+            throw new IllegalArgumentException("KeyboardConfig must not be null");
+        }
+        try {
+            return toRootJsonObject(config).toString(PRETTY_INDENT_SPACES);
+        } catch (JSONException e) {
+            throw new IllegalStateException("Failed to serialize keyboard configuration", e);
+        }
+    }
+
+    private static JSONObject toRootJsonObject(KeyboardConfig config) throws JSONException {
+        JSONObject root = new JSONObject();
+        root.put(KEY_SCHEMA_VERSION, config.getSchemaVersion());
+
+        JSONObject activeIdsObj = new JSONObject();
+        for (Map.Entry<Orientation, String> entry : config.getActiveLayoutIds().entrySet()) {
+            activeIdsObj.put(entry.getKey().name(), entry.getValue());
+        }
+        root.put(KEY_ACTIVE_LAYOUT_IDS, activeIdsObj);
+
+        JSONArray layoutsArray = new JSONArray();
+        for (KeyboardLayoutConfig layout : config.getLayouts()) {
+            layoutsArray.put(layoutToJson(layout));
+        }
+        root.put(KEY_LAYOUTS, layoutsArray);
+
+        return root;
     }
 
     public static KeyboardConfig fromJson(String json) {
@@ -130,7 +147,7 @@ public final class KeyboardConfigSerializer {
         return obj;
     }
 
-    private static KeyboardLayoutConfig layoutFromJson(JSONObject obj) throws JSONException {
+    static KeyboardLayoutConfig layoutFromJson(JSONObject obj) throws JSONException {
         String id = obj.getString(KEY_ID);
         String name = obj.optString(KEY_NAME, id);
         Orientation orientation = Orientation.fromName(

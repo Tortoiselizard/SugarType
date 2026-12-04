@@ -16,6 +16,7 @@ import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
+import com.example.customkeyboardsystemlevel.config.KeyCatalog;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
@@ -201,16 +202,14 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyAction action = activeBaseLayer != null
                 ? activeBaseLayer.getAction(buttonValue, GestureType.CLICK)
                 : KeyAction.none();
-        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
-        commitKeyText(textToWrite);
+        executeAction(action);
     }
 
     private void handleKeyHold(String buttonValue) {
         KeyAction action = activeBaseLayer != null
                 ? activeBaseLayer.getAction(buttonValue, GestureType.HOLD)
                 : KeyAction.none();
-        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
-        commitKeyText(textToWrite);
+        executeAction(action);
     }
 
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
@@ -218,8 +217,28 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyAction action = (activeBaseLayer != null && gesture != null)
                 ? activeBaseLayer.getAction(buttonValue, gesture)
                 : KeyAction.none();
-        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
+        executeAction(action);
+    }
+
+    private void executeAction(KeyAction action) {
+        KeyAction safeAction = action != null ? action : KeyAction.none();
+        if (safeAction.getType() == ActionType.KEY) {
+            dispatchSpecialKey(safeAction.getValue());
+            return;
+        }
+        String textToWrite = safeAction.getType() == ActionType.TEXT ? safeAction.getValue() : "";
         commitKeyText(textToWrite);
+    }
+
+    private void dispatchSpecialKey(String keyCodeName) {
+        KeyCatalog.SpecialKey specialKey = KeyCatalog.findByName(keyCodeName);
+        if (specialKey == null) {
+            return;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        if (SpecialKeyDispatcher.dispatch(ic, specialKey.getKeyCode(), 0)) {
+            EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        }
     }
 
     private void commitKeyText(String textToWrite) {

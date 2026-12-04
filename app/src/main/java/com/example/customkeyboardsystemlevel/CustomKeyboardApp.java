@@ -7,6 +7,7 @@ import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.provider.Settings;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputConnection;
@@ -21,10 +22,12 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Locale;
 
 public class CustomKeyboardApp extends InputMethodService {
 
@@ -37,6 +40,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private static WeakReference<KeyActionListener> activeListenerRef;
 
     private final ArrayList<Integer> dataList = new ArrayList<>();
+    private final ModifierStateManager modifierStateManager = new ModifierStateManager();
     private KeyboardConfigRepository configRepository;
     private LayerConfig activeBaseLayer;
     private SharedPreferences sharedPreferences;
@@ -140,12 +144,14 @@ public class CustomKeyboardApp extends InputMethodService {
             intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
             startService(intent);
             floatingServiceRequested = true;
+            syncModifierVisuals();
         }
     }
 
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
+        clearAllModifiers();
         if (floatingServiceRequested) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_HIDE);
@@ -156,6 +162,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        clearAllModifiers();
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
         stopService(new Intent(this, FloatingButtonService.class));
         floatingServiceRequested = false;
@@ -222,23 +229,84 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
-        if (safeAction.getType() == ActionType.KEY) {
-            dispatchSpecialKey(safeAction.getValue());
+        ActionType type = safeAction.getType();
+        if (type == ActionType.MODIFIER) {
+            ModifierKey modifier = ModifierKey.findByName(safeAction.getValue());
+            if (modifier != null) {
+                modifierStateManager.toggle(modifier);
+                syncModifierVisuals();
+            }
             return;
         }
-        String textToWrite = safeAction.getType() == ActionType.TEXT ? safeAction.getValue() : "";
-        commitKeyText(textToWrite);
+        if (type == ActionType.KEY) {
+            int metaState = modifierStateManager.getCombinedMetaState();
+            dispatchSpecialKey(safeAction.getValue(), metaState);
+            consumeOneShotModifiers();
+            return;
+        }
+        if (type == ActionType.TEXT) {
+            handleTextAction(safeAction.getValue());
+            return;
+        }
+        commitKeyText("");
     }
 
-    private void dispatchSpecialKey(String keyCodeName) {
+    private void handleTextAction(String textToWrite) {
+        if (textToWrite == null || textToWrite.isEmpty()) {
+            commitKeyText("");
+            return;
+        }
+        boolean hasCommandModifier = modifierStateManager.hasCommandModifierActive();
+        boolean hasShift = modifierStateManager.isActive(ModifierKey.SHIFT);
+
+        if (hasCommandModifier && textToWrite.length() == 1) {
+            int keyCode = CharKeyMapper.resolveKeyCode(textToWrite.charAt(0));
+            if (keyCode != KeyEvent.KEYCODE_UNKNOWN) {
+                int metaState = modifierStateManager.getCombinedMetaState();
+                dispatchKeyCode(keyCode, metaState);
+                consumeOneShotModifiers();
+                return;
+            }
+        } else if (!hasCommandModifier && hasShift && textToWrite.length() == 1) {
+            commitKeyText(textToWrite.toUpperCase(Locale.getDefault()));
+            consumeOneShotModifiers();
+            return;
+        }
+
+        commitKeyText(textToWrite);
+        if (modifierStateManager.hasAnyActive()) {
+            consumeOneShotModifiers();
+        }
+    }
+
+    private void dispatchSpecialKey(String keyCodeName, int metaState) {
         KeyCatalog.SpecialKey specialKey = KeyCatalog.findByName(keyCodeName);
         if (specialKey == null) {
             return;
         }
+        dispatchKeyCode(specialKey.getKeyCode(), metaState);
+    }
+
+    private void dispatchKeyCode(int keyCode, int metaState) {
         InputConnection ic = getCurrentInputConnection();
-        if (SpecialKeyDispatcher.dispatch(ic, specialKey.getKeyCode(), 0)) {
+        if (SpecialKeyDispatcher.dispatch(ic, keyCode, metaState)) {
             EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
         }
+    }
+
+    private void consumeOneShotModifiers() {
+        if (modifierStateManager.consumeOneShot()) {
+            syncModifierVisuals();
+        }
+    }
+
+    private void clearAllModifiers() {
+        modifierStateManager.clearAll();
+        syncModifierVisuals();
+    }
+
+    private void syncModifierVisuals() {
+        FloatingButtonService.updateModifierStates(modifierStateManager.snapshotStates());
     }
 
     private void commitKeyText(String textToWrite) {

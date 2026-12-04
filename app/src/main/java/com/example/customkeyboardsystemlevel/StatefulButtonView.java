@@ -3,7 +3,12 @@ package com.example.customkeyboardsystemlevel;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Color;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.LayerDrawable;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.RelativeSizeSpan;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
@@ -20,12 +25,19 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
 public class StatefulButtonView extends FrameLayout {
 
     public enum State {
         WORKING,
         EDITING
+    }
+
+    public enum ModifierVisualState {
+        OFF,
+        ACTIVE,
+        LOCKED
     }
     
     // NUEVO: Enumeración para las direcciones de deslizamiento
@@ -47,6 +59,9 @@ public class StatefulButtonView extends FrameLayout {
     private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
     private int sizeDp = ButtonConfig.DEFAULT_SIZE_DP;
     private boolean selectedForEditing = false;
+    private ModifierKey assignedModifier = null;
+    private ModifierVisualState modifierVisualState = ModifierVisualState.OFF;
+    private String baseLabel = "";
 
     private static final int EDITING_BACKGROUND_COLOR = 0xFFF0F0F0;
     private static final int EDITING_BORDER_COLOR = 0xFF4DD0E1;
@@ -56,9 +71,20 @@ public class StatefulButtonView extends FrameLayout {
     private static final int EDITING_TEXT_COLOR = 0xFF1C1B1F;
     private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
     private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
+    private static final int MOD_ACTIVE_BACKGROUND_COLOR = 0x5900ACC1;
+    private static final int MOD_ACTIVE_BORDER_COLOR = 0xFF4DD0E1;
+    private static final int MOD_ACTIVE_GLOW_COLOR = 0x8C4DD0E1;
+    private static final int MOD_LOCKED_BACKGROUND_COLOR = 0xEB0097A7;
+    private static final int MOD_LOCKED_BORDER_COLOR = 0xFF80DEEA;
+    private static final int MOD_LOCKED_GLOW_COLOR = 0xB300BCD4;
+    private static final int MOD_BORDER_WIDTH_DP = 3;
+    private static final int MOD_GLOW_INSET_DP = 3;
     private static final float MIN_TEXT_SIZE_SP = 12f;
     private static final float MAX_TEXT_SIZE_SP = 36f;
     private static final float TEXT_SIZE_RATIO = 0.4f;
+    private static final float MOD_MIN_TEXT_SIZE_SP = 10f;
+    private static final float MOD_MAX_TEXT_SIZE_SP = 18f;
+    private static final float MOD_TEXT_SIZE_RATIO = 0.24f;
 
     // Constante para el desplazamiento en DP
     private static final int MOVE_DOWN_DP = 10;
@@ -153,6 +179,7 @@ public class StatefulButtonView extends FrameLayout {
             this.selectedForEditing = false;
         }
         updateButtonState();
+        updateButtonLabel();
     }
 
     public State getState() {
@@ -177,6 +204,24 @@ public class StatefulButtonView extends FrameLayout {
         return currentState == State.EDITING && selectedForEditing;
     }
 
+    public ModifierKey getAssignedModifier() {
+        return assignedModifier;
+    }
+
+    public void setModifierVisualState(ModifierVisualState state) {
+        ModifierVisualState next = state != null ? state : ModifierVisualState.OFF;
+        if (this.modifierVisualState == next) {
+            return;
+        }
+        this.modifierVisualState = next;
+        updateButtonState();
+        updateButtonLabel();
+    }
+
+    public ModifierVisualState getModifierVisualState() {
+        return modifierVisualState;
+    }
+
     private void applySize() {
         if (button == null) {
             return;
@@ -188,12 +233,27 @@ public class StatefulButtonView extends FrameLayout {
             lp.height = sizePx;
             button.setLayoutParams(lp);
         }
-        float textSizeSp = Math.max(
-                MIN_TEXT_SIZE_SP,
-                Math.min(MAX_TEXT_SIZE_SP, Math.round(sizeDp * TEXT_SIZE_RATIO))
-        );
-        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
+        applyTextSize();
         requestLayout();
+    }
+
+    private void applyTextSize() {
+        if (button == null) {
+            return;
+        }
+        float textSizeSp;
+        if (assignedModifier != null) {
+            textSizeSp = Math.max(
+                    MOD_MIN_TEXT_SIZE_SP,
+                    Math.min(MOD_MAX_TEXT_SIZE_SP, Math.round(sizeDp * MOD_TEXT_SIZE_RATIO))
+            );
+        } else {
+            textSizeSp = Math.max(
+                    MIN_TEXT_SIZE_SP,
+                    Math.min(MAX_TEXT_SIZE_SP, Math.round(sizeDp * TEXT_SIZE_RATIO))
+            );
+        }
+        button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
     }
 
     public void applyStyle(ButtonStyle style) {
@@ -223,18 +283,58 @@ public class StatefulButtonView extends FrameLayout {
         KeyAction action = baseLayer != null
                 ? baseLayer.getAction(this.buttonValue, GestureType.CLICK)
                 : KeyAction.none();
-        String savedText = action.getType() == ActionType.TEXT ? action.getValue() : "";
-        // Si el texto guardado está vacío, usa el número de ítem por defecto
-        if (savedText == null || savedText.isEmpty()) {
-            savedText = this.buttonValue;
+        if (action.getType() == ActionType.MODIFIER) {
+            ModifierKey mod = ModifierKey.findByName(action.getValue());
+            this.assignedModifier = mod;
+            this.baseLabel = mod != null ? mod.getLabel() : this.buttonValue;
+        } else {
+            this.assignedModifier = null;
+            this.modifierVisualState = ModifierVisualState.OFF;
+            String savedText = action.getType() == ActionType.TEXT ? action.getValue() : "";
+            // Si el texto guardado está vacío, usa el número de ítem por defecto
+            if (savedText == null || savedText.isEmpty()) {
+                savedText = this.buttonValue;
+            }
+            this.baseLabel = savedText;
         }
-        button.setText(savedText);
+        applyTextSize();
+        updateButtonLabel();
+        updateButtonState();
     }
     
     public void setButtonText(String text) {
-        if (button != null) {
-            button.setText(text != null ? text : "");
+        this.baseLabel = text != null ? text : "";
+        updateButtonLabel();
+    }
+
+    private void updateButtonLabel() {
+        if (button == null) {
+            return;
         }
+        String label = baseLabel != null ? baseLabel : "";
+        if (assignedModifier != null && currentState == State.WORKING) {
+            String badge = null;
+            float badgeScale = 0.62f;
+            if (modifierVisualState == ModifierVisualState.ACTIVE) {
+                badge = "1x";
+            } else if (modifierVisualState == ModifierVisualState.LOCKED) {
+                badge = "FIJO";
+                badgeScale = 0.56f;
+            }
+            if (badge != null) {
+                String combined = label + "\n" + badge;
+                SpannableString span = new SpannableString(combined);
+                span.setSpan(
+                        new RelativeSizeSpan(badgeScale),
+                        label.length() + 1,
+                        combined.length(),
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                );
+                button.setText(span);
+                return;
+            }
+        }
+        button.setText(label);
     }
 
     public String getButtonValue() {
@@ -262,6 +362,27 @@ public class StatefulButtonView extends FrameLayout {
             }
             button.setTextColor(EDITING_TEXT_COLOR);
             button.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
+            button.setBackground(background);
+        } else if (modifierVisualState == ModifierVisualState.ACTIVE) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_ACTIVE_BACKGROUND_COLOR,
+                    MOD_ACTIVE_BORDER_COLOR,
+                    MOD_ACTIVE_GLOW_COLOR,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
+        } else if (modifierVisualState == ModifierVisualState.LOCKED) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_LOCKED_BACKGROUND_COLOR,
+                    MOD_LOCKED_BORDER_COLOR,
+                    MOD_LOCKED_GLOW_COLOR,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
         } else {
             ButtonStyle effectiveStyle = buttonStyle != null
                     ? buttonStyle
@@ -274,9 +395,25 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
+            button.setBackground(background);
         }
+    }
 
-        button.setBackground(background);
+    private Drawable buildModifierDrawable(int fillColor, int borderColor, int glowColor, float density) {
+        GradientDrawable glow = new GradientDrawable();
+        glow.setShape(GradientDrawable.OVAL);
+        glow.setColor(glowColor);
+
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(fillColor);
+        int strokePx = Math.max(1, Math.round(MOD_BORDER_WIDTH_DP * density));
+        circle.setStroke(strokePx, borderColor);
+
+        LayerDrawable layers = new LayerDrawable(new Drawable[]{glow, circle});
+        int insetPx = Math.max(1, Math.round(MOD_GLOW_INSET_DP * density));
+        layers.setLayerInset(1, insetPx, insetPx, insetPx, insetPx);
+        return layers;
     }
     
     /**

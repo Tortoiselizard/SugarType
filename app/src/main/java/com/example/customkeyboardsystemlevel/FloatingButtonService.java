@@ -8,7 +8,9 @@ import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.os.Build;
+import android.os.Handler;
 import android.os.IBinder;
+import android.os.Looper;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -26,10 +28,14 @@ import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.Map;
 
 public class FloatingButtonService extends Service {
 
@@ -46,10 +52,14 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private static WeakReference<FloatingButtonService> activeInstanceRef;
+
     private WindowManager windowManager;
 
     // Lista para rastrear cada vista flotante junto con sus parámetros de ventana.
     private final ArrayList<FloatingButtonEntry> floatingButtons = new ArrayList<>();
+    private final EnumMap<ModifierKey, ModifierStateManager.ModifierState> currentModifierStates =
+            new EnumMap<>(ModifierKey.class);
     private ArrayList<Integer> currentItems = null;
     private boolean buttonsVisible = false;
     private int viewCreationCount = 0;
@@ -98,6 +108,7 @@ public class FloatingButtonService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstanceRef = new WeakReference<>(this);
         
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         configRepository = new KeyboardConfigRepository(this);
@@ -189,6 +200,58 @@ public class FloatingButtonService extends Service {
         return ButtonConfig.clampSizeDp(buttonConfig.getSizeDp());
     }
 
+    /**
+     * Actualiza al instante el indicador visual de los botones modificadores
+     * sin crear broadcasts por cada toque (usa WeakReference igual que CustomKeyboardApp).
+     */
+    static void updateModifierStates(Map<ModifierKey, ModifierStateManager.ModifierState> states) {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        EnumMap<ModifierKey, ModifierStateManager.ModifierState> copy = new EnumMap<>(ModifierKey.class);
+        if (states != null) {
+            copy.putAll(states);
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.applyModifierStates(copy);
+        } else {
+            new Handler(Looper.getMainLooper()).post(() -> service.applyModifierStates(copy));
+        }
+    }
+
+    private void applyModifierStates(Map<ModifierKey, ModifierStateManager.ModifierState> states) {
+        currentModifierStates.clear();
+        if (states != null) {
+            currentModifierStates.putAll(states);
+        }
+        for (FloatingButtonEntry entry : floatingButtons) {
+            applyModifierStateToView(entry.view);
+        }
+    }
+
+    private void applyModifierStateToView(StatefulButtonView view) {
+        if (view == null) {
+            return;
+        }
+        ModifierKey assigned = view.getAssignedModifier();
+        if (assigned == null) {
+            view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
+            return;
+        }
+        ModifierStateManager.ModifierState state = currentModifierStates.get(assigned);
+        StatefulButtonView.ModifierVisualState visualState;
+        if (state == ModifierStateManager.ModifierState.ACTIVE) {
+            visualState = StatefulButtonView.ModifierVisualState.ACTIVE;
+        } else if (state == ModifierStateManager.ModifierState.LOCKED) {
+            visualState = StatefulButtonView.ModifierVisualState.LOCKED;
+        } else {
+            visualState = StatefulButtonView.ModifierVisualState.OFF;
+        }
+        view.setModifierVisualState(visualState);
+    }
+
     private void showButtons(ArrayList<Integer> items) {
         if (currentButtonState != StatefulButtonView.State.EDITING) {
             hideEditSizeBar();
@@ -205,6 +268,7 @@ public class FloatingButtonService extends Service {
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, buttonId));
                 entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
                 entry.view.setButtonTextFromPrefs();
+                applyModifierStateToView(entry.view);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 entry.view.setVisibility(View.VISIBLE);
                 if (entry.view.getParent() != null) {
@@ -220,12 +284,14 @@ public class FloatingButtonService extends Service {
     private void hideButtons() {
         buttonsVisible = false;
         hideEditSizeBar();
+        currentModifierStates.clear();
         EstadoPrueba.limpiar();
         if (floatingButtons.isEmpty()) {
             stopSelf();
             return;
         }
         for (FloatingButtonEntry entry : floatingButtons) {
+            entry.view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
             entry.view.setVisibility(View.GONE);
             entry.params.flags = flagsForState(currentButtonState, false);
             if (entry.view.getParent() != null) {
@@ -285,6 +351,7 @@ public class FloatingButtonService extends Service {
             // ************ NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
             // Cargar y establecer el texto del botón desde SharedPreferences (el contenido del EditText)
             statefulButton.setButtonTextFromPrefs();
+            applyModifierStateToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
             // Esto asegura que el FrameLayout (padre) reciba los eventos táctiles
@@ -876,6 +943,11 @@ public class FloatingButtonService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (activeInstanceRef != null && activeInstanceRef.get() == this) {
+            activeInstanceRef.clear();
+            activeInstanceRef = null;
+        }
+        currentModifierStates.clear();
         removeAllFloatingViews();
         buttonsVisible = false;
 

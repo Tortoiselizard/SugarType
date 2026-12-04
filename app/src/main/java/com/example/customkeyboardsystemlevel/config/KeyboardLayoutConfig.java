@@ -153,10 +153,10 @@ public final class KeyboardLayoutConfig {
     }
 
     public ButtonStyle resolveStyle(ButtonConfig button) {
-        if (button != null && button.getStyleOverride() != null) {
-            return button.getStyleOverride();
-        }
-        return defaultStyle;
+        return ButtonStyle.resolveEffective(
+                defaultStyle,
+                button != null ? button.getStyleOverride() : null
+        );
     }
 
     public KeyboardLayoutConfig copy() {

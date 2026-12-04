@@ -2,6 +2,8 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Context;
 import android.content.res.TypedArray;
+import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
@@ -9,6 +11,7 @@ import android.widget.Button;
 import android.widget.FrameLayout;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
@@ -39,6 +42,14 @@ public class StatefulButtonView extends FrameLayout {
     private State currentState;
     private String buttonValue; // Este es el número del ítem, no el texto
     private Button button;
+    private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
+
+    private static final int EDITING_BACKGROUND_COLOR = 0xFFF0F0F0;
+    private static final int EDITING_BORDER_COLOR = 0xFF4DD0E1;
+    private static final int EDITING_BORDER_WIDTH_DP = 2;
+    private static final int EDITING_TEXT_COLOR = 0xFF1C1B1F;
+    private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
+    private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
 
     // Constante para el desplazamiento en DP
     private static final int MOVE_DOWN_DP = 10;
@@ -65,6 +76,8 @@ public class StatefulButtonView extends FrameLayout {
     private void init(Context context, AttributeSet attrs) {
         LayoutInflater.from(context).inflate(R.layout.stateful_button_layout, this, true);
         button = findViewById(R.id.stateful_button);
+        button.setStateListAnimator(null);
+        button.setBackgroundTintList(null);
 
         if (attrs != null) {
             TypedArray a = context.getTheme().obtainStyledAttributes(
@@ -124,6 +137,15 @@ public class StatefulButtonView extends FrameLayout {
         return currentState;
     }
 
+    public void applyStyle(ButtonStyle style) {
+        this.buttonStyle = style != null ? style.copy() : ButtonStyle.defaultTranslucent();
+        updateButtonState();
+    }
+
+    public ButtonStyle getAppliedStyle() {
+        return buttonStyle;
+    }
+
     // MODIFICACIÓN: Método obsoleto. El texto debe cargarse con setButtonTextFromPrefs.
     // public void setButtonValue(String value) {
     //     this.buttonValue = value;
@@ -155,17 +177,35 @@ public class StatefulButtonView extends FrameLayout {
     }
 
     private void updateButtonState() {
-        // Establecer la opacidad al 100% (1.0f) para ambos estados.
-        button.setAlpha(1.0f); 
+        // Mantener el texto legible al 100% incluso cuando el fondo sea muy traslúcido.
+        button.setAlpha(1.0f);
+        float density = getResources().getDisplayMetrics().density;
+
+        GradientDrawable background = new GradientDrawable();
+        background.setShape(GradientDrawable.OVAL);
 
         if (currentState == State.EDITING) {
-            // Asignar el nuevo fondo con borde.
-            // Asegúrate de que este Drawable exista en res/drawable/
-            button.setBackgroundResource(R.drawable.floating_button_background_editing);
+            background.setColor(EDITING_BACKGROUND_COLOR);
+            int strokePx = ButtonStyle.borderWidthToPx(EDITING_BORDER_WIDTH_DP, density);
+            background.setStroke(strokePx, EDITING_BORDER_COLOR);
+            button.setTextColor(EDITING_TEXT_COLOR);
+            button.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
+            button.setElevation(2f * density);
         } else {
-            // Volver al fondo original para el estado normal "working".
-            button.setBackgroundResource(R.drawable.floating_button_background);
+            ButtonStyle effectiveStyle = buttonStyle != null
+                    ? buttonStyle
+                    : ButtonStyle.defaultTranslucent();
+            background.setColor(effectiveStyle.getBackgroundArgb());
+            int strokePx = ButtonStyle.borderWidthToPx(effectiveStyle.getBorderWidthDp(), density);
+            if (strokePx > 0) {
+                background.setStroke(strokePx, effectiveStyle.getBorderArgb());
+            }
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
         }
+
+        button.setBackground(background);
     }
     
     /**

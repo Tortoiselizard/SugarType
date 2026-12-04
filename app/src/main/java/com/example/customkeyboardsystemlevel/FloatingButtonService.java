@@ -20,6 +20,7 @@ import android.widget.LinearLayout;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
@@ -151,10 +152,23 @@ public class FloatingButtonService extends Service {
         return flags;
     }
 
+    private ButtonStyle resolveButtonStyle(KeyboardLayoutConfig activeLayout, String buttonId) {
+        if (activeLayout == null) {
+            return ButtonStyle.defaultTranslucent();
+        }
+        return activeLayout.resolveStyle(activeLayout.findButtonById(buttonId));
+    }
+
     private void showButtons(ArrayList<Integer> items) {
         if (!floatingButtons.isEmpty() && items.equals(currentItems)) {
+            KeyboardConfig config = configRepository.load();
+            KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                    config,
+                    KeyboardConfigRepository.resolveOrientation(this)
+            );
             for (FloatingButtonEntry entry : floatingButtons) {
                 entry.view.setState(currentButtonState);
+                entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
                 entry.view.setButtonTextFromPrefs();
                 entry.params.flags = flagsForState(currentButtonState, true);
                 entry.view.setVisibility(View.VISIBLE);
@@ -221,12 +235,14 @@ public class FloatingButtonService extends Service {
         }
 
         for (Integer itemNumber : items) {
+            String buttonId = String.valueOf(itemNumber);
             // PASO 2: Crear la CustomView (será la ventana flotante).
             final StatefulButtonView statefulButton = new StatefulButtonView(
                 this,
-                String.valueOf(itemNumber),
+                buttonId,
                 initialState
             );
+            statefulButton.applyStyle(resolveButtonStyle(activeLayout, buttonId));
 
             // ************ NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
             // Cargar y establecer el texto del botón desde SharedPreferences (el contenido del EditText)
@@ -251,7 +267,7 @@ public class FloatingButtonService extends Service {
             // ************ MODIFICACIÓN CLAVE (CARGA DE POSICIÓN) ************
             // Cargar posición guardada desde el repositorio o usar posición por defecto si no existe.
             ButtonConfig buttonConfig = activeLayout != null
-                    ? activeLayout.findButtonById(String.valueOf(itemNumber))
+                    ? activeLayout.findButtonById(buttonId)
                     : null;
             int defaultY = DEFAULT_INITIAL_Y_OFFSET + verticalOffset;
             int savedX = buttonConfig != null ? buttonConfig.getX() : DEFAULT_INITIAL_X;

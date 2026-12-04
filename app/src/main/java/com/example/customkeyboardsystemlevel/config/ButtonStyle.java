@@ -39,6 +39,21 @@ public final class ButtonStyle {
         );
     }
 
+    public static ButtonStyle resolveEffective(ButtonStyle defaultStyle, ButtonStyle overrideStyle) {
+        if (overrideStyle != null) {
+            return overrideStyle;
+        }
+        return defaultStyle != null ? defaultStyle : defaultTranslucent();
+    }
+
+    public static int borderWidthToPx(int borderWidthDp, float density) {
+        if (borderWidthDp <= 0) {
+            return 0;
+        }
+        float safeDensity = density > 0f ? density : 1f;
+        return Math.max(1, Math.round(borderWidthDp * safeDensity));
+    }
+
     private static int clampOpacity(int value) {
         if (value < 0) {
             return 0;

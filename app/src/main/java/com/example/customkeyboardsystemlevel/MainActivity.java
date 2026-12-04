@@ -1,5 +1,8 @@
 package com.example.customkeyboardsystemlevel;
 
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
@@ -7,6 +10,7 @@ import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -42,6 +46,9 @@ import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
+import java.io.IOException;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -79,6 +86,15 @@ public class MainActivity extends AppCompatActivity {
     private static final int MENU_LAYOUT_DELETE = 2;
     private static final int MENU_LAYER_RENAME = 1;
     private static final int MENU_LAYER_DELETE = 2;
+    private static final int MENU_BACKUP_EXPORT = 1;
+    private static final String DEFAULT_BACKUP_FILENAME = "sugartype-config.json";
+    private static final String MIME_TYPE_JSON = "application/json";
+
+    private final ActivityResultLauncher<Intent> exportConfigLauncher =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    this::handleExportConfigResult
+            );
 
     private KeyboardConfigRepository configRepository;
     private RecyclerView recyclerView;
@@ -131,6 +147,7 @@ public class MainActivity extends AppCompatActivity {
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
+        binding.buttonBackup.setOnClickListener(this::showBackupOptionsMenu);
         binding.buttonGeneralStyle.setOnClickListener(v -> openGeneralStyleEditor());
         
         // Listener para el botón "Edit"
@@ -857,6 +874,68 @@ public class MainActivity extends AppCompatActivity {
                 Toast.makeText(this, R.string.layer_toast_min_one, Toast.LENGTH_SHORT).show();
             }
         });
+    }
+
+    private void showBackupOptionsMenu(View anchor) {
+        PopupMenu popupMenu = new PopupMenu(this, anchor);
+        Menu menu = popupMenu.getMenu();
+        menu.add(Menu.NONE, MENU_BACKUP_EXPORT, 0, R.string.backup_menu_export);
+        popupMenu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == MENU_BACKUP_EXPORT) {
+                launchExportConfigPicker();
+                return true;
+            }
+            return false;
+        });
+        popupMenu.show();
+    }
+
+    private void launchExportConfigPicker() {
+        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType(MIME_TYPE_JSON);
+        intent.putExtra(Intent.EXTRA_TITLE, DEFAULT_BACKUP_FILENAME);
+        try {
+            exportConfigLauncher.launch(intent);
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, R.string.backup_picker_unavailable, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void handleExportConfigResult(ActivityResult result) {
+        if (result == null || result.getResultCode() != RESULT_OK || result.getData() == null) {
+            return;
+        }
+        Uri uri = result.getData().getData();
+        if (uri == null) {
+            return;
+        }
+        exportConfigToUri(uri);
+    }
+
+    private void exportConfigToUri(Uri uri) {
+        try {
+            String json = configRepository.exportConfigJson();
+            byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+            try (OutputStream outputStream = openExportOutputStream(uri)) {
+                if (outputStream == null) {
+                    throw new IOException("Null OutputStream for export URI");
+                }
+                outputStream.write(bytes);
+                outputStream.flush();
+            }
+            Toast.makeText(this, R.string.backup_export_success, Toast.LENGTH_SHORT).show();
+        } catch (IOException | SecurityException | IllegalArgumentException e) {
+            Toast.makeText(this, R.string.backup_export_error, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private OutputStream openExportOutputStream(Uri uri) throws IOException {
+        try {
+            return getContentResolver().openOutputStream(uri, "wt");
+        } catch (IllegalArgumentException | UnsupportedOperationException e) {
+            return getContentResolver().openOutputStream(uri, "w");
+        }
     }
 
     private int dpToPx(int dp) {

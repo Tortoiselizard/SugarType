@@ -35,6 +35,10 @@ public final class ButtonStyleEditorDialog {
         void onStyleSaved(ButtonStyle style);
     }
 
+    public interface OnUseGeneralStyleListener {
+        void onUseGeneralStyle();
+    }
+
     public static final int MAX_BORDER_WIDTH_DP = 8;
 
     static final int[] PALETTE_COLORS = new int[] {
@@ -68,7 +72,10 @@ public final class ButtonStyleEditorDialog {
     private final Context context;
     private final String title;
     private final String subtitle;
+    private final String previewLabel;
     private final OnStyleSavedListener listener;
+    @Nullable
+    private final OnUseGeneralStyleListener useGeneralListener;
 
     private int draftBgColor;
     private int draftBgOpacity;
@@ -91,13 +98,17 @@ public final class ButtonStyleEditorDialog {
             Context context,
             String title,
             String subtitle,
+            String previewLabel,
             ButtonStyle initialStyle,
-            OnStyleSavedListener listener
+            OnStyleSavedListener listener,
+            @Nullable OnUseGeneralStyleListener useGeneralListener
     ) {
         this.context = context;
         this.title = title;
         this.subtitle = subtitle;
+        this.previewLabel = previewLabel;
         this.listener = listener;
+        this.useGeneralListener = useGeneralListener;
         loadDraftFromStyle(initialStyle);
     }
 
@@ -123,9 +134,64 @@ public final class ButtonStyleEditorDialog {
             OnStyleSavedListener listener
     ) {
         ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
-                context, title, subtitle, initialStyle, listener
+                context,
+                title,
+                subtitle,
+                context.getString(R.string.style_editor_preview_sample),
+                initialStyle,
+                listener,
+                null
         );
         return editor.createAndShow();
+    }
+
+    public static BottomSheetDialog showForButton(
+            Context context,
+            int buttonNumber,
+            @Nullable String buttonText,
+            @Nullable ButtonStyle generalStyle,
+            @Nullable ButtonStyle customStyle,
+            OnStyleSavedListener saveListener,
+            OnUseGeneralStyleListener useGeneralListener
+    ) {
+        String title = context.getString(R.string.style_editor_button_title, buttonNumber);
+        String subtitle = context.getString(
+                customStyle != null
+                        ? R.string.style_editor_button_subtitle_custom
+                        : R.string.style_editor_button_subtitle_general
+        );
+        String preview = resolvePreviewLabel(buttonText, buttonNumber);
+        ButtonStyle initialStyle = resolveInitialButtonStyle(generalStyle, customStyle);
+        ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
+                context,
+                title,
+                subtitle,
+                preview,
+                initialStyle,
+                saveListener,
+                useGeneralListener
+        );
+        return editor.createAndShow();
+    }
+
+    public static ButtonStyle resolveInitialButtonStyle(
+            @Nullable ButtonStyle generalStyle,
+            @Nullable ButtonStyle customStyle
+    ) {
+        if (customStyle != null) {
+            return customStyle.copy();
+        }
+        if (generalStyle != null) {
+            return generalStyle.copy();
+        }
+        return ButtonStyle.defaultTranslucent();
+    }
+
+    public static String resolvePreviewLabel(@Nullable String buttonText, int buttonNumber) {
+        if (buttonText != null && !buttonText.trim().isEmpty()) {
+            return buttonText.trim();
+        }
+        return String.valueOf(buttonNumber);
     }
 
     public static int opacityToPercent(int opacity) {
@@ -188,7 +254,7 @@ public final class ButtonStyleEditorDialog {
         previewButton = contentView.findViewById(R.id.previewStatefulButton);
         previewButton.setState(StatefulButtonView.State.WORKING);
         previewButton.setSizeDp(ButtonConfig.DEFAULT_SIZE_DP);
-        previewButton.setButtonText(context.getString(R.string.style_editor_preview_sample));
+        previewButton.setButtonText(previewLabel);
 
         bgSwatchContainer = contentView.findViewById(R.id.bgSwatchContainer);
         borderSwatchContainer = contentView.findViewById(R.id.borderSwatchContainer);
@@ -236,10 +302,19 @@ public final class ButtonStyleEditorDialog {
             }
         });
 
-        resetButton.setOnClickListener(v -> {
-            loadDraftFromStyle(ButtonStyle.defaultTranslucent());
-            renderAll();
-        });
+        if (useGeneralListener != null) {
+            resetButton.setText(R.string.style_editor_use_general);
+            resetButton.setTextColor(ContextCompat.getColor(context, R.color.style_danger_text));
+            resetButton.setOnClickListener(v -> {
+                useGeneralListener.onUseGeneralStyle();
+                dialog.dismiss();
+            });
+        } else {
+            resetButton.setOnClickListener(v -> {
+                loadDraftFromStyle(ButtonStyle.defaultTranslucent());
+                renderAll();
+            });
+        }
 
         cancelButton.setOnClickListener(v -> dialog.dismiss());
 

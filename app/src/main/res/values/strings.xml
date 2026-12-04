@@ -28,8 +28,14 @@
     <string name="style_editor_dp_value">%1$d dp</string>
     <string name="style_editor_no_border">0 dp (sin borde)</string>
     <string name="style_editor_reset">Restablecer</string>
+    <string name="style_editor_use_general">Usar estilo general</string>
     <string name="style_editor_cancel">Cancelar</string>
     <string name="style_editor_save">Guardar</string>
+    <string name="style_editor_button_title">Estilo del botón %1$d</string>
+    <string name="style_editor_button_subtitle_custom">Usando estilo propio</string>
+    <string name="style_editor_button_subtitle_general">Siguiendo el estilo general</string>
+    <string name="list_item_style_desc">Personalizar estilo del botón %1$d</string>
+    <string name="list_item_style_desc_custom">Personalizar estilo del botón %1$d (estilo propio)</string>
 
     <string name="style_color_graphite">Grafito</string>
     <string name="style_color_black">Negro</string>

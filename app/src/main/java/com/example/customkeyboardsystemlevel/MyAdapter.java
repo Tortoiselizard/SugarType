@@ -2,6 +2,7 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.drawable.GradientDrawable;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -12,10 +13,13 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.core.content.ContextCompat;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
@@ -49,9 +53,19 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             "RIGHT", "LEFT", "UP", "DOWN", "UP_LEFT", "UP_RIGHT", "DOWN_LEFT", "DOWN_RIGHT"
     );
 
+    public interface OnButtonStyleClickListener {
+        void onButtonStyleClick(int itemNumber);
+    }
+
+    private OnButtonStyleClickListener onButtonStyleClickListener;
+
     // Constructor que acepta el conjunto de datos de números.
     public MyAdapter(ArrayList<Integer> myDataset) {
         mDataset = myDataset;
+    }
+
+    public void setOnButtonStyleClickListener(OnButtonStyleClickListener listener) {
+        this.onButtonStyleClickListener = listener;
     }
 
     // 1. ViewHolder: Proporciona una referencia a las vistas para cada elemento de datos.
@@ -65,6 +79,12 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         public LinearLayout itemParentLayout;
         public LinearLayout sublistContainer;
 
+        // Vistas para el indicador de estilo individual
+        public View buttonItemStyle;
+        public View viewItemStyleRing;
+        public View viewItemStyleDot;
+        public View viewItemStyleCustomBadge;
+
         public MyViewHolder(View v) {
             super(v);
             // Referencia al TextView del list_item.xml
@@ -75,6 +95,11 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             // Referencias a los nuevos layouts
             itemParentLayout = v.findViewById(R.id.itemParentLayout);
             sublistContainer = v.findViewById(R.id.sublistContainer);
+
+            buttonItemStyle = v.findViewById(R.id.buttonItemStyle);
+            viewItemStyleRing = v.findViewById(R.id.viewItemStyleRing);
+            viewItemStyleDot = v.findViewById(R.id.viewItemStyleDot);
+            viewItemStyleCustomBadge = v.findViewById(R.id.viewItemStyleCustomBadge);
         }
     }
 
@@ -109,6 +134,14 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
         // Cargar y gestionar el texto del padre
         loadAndSetText(context, repository, baseLayer, holder.editText, holder, itemNumberStr);
+
+        // Configurar indicador de estilo individual
+        ButtonConfig buttonConfig = activeLayout != null ? activeLayout.findButtonById(itemNumberStr) : null;
+        boolean hasCustomStyle = buttonConfig != null && buttonConfig.getStyleOverride() != null;
+        ButtonStyle effectiveStyle = activeLayout != null
+                ? activeLayout.resolveStyle(buttonConfig)
+                : ButtonStyle.defaultTranslucent();
+        bindStyleIndicator(context, holder, itemNumber, effectiveStyle, hasCustomStyle);
 
         // --- 2. Configuración de la Sublista (Colapso/Expansión) ---
         
@@ -159,6 +192,10 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             // El sub-ítem no debe ser clickeable para colapsar/expandir, y no tiene su propia sublista.
             subParentLayout.setOnClickListener(null);
             subContainer.setVisibility(View.GONE);
+            View subStyleButton = subItemView.findViewById(R.id.buttonItemStyle);
+            if (subStyleButton != null) {
+                subStyleButton.setVisibility(View.GONE);
+            }
             
             // Establecer el nombre del sub-ítem
             subTextView.setText(subItemName);
@@ -264,6 +301,79 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         }
         baseLayer.setAction(buttonId, gesture, KeyAction.text(text));
         repository.save(config);
+    }
+
+    private void bindStyleIndicator(
+            Context context,
+            MyViewHolder holder,
+            int itemNumber,
+            ButtonStyle effectiveStyle,
+            boolean hasCustomStyle
+    ) {
+        if (holder.buttonItemStyle == null) {
+            return;
+        }
+        float density = context.getResources().getDisplayMetrics().density;
+        int surfaceColor = ContextCompat.getColor(context, R.color.style_surface_bg);
+        int borderSoftColor = ContextCompat.getColor(context, R.color.style_border_soft);
+        int primaryColor = ContextCompat.getColor(context, R.color.style_primary);
+        int badgeRingColor = ContextCompat.getColor(context, R.color.style_badge_ring);
+
+        GradientDrawable ringDrawable = new GradientDrawable();
+        ringDrawable.setShape(GradientDrawable.OVAL);
+        ringDrawable.setColor(surfaceColor);
+        if (hasCustomStyle) {
+            ringDrawable.setStroke(dpToPx(density, 2), primaryColor);
+        } else {
+            ringDrawable.setStroke(
+                    dpToPx(density, 1),
+                    borderSoftColor,
+                    dpToPx(density, 3),
+                    dpToPx(density, 2)
+            );
+        }
+        holder.viewItemStyleRing.setBackground(ringDrawable);
+
+        ButtonStyle safeStyle = effectiveStyle != null ? effectiveStyle : ButtonStyle.defaultTranslucent();
+        GradientDrawable dotDrawable = new GradientDrawable();
+        dotDrawable.setShape(GradientDrawable.OVAL);
+        dotDrawable.setColor(safeStyle.getBackgroundArgb());
+        if (safeStyle.getBorderWidthDp() > 0) {
+            int previewBorderDp = Math.min(safeStyle.getBorderWidthDp(), 3);
+            dotDrawable.setStroke(
+                    ButtonStyle.borderWidthToPx(previewBorderDp, density),
+                    safeStyle.getBorderArgb()
+            );
+        }
+        holder.viewItemStyleDot.setBackground(dotDrawable);
+
+        if (hasCustomStyle) {
+            GradientDrawable badgeDrawable = new GradientDrawable();
+            badgeDrawable.setShape(GradientDrawable.OVAL);
+            badgeDrawable.setColor(primaryColor);
+            badgeDrawable.setStroke(dpToPx(density, 2), badgeRingColor);
+            holder.viewItemStyleCustomBadge.setBackground(badgeDrawable);
+            holder.viewItemStyleCustomBadge.setVisibility(View.VISIBLE);
+            holder.buttonItemStyle.setContentDescription(
+                    context.getString(R.string.list_item_style_desc_custom, itemNumber)
+            );
+        } else {
+            holder.viewItemStyleCustomBadge.setVisibility(View.GONE);
+            holder.buttonItemStyle.setContentDescription(
+                    context.getString(R.string.list_item_style_desc, itemNumber)
+            );
+        }
+
+        holder.buttonItemStyle.setVisibility(View.VISIBLE);
+        holder.buttonItemStyle.setOnClickListener(v -> {
+            if (onButtonStyleClickListener != null) {
+                onButtonStyleClickListener.onButtonStyleClick(itemNumber);
+            }
+        });
+    }
+
+    private static int dpToPx(float density, int dp) {
+        return Math.max(1, Math.round(dp * density));
     }
 
     // 4. getItemCount: Devuelve el tamaño del dataset.

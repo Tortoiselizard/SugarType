@@ -12,11 +12,15 @@ import android.os.Bundle;
 import android.provider.Settings;
 import android.widget.Toast;
 
+import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
 import java.util.ArrayList;
@@ -68,6 +72,7 @@ public class MainActivity extends AppCompatActivity {
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
 
         adapter = new MyAdapter(dataList);
+        adapter.setOnButtonStyleClickListener(this::openButtonStyleEditor);
         recyclerView.setAdapter(adapter);
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
@@ -220,7 +225,88 @@ public class MainActivity extends AppCompatActivity {
         }
         activeLayout.setDefaultStyle(newStyle);
         configRepository.save(config);
+        adapter.notifyDataSetChanged();
         LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));
+    }
+
+    private void openButtonStyleEditor(int itemNumber) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        String buttonId = String.valueOf(itemNumber);
+        ButtonConfig button = activeLayout.findButtonById(buttonId);
+        if (button == null) {
+            return;
+        }
+        String previewText = "";
+        LayerConfig baseLayer = activeLayout.getBaseLayer();
+        if (baseLayer != null) {
+            KeyAction clickAction = baseLayer.getAction(buttonId, GestureType.CLICK);
+            if (clickAction.getType() == ActionType.TEXT) {
+                previewText = clickAction.getValue();
+            }
+        }
+        ButtonStyleEditorDialog.showForButton(
+                this,
+                itemNumber,
+                previewText,
+                activeLayout.getDefaultStyle(),
+                button.getStyleOverride(),
+                newStyle -> saveButtonStyleOverride(itemNumber, newStyle),
+                () -> clearButtonStyleOverride(itemNumber)
+        );
+    }
+
+    private void saveButtonStyleOverride(int itemNumber, ButtonStyle newStyle) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        ButtonConfig button = activeLayout.findButtonById(String.valueOf(itemNumber));
+        if (button == null) {
+            return;
+        }
+        button.setStyleOverride(newStyle);
+        configRepository.save(config);
+        notifyButtonItemChanged(itemNumber);
+        LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));
+    }
+
+    private void clearButtonStyleOverride(int itemNumber) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        ButtonConfig button = activeLayout.findButtonById(String.valueOf(itemNumber));
+        if (button == null) {
+            return;
+        }
+        button.setStyleOverride(null);
+        configRepository.save(config);
+        notifyButtonItemChanged(itemNumber);
+        LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));
+    }
+
+    private void notifyButtonItemChanged(int itemNumber) {
+        int index = dataList.indexOf(itemNumber);
+        if (index >= 0) {
+            adapter.notifyItemChanged(index);
+        } else {
+            adapter.notifyDataSetChanged();
+        }
     }
 
     private void checkOverlayPermission() {

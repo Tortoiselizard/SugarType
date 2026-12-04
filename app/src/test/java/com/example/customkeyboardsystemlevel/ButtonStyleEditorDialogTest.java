@@ -1,8 +1,11 @@
 package com.example.customkeyboardsystemlevel;
 
+import com.example.customkeyboardsystemlevel.config.ButtonStyle;
+
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
 
 public class ButtonStyleEditorDialogTest {
 
@@ -34,5 +37,30 @@ public class ButtonStyleEditorDialogTest {
                 ButtonStyleEditorDialog.clampBorderWidthDp(ButtonStyleEditorDialog.MAX_BORDER_WIDTH_DP));
         assertEquals(ButtonStyleEditorDialog.MAX_BORDER_WIDTH_DP,
                 ButtonStyleEditorDialog.clampBorderWidthDp(20));
+    }
+
+    @Test
+    public void resolveInitialButtonStyle_prefersCustomThenGeneralThenDefault() {
+        ButtonStyle general = new ButtonStyle(0x1976D2, 120, 0xFFFFFF, 200, 2);
+        ButtonStyle custom = new ButtonStyle(0x009688, 180, 0xFFA000, 230, 3);
+
+        ButtonStyle fromCustom = ButtonStyleEditorDialog.resolveInitialButtonStyle(general, custom);
+        assertEquals(custom, fromCustom);
+        assertNotSame(custom, fromCustom);
+
+        ButtonStyle fromGeneral = ButtonStyleEditorDialog.resolveInitialButtonStyle(general, null);
+        assertEquals(general, fromGeneral);
+        assertNotSame(general, fromGeneral);
+
+        ButtonStyle fromDefault = ButtonStyleEditorDialog.resolveInitialButtonStyle(null, null);
+        assertEquals(ButtonStyle.defaultTranslucent(), fromDefault);
+    }
+
+    @Test
+    public void resolvePreviewLabel_usesTrimmedTextOrFallsBackToNumber() {
+        assertEquals("A", ButtonStyleEditorDialog.resolvePreviewLabel(" A ", 1));
+        assertEquals("1", ButtonStyleEditorDialog.resolvePreviewLabel("", 1));
+        assertEquals("2", ButtonStyleEditorDialog.resolvePreviewLabel("   ", 2));
+        assertEquals("3", ButtonStyleEditorDialog.resolvePreviewLabel(null, 3));
     }
 }

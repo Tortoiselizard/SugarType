@@ -31,6 +31,35 @@
             android:hint="Introduce texto aquí"
             android:inputType="text" />
 
+        <FrameLayout
+            android:id="@+id/buttonItemStyle"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:layout_marginStart="8dp"
+            android:layout_marginEnd="8dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <View
+                android:id="@+id/viewItemStyleRing"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:layout_gravity="center" />
+
+            <View
+                android:id="@+id/viewItemStyleDot"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
+                android:layout_gravity="center" />
+
+            <View
+                android:id="@+id/viewItemStyleCustomBadge"
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_gravity="top|end"
+                android:visibility="gone" />
+        </FrameLayout>
+
     </LinearLayout>
 
     <LinearLayout

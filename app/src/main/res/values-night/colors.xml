@@ -12,4 +12,6 @@
     <color name="style_sheet_handle">#575361</color>
     <color name="style_checker_a">#2A2931</color>
     <color name="style_checker_b">#1F1E25</color>
+    <color name="style_danger_text">#F2B8B5</color>
+    <color name="style_badge_ring">#1C1B1F</color>
 </resources>

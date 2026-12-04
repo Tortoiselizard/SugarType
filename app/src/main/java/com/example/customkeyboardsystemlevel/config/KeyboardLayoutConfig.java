@@ -103,6 +103,27 @@ public final class KeyboardLayoutConfig {
         return null;
     }
 
+    public boolean addButton(ButtonConfig button) {
+        if (button == null || findButtonById(button.getId()) != null) {
+            return false;
+        }
+        buttons.add(button.copy());
+        return true;
+    }
+
+    public boolean removeButton(String buttonId) {
+        if (buttonId == null) {
+            return false;
+        }
+        for (int i = 0; i < buttons.size(); i++) {
+            if (buttonId.equals(buttons.get(i).getId())) {
+                buttons.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
     public List<LayerConfig> getLayers() {
         return Collections.unmodifiableList(layers);
     }

@@ -1,6 +1,9 @@
 package com.example.customkeyboardsystemlevel.config;
 
 import android.content.Context;
+import android.content.res.Configuration;
+
+import java.util.List;
 
 public final class KeyboardConfigRepository {
     private final ConfigStorage storage;
@@ -42,5 +45,30 @@ public final class KeyboardConfigRepository {
 
     public boolean isMigrated() {
         return storage.getMigratedVersion() >= KeyboardConfig.CURRENT_SCHEMA_VERSION;
+    }
+
+    public static Orientation resolveOrientation(Context context) {
+        if (context != null && context.getResources() != null
+                && context.getResources().getConfiguration() != null
+                && context.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE) {
+            return Orientation.LANDSCAPE;
+        }
+        return Orientation.PORTRAIT;
+    }
+
+    public static KeyboardLayoutConfig resolveActiveLayout(KeyboardConfig config, Orientation orientation) {
+        if (config == null) {
+            return null;
+        }
+        KeyboardLayoutConfig active = config.getActiveLayout(orientation);
+        if (active != null) {
+            return active;
+        }
+        active = config.getActiveLayout(Orientation.PORTRAIT);
+        if (active != null) {
+            return active;
+        }
+        List<KeyboardLayoutConfig> layouts = config.getLayouts();
+        return layouts.isEmpty() ? null : layouts.get(0);
     }
 }

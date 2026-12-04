@@ -246,4 +246,78 @@ public class KeyboardConfigRepositoryTest {
         // Verificar que toString() nunca expone el texto configurado.
         assertFalse(KeyAction.text("secreto123").toString().contains("secreto123"));
     }
+
+    @Test
+    public void addRemoveEditTextAndMoveButtonPersistWithoutTouchingLegacyKeys() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        storage.legacyDataList = "1,2";
+        storage.legacyTexts.put("1", "viejo1");
+        storage.legacyTexts.put("1.LEFT", "viejoIzq");
+        storage.legacyX.put(1, 50);
+        storage.legacyY.put(1, 100);
+        storage.legacyX.put(2, 150);
+        storage.legacyY.put(2, 250);
+
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        // 1. Primera carga migra desde las claves viejas.
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig portrait = KeyboardConfigRepository.resolveActiveLayout(config, Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        assertEquals(2, portrait.getButtons().size());
+
+        // 2. Agregar botón 3 y guardar.
+        assertTrue(portrait.addButton(new ButtonConfig("3", 0, 400)));
+        assertFalse(portrait.addButton(new ButtonConfig("3", 99, 99)));
+        repository.save(config);
+
+        // 3. Editar texto de toque (CLICK) y deslizamiento (LEFT) del botón 1 y moverlo.
+        KeyboardConfig reloadedAfterAdd = repository.load();
+        KeyboardLayoutConfig layoutAfterAdd = KeyboardConfigRepository.resolveActiveLayout(reloadedAfterAdd, Orientation.PORTRAIT);
+        assertNotNull(layoutAfterAdd);
+        assertEquals(3, layoutAfterAdd.getButtons().size());
+        assertNotNull(layoutAfterAdd.findButtonById("3"));
+
+        LayerConfig baseLayer = layoutAfterAdd.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.CLICK, KeyAction.text("nuevo1"));
+        baseLayer.setAction("1", GestureType.LEFT, KeyAction.text("nuevoIzq"));
+        ButtonConfig movedBtn1 = layoutAfterAdd.findButtonById("1");
+        assertNotNull(movedBtn1);
+        movedBtn1.setX(320);
+        movedBtn1.setY(480);
+        repository.save(reloadedAfterAdd);
+
+        // 4. Quitar botón 3 y guardar.
+        KeyboardConfig reloadedAfterEdit = repository.load();
+        KeyboardLayoutConfig layoutAfterEdit = KeyboardConfigRepository.resolveActiveLayout(reloadedAfterEdit, Orientation.PORTRAIT);
+        assertNotNull(layoutAfterEdit);
+        assertTrue(layoutAfterEdit.removeButton("3"));
+        assertFalse(layoutAfterEdit.removeButton("99"));
+        repository.save(reloadedAfterEdit);
+
+        // 5. Recargar y comprobar que todo persistió en el repositorio.
+        KeyboardConfig finalConfig = repository.load();
+        KeyboardLayoutConfig finalLayout = KeyboardConfigRepository.resolveActiveLayout(finalConfig, Orientation.PORTRAIT);
+        assertNotNull(finalLayout);
+        assertEquals(2, finalLayout.getButtons().size());
+        assertNull(finalLayout.findButtonById("3"));
+
+        ButtonConfig finalBtn1 = finalLayout.findButtonById("1");
+        assertNotNull(finalBtn1);
+        assertEquals(320, finalBtn1.getX());
+        assertEquals(480, finalBtn1.getY());
+
+        LayerConfig finalBaseLayer = finalLayout.getBaseLayer();
+        assertNotNull(finalBaseLayer);
+        assertEquals(KeyAction.text("nuevo1"), finalBaseLayer.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.text("nuevoIzq"), finalBaseLayer.getAction("1", GestureType.LEFT));
+
+        // 6. Las claves viejas siguen intactas (no modificadas ni borradas).
+        assertEquals("1,2", storage.getLegacyDataList());
+        assertEquals("viejo1", storage.getLegacyItemText("1"));
+        assertEquals("viejoIzq", storage.getLegacyItemText("1.LEFT"));
+        assertEquals(50, storage.getLegacyButtonX(1, -1));
+        assertEquals(100, storage.getLegacyButtonY(1, -1));
+    }
 }

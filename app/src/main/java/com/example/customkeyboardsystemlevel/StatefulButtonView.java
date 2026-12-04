@@ -7,7 +7,14 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.widget.Button;
 import android.widget.FrameLayout;
-import android.content.SharedPreferences; // Importación necesaria
+
+import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
+import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
 
 public class StatefulButtonView extends FrameLayout {
 
@@ -123,10 +130,19 @@ public class StatefulButtonView extends FrameLayout {
     //     button.setText(value);
     // }
     
-    // NUEVO: Método para establecer el texto del botón leyendo de SharedPreferences
+    // Método para establecer el texto del botón leyendo desde el repositorio de configuración
     public void setButtonTextFromPrefs() {
-        SharedPreferences prefs = getContext().getSharedPreferences(MainActivity.SHARED_PREFS_NAME, Context.MODE_PRIVATE);
-        String savedText = prefs.getString(MyAdapter.TEXT_KEY_PREFIX + this.buttonValue, this.buttonValue); 
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(getContext());
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(getContext())
+        );
+        LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
+        KeyAction action = baseLayer != null
+                ? baseLayer.getAction(this.buttonValue, GestureType.CLICK)
+                : KeyAction.none();
+        String savedText = action.getType() == ActionType.TEXT ? action.getValue() : "";
         // Si el texto guardado está vacío, usa el número de ítem por defecto
         if (savedText == null || savedText.isEmpty()) {
             savedText = this.buttonValue;

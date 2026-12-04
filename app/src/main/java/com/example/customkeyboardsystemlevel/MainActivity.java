@@ -6,18 +6,19 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
-import android.view.View;
 import android.widget.Toast;
 
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
+import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
 import java.util.ArrayList;
-import java.util.StringJoiner;
 
 public class MainActivity extends AppCompatActivity {
     private ActivityMainBinding binding;
@@ -37,6 +38,11 @@ public class MainActivity extends AppCompatActivity {
     private boolean isFloatingButtonServiceActive = false; 
 
     // Variables para RecyclerView y data
+    private static final int DEFAULT_INITIAL_X = 0;
+    private static final int DEFAULT_INITIAL_Y_OFFSET = 100;
+    private static final int OFFSET_INCREMENT = 150;
+
+    private KeyboardConfigRepository configRepository;
     private RecyclerView recyclerView;
     private MyAdapter adapter;
     private ArrayList<Integer> dataList;
@@ -47,11 +53,13 @@ public class MainActivity extends AppCompatActivity {
         binding = ActivityMainBinding.inflate(getLayoutInflater());
         setContentView(binding.getRoot());
 
-        // Cargar o inicializar la lista
+        configRepository = new KeyboardConfigRepository(this);
+
+        // Cargar o inicializar la lista desde el repositorio (dispara migración si hace falta)
         loadDataListFromPrefs();
         if (dataList.isEmpty()) {
             dataList.add(1);
-            saveDataListToPrefs();
+            addButtonToRepository(1);
         }
 
         recyclerView = binding.recyclerViewList;
@@ -71,15 +79,17 @@ public class MainActivity extends AppCompatActivity {
     }
     
     private void loadDataListFromPrefs() {
-        SharedPreferences prefs = getSharedPreferences(SHARED_PREFS_NAME, MODE_PRIVATE);
-        String savedList = prefs.getString(DATA_LIST_KEY, "");
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
         dataList = new ArrayList<>();
 
-        if (savedList != null && !savedList.isEmpty()) {
-            String[] items = savedList.split(",");
-            for (String item : items) {
+        if (activeLayout != null) {
+            for (ButtonConfig button : activeLayout.getButtons()) {
                 try {
-                    dataList.add(Integer.parseInt(item.trim()));
+                    dataList.add(Integer.parseInt(button.getId().trim()));
                 } catch (NumberFormatException e) {
                     // Ignorar valores no numéricos
                 }
@@ -93,16 +103,16 @@ public class MainActivity extends AppCompatActivity {
         dataList.add(newItem);
         adapter.notifyItemInserted(position);
         recyclerView.scrollToPosition(position);
-        saveDataListToPrefs();
+        addButtonToRepository(newItem);
         sendDataListBroadcast();
     }
 
     private void removeItem() {
         if (!dataList.isEmpty()) {
             int position = dataList.size() - 1;
-            dataList.remove(position);
+            int removedItem = dataList.remove(position);
             adapter.notifyItemRemoved(position);
-            saveDataListToPrefs();
+            removeButtonFromRepository(removedItem);
             sendDataListBroadcast();
         } else {
             Toast.makeText(this, "La lista está vacía.", Toast.LENGTH_SHORT).show();
@@ -149,17 +159,33 @@ public class MainActivity extends AppCompatActivity {
     }
 
 
-    private void saveDataListToPrefs() {
-        SharedPreferences prefs = getSharedPreferences(SHARED_PREFS_NAME, MODE_PRIVATE);
-        SharedPreferences.Editor editor = prefs.edit();
-
-        StringJoiner joiner = new StringJoiner(",");
-        for (Integer item : dataList) {
-            joiner.add(String.valueOf(item));
+    private void addButtonToRepository(int itemNumber) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
         }
+        int defaultY = DEFAULT_INITIAL_Y_OFFSET + (activeLayout.getButtons().size() * OFFSET_INCREMENT);
+        if (activeLayout.addButton(new ButtonConfig(String.valueOf(itemNumber), DEFAULT_INITIAL_X, defaultY))) {
+            configRepository.save(config);
+        }
+    }
 
-        editor.putString(DATA_LIST_KEY, joiner.toString());
-        editor.apply();
+    private void removeButtonFromRepository(int itemNumber) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        if (activeLayout.removeButton(String.valueOf(itemNumber))) {
+            configRepository.save(config);
+        }
     }
 
     private void sendDataListBroadcast() {

@@ -2,7 +2,6 @@ package com.example.customkeyboardsystemlevel;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.LayoutInflater;
@@ -15,6 +14,14 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.recyclerview.widget.RecyclerView;
+
+import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
+import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -87,14 +94,21 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         final Context context = holder.itemView.getContext();
         final int itemNumber = mDataset.get(position);
         final String itemNumberStr = String.valueOf(itemNumber);
-        
+        final KeyboardConfigRepository repository = new KeyboardConfigRepository(context);
+        final KeyboardConfig config = repository.load();
+        final KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(context)
+        );
+        final LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
+
         // --- 1. Configuración del Item Padre ---
-        
+
         // Establecer el número de ítem
         holder.textView.setText(itemNumberStr);
-        
+
         // Cargar y gestionar el texto del padre
-        loadAndSetText(context, holder.editText, holder, itemNumberStr);
+        loadAndSetText(context, repository, baseLayer, holder.editText, holder, itemNumberStr);
 
         // --- 2. Configuración de la Sublista (Colapso/Expansión) ---
         
@@ -149,11 +163,9 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             // Establecer el nombre del sub-ítem
             subTextView.setText(subItemName);
             
-            // Cargar y gestionar el texto del sub-ítem. Usamos un TextWatcher local.
-            // Para evitar la complejidad de crear un Holder para el Sub-Item, creamos el TextWatcher aquí.
-            SharedPreferences prefs = context.getSharedPreferences(MainActivity.SHARED_PREFS_NAME, Context.MODE_PRIVATE);
-            // Usamos subItemKey para la clave
-            String savedText = prefs.getString(TEXT_KEY_PREFIX + subItemKey, "");
+            // Cargar y gestionar el texto del sub-ítem desde el repositorio.
+            final GestureType subGesture = GestureType.fromName(subItemName);
+            String savedText = getActionText(baseLayer, itemNumberStr, subGesture);
             subEditText.setText(savedText);
             
             // Remover y crear un nuevo TextWatcher para el Sub-Item
@@ -163,10 +175,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
                 @Override
                 public void afterTextChanged(Editable s) {
-                    // Guardar el texto en SharedPreferences con la clave del sub-ítem
-                    SharedPreferences.Editor editor = prefs.edit();
-                    editor.putString(TEXT_KEY_PREFIX + subItemKey, s.toString());
-                    editor.apply();
+                    // Guardar el texto en el repositorio para el gesto del sub-ítem
+                    saveActionText(context, repository, itemNumberStr, subGesture, s.toString());
                     
                     // Enviar Broadcast Local con la clave del sub-ítem actualizado
                     Intent intent = new Intent(ACTION_TEXT_UPDATE);
@@ -187,10 +197,16 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
     /**
      * Método auxiliar para cargar el texto, aplicarlo y configurar el TextWatcher para el item padre.
      */
-    private void loadAndSetText(Context context, EditText editText, MyViewHolder holder, String itemNumberStr) {
+    private void loadAndSetText(
+            Context context,
+            KeyboardConfigRepository repository,
+            LayerConfig baseLayer,
+            EditText editText,
+            MyViewHolder holder,
+            String itemNumberStr
+    ) {
         // 1. Cargar el texto guardado
-        SharedPreferences prefs = context.getSharedPreferences(MainActivity.SHARED_PREFS_NAME, Context.MODE_PRIVATE);
-        String savedText = prefs.getString(TEXT_KEY_PREFIX + itemNumberStr, "");
+        String savedText = getActionText(baseLayer, itemNumberStr, GestureType.CLICK);
         
         // 2. Remover el listener anterior
         if (holder.textWatcher != null) {
@@ -207,10 +223,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
             @Override
             public void afterTextChanged(Editable s) {
-                // Guardar el texto en SharedPreferences
-                SharedPreferences.Editor editor = prefs.edit();
-                editor.putString(TEXT_KEY_PREFIX + itemNumberStr, s.toString());
-                editor.apply();
+                // Guardar el texto en el repositorio
+                saveActionText(context, repository, itemNumberStr, GestureType.CLICK, s.toString());
                 
                 // Enviar Broadcast Local con el número de ítem actualizado
                 Intent intent = new Intent(ACTION_TEXT_UPDATE);
@@ -219,6 +233,37 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             }
         };
         editText.addTextChangedListener(holder.textWatcher);
+    }
+
+    private String getActionText(LayerConfig baseLayer, String buttonId, GestureType gesture) {
+        if (baseLayer == null || gesture == null) {
+            return "";
+        }
+        KeyAction action = baseLayer.getAction(buttonId, gesture);
+        return action.getType() == ActionType.TEXT ? action.getValue() : "";
+    }
+
+    private void saveActionText(
+            Context context,
+            KeyboardConfigRepository repository,
+            String buttonId,
+            GestureType gesture,
+            String text
+    ) {
+        if (gesture == null) {
+            return;
+        }
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(context)
+        );
+        LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
+        if (baseLayer == null) {
+            return;
+        }
+        baseLayer.setAction(buttonId, gesture, KeyAction.text(text));
+        repository.save(config);
     }
 
     // 4. getItemCount: Devuelve el tamaño del dataset.

@@ -5,7 +5,6 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.os.Build;
@@ -19,6 +18,11 @@ import android.view.WindowManager;
 import android.widget.LinearLayout;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
+import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -52,12 +56,9 @@ public class FloatingButtonService extends Service {
     private TextUpdateReceiver textUpdateReceiver; 
     
     // Para almacenar el estado actual (WORKING o EDITING)
-    private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING; 
-    
-    // CONSTANTE: Nombre para SharedPreferences
-    private static final String PREFS_NAME = "FloatingButtonPrefs";
-    private static final String X_POS_KEY_PREFIX = "button_x_";
-    private static final String Y_POS_KEY_PREFIX = "button_y_";
+    private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
+    private KeyboardConfigRepository configRepository;
+
     // Posición inicial por defecto si no se encuentra ninguna guardada.
     private static final int DEFAULT_INITIAL_X = 0;
     private static final int DEFAULT_INITIAL_Y_OFFSET = 100;
@@ -84,6 +85,7 @@ public class FloatingButtonService extends Service {
         super.onCreate();
         
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        configRepository = new KeyboardConfigRepository(this);
         updateGestureThresholds();
 
         dataUpdateReceiver = new DataUpdateReceiver();
@@ -153,6 +155,7 @@ public class FloatingButtonService extends Service {
         if (!floatingButtons.isEmpty() && items.equals(currentItems)) {
             for (FloatingButtonEntry entry : floatingButtons) {
                 entry.view.setState(currentButtonState);
+                entry.view.setButtonTextFromPrefs();
                 entry.params.flags = flagsForState(currentButtonState, true);
                 entry.view.setVisibility(View.VISIBLE);
                 if (entry.view.getParent() != null) {
@@ -200,7 +203,11 @@ public class FloatingButtonService extends Service {
         // PASO 1: Remover todas las vistas flotantes actuales.
         removeAllFloatingViews();
 
-        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
 
         StatefulButtonView.State initialState = this.currentButtonState;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
@@ -242,17 +249,17 @@ public class FloatingButtonService extends Service {
             individualParams.gravity = Gravity.TOP | Gravity.START;
 
             // ************ MODIFICACIÓN CLAVE (CARGA DE POSICIÓN) ************
-            // Cargar posición guardada o usar posición por defecto si no existe.
-            int savedX = prefs.getInt(X_POS_KEY_PREFIX + itemNumber, DEFAULT_INITIAL_X);
-            // Usar una posición Y inicial basada en el índice SÓLO si no hay una posición Y guardada.
+            // Cargar posición guardada desde el repositorio o usar posición por defecto si no existe.
+            ButtonConfig buttonConfig = activeLayout != null
+                    ? activeLayout.findButtonById(String.valueOf(itemNumber))
+                    : null;
             int defaultY = DEFAULT_INITIAL_Y_OFFSET + verticalOffset;
-            int savedY = prefs.getInt(Y_POS_KEY_PREFIX + itemNumber, defaultY);
+            int savedX = buttonConfig != null ? buttonConfig.getX() : DEFAULT_INITIAL_X;
+            int savedY = buttonConfig != null ? buttonConfig.getY() : defaultY;
 
             individualParams.x = savedX;
             individualParams.y = savedY;
             // Solo incrementamos el offset para la próxima vista si estamos usando la posición Y por defecto
-            // Es una heurística simple: si ya tiene posición guardada, asumimos que no necesitamos el espaciado
-            // automático, pero si no la tiene, le damos un espaciado inicial.
             if (savedY == defaultY) {
                  verticalOffset += OFFSET_INCREMENT;
             }
@@ -399,11 +406,8 @@ public class FloatingButtonService extends Service {
                                 return true; // Consumir el evento de clic.
                             } else if (isMoving) {
                                 // ************ MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
-                                // Si fue un arrastre en modo EDITING, guardar la posición final.
-                                SharedPreferences.Editor editor = getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit();
-                                editor.putInt(X_POS_KEY_PREFIX + itemNumber, viewParams.x);
-                                editor.putInt(Y_POS_KEY_PREFIX + itemNumber, viewParams.y);
-                                editor.apply();
+                                // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio.
+                                saveButtonPosition(itemNumber, viewParams.x, viewParams.y);
                                 // ************ FIN MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
                                 EstadoPrueba.suelta("arrastre"); // señal de pruebas (SUG-37)
                             } else {
@@ -420,6 +424,29 @@ public class FloatingButtonService extends Service {
                 return false;
             }
         });
+    }
+
+    private void saveButtonPosition(int itemNumber, int x, int y) {
+        if (configRepository == null) {
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        String buttonId = String.valueOf(itemNumber);
+        ButtonConfig button = activeLayout.findButtonById(buttonId);
+        if (button != null) {
+            button.setX(x);
+            button.setY(y);
+        } else {
+            activeLayout.addButton(new ButtonConfig(buttonId, x, y));
+        }
+        configRepository.save(config);
     }
     
     /**

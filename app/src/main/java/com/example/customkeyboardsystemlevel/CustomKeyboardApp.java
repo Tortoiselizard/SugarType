@@ -12,10 +12,18 @@ import android.view.ViewGroup;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
 
+import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
+import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
+
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Map;
 
 public class CustomKeyboardApp extends InputMethodService {
 
@@ -26,8 +34,9 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private static WeakReference<KeyActionListener> activeListenerRef;
 
-    private final Map<String, String> keyTexts = new HashMap<>();
     private final ArrayList<Integer> dataList = new ArrayList<>();
+    private KeyboardConfigRepository configRepository;
+    private LayerConfig activeBaseLayer;
     private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
     private KeyActionListener keyActionListener;
@@ -59,23 +68,13 @@ public class CustomKeyboardApp extends InputMethodService {
     public void onCreate() {
         super.onCreate();
 
-        sharedPreferences = getSharedPreferences(MainActivity.SHARED_PREFS_NAME, MODE_PRIVATE);
-        loadKeyTextsFromPrefs();
-        loadDataListFromPrefs();
+        configRepository = new KeyboardConfigRepository(this);
+        sharedPreferences = getSharedPreferences(SharedPrefsConfigStorage.CONFIG_PREFS_NAME, MODE_PRIVATE);
+        loadConfigFromRepository();
 
         prefsListener = (prefs, key) -> {
-            if (key == null) {
-                loadKeyTextsFromPrefs();
-                loadDataListFromPrefs();
-            } else if (MainActivity.DATA_LIST_KEY.equals(key)) {
-                loadDataListFromPrefs();
-            } else if (key.startsWith(MyAdapter.TEXT_KEY_PREFIX)) {
-                String updated = prefs.getString(key, null);
-                if (updated != null) {
-                    keyTexts.put(key, updated);
-                } else {
-                    keyTexts.remove(key);
-                }
+            if (key == null || SharedPrefsConfigStorage.KEY_CONFIG_JSON.equals(key)) {
+                loadConfigFromRepository();
             }
         };
         sharedPreferences.registerOnSharedPreferenceChangeListener(prefsListener);
@@ -115,6 +114,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onWindowShown() {
         super.onWindowShown();
+        loadConfigFromRepository();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_SHOW);
@@ -151,57 +151,49 @@ public class CustomKeyboardApp extends InputMethodService {
             prefsListener = null;
         }
         sharedPreferences = null;
-        keyTexts.clear();
+        configRepository = null;
+        activeBaseLayer = null;
         dataList.clear();
     }
 
-    private void loadDataListFromPrefs() {
+    private void loadConfigFromRepository() {
         dataList.clear();
-        if (sharedPreferences == null) {
+        activeBaseLayer = null;
+        if (configRepository == null) {
             return;
         }
-        String savedList = sharedPreferences.getString(MainActivity.DATA_LIST_KEY, "");
-        if (savedList != null && !savedList.isEmpty()) {
-            String[] items = savedList.split(",");
-            for (String item : items) {
-                try {
-                    dataList.add(Integer.parseInt(item.trim()));
-                } catch (NumberFormatException e) {
-                    // Ignorar valores no numéricos si los hubiera
-                }
-            }
-        }
-    }
-
-    private void loadKeyTextsFromPrefs() {
-        keyTexts.clear();
-        if (sharedPreferences == null) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
             return;
         }
-        Map<String, ?> allEntries = sharedPreferences.getAll();
-        for (Map.Entry<String, ?> entry : allEntries.entrySet()) {
-            String key = entry.getKey();
-            Object value = entry.getValue();
-            if (key != null && key.startsWith(MyAdapter.TEXT_KEY_PREFIX) && value instanceof String) {
-                keyTexts.put(key, (String) value);
+        for (ButtonConfig button : activeLayout.getButtons()) {
+            try {
+                dataList.add(Integer.parseInt(button.getId().trim()));
+            } catch (NumberFormatException e) {
+                // Ignorar valores no numéricos si los hubiera
             }
         }
+        activeBaseLayer = activeLayout.getBaseLayer();
     }
 
     private void handleKeyClick(String buttonValue) {
-        String textToWrite = keyTexts.get(MyAdapter.TEXT_KEY_PREFIX + buttonValue);
-        if (textToWrite == null) {
-            textToWrite = "";
-        }
+        KeyAction action = activeBaseLayer != null
+                ? activeBaseLayer.getAction(buttonValue, GestureType.CLICK)
+                : KeyAction.none();
+        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
         commitKeyText(textToWrite);
     }
 
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
-        String subItemKey = MyAdapter.TEXT_KEY_PREFIX + buttonValue + "." + direction.name();
-        String textToWrite = keyTexts.get(subItemKey);
-        if (textToWrite == null) {
-            textToWrite = "";
-        }
+        GestureType gesture = GestureType.fromName(direction.name());
+        KeyAction action = (activeBaseLayer != null && gesture != null)
+                ? activeBaseLayer.getAction(buttonValue, gesture)
+                : KeyAction.none();
+        String textToWrite = action.getType() == ActionType.TEXT ? action.getValue() : "";
         commitKeyText(textToWrite);
     }
 

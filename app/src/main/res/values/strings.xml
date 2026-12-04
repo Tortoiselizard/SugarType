@@ -10,4 +10,35 @@
     <string name="edit_size_close_symbol">✕</string>
     <string name="edit_size_close">Cerrar barra de tamaño</string>
     <string name="edit_size_hint">Toca otra tecla para cambiar su tamaño · Arrastra para moverla</string>
+
+    <string name="main_title_keys">Teclas</string>
+    <string name="main_button_style">Estilo</string>
+
+    <string name="style_editor_title">Estilo general</string>
+    <string name="style_editor_subtitle">Aplica a todos los botones sin estilo propio</string>
+    <string name="style_editor_preview_bg_line1">Texto detrás del teclado</string>
+    <string name="style_editor_preview_bg_line2">para ver la traslucidez</string>
+    <string name="style_editor_preview_sample">A</string>
+    <string name="style_editor_section_background">Fondo</string>
+    <string name="style_editor_section_border">Borde</string>
+    <string name="style_editor_bg_opacity">Opacidad del fondo</string>
+    <string name="style_editor_border_opacity">Opacidad del borde</string>
+    <string name="style_editor_border_width">Grosor del borde</string>
+    <string name="style_editor_percent_value">%1$d%%</string>
+    <string name="style_editor_dp_value">%1$d dp</string>
+    <string name="style_editor_no_border">0 dp (sin borde)</string>
+    <string name="style_editor_reset">Restablecer</string>
+    <string name="style_editor_cancel">Cancelar</string>
+    <string name="style_editor_save">Guardar</string>
+
+    <string name="style_color_graphite">Grafito</string>
+    <string name="style_color_black">Negro</string>
+    <string name="style_color_white">Blanco</string>
+    <string name="style_color_blue">Azul</string>
+    <string name="style_color_teal">Turquesa</string>
+    <string name="style_color_purple">Morado</string>
+    <string name="style_color_pink">Rosado</string>
+    <string name="style_color_red">Rojo</string>
+    <string name="style_color_amber">Ámbar</string>
+    <string name="style_color_green">Verde</string>
 </resources>

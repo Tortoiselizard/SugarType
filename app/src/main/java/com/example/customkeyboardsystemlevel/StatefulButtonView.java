@@ -222,6 +222,12 @@ public class StatefulButtonView extends FrameLayout {
         button.setText(savedText);
     }
     
+    public void setButtonText(String text) {
+        if (button != null) {
+            button.setText(text != null ? text : "");
+        }
+    }
+
     public String getButtonValue() {
         return this.buttonValue;
     }

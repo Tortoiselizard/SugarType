@@ -13,6 +13,7 @@ import android.provider.Settings;
 import android.widget.Toast;
 
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
+import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
@@ -27,6 +28,7 @@ public class MainActivity extends AppCompatActivity {
     public static final String DATA_LIST_KEY = "dataList";
     // Constante para la acción del Broadcast
     public static final String ACTION_DATA_UPDATE = "com.example.customkeyboardsystemlevel.DATA_UPDATE";
+    public static final String ACTION_STYLE_UPDATE = "com.example.customkeyboardsystemlevel.STYLE_UPDATE";
     
     // NUEVAS CONSTANTES PARA PASAR EL ESTADO
     public static final String INITIAL_STATE_KEY = "initialState";
@@ -70,6 +72,7 @@ public class MainActivity extends AppCompatActivity {
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
+        binding.buttonGeneralStyle.setOnClickListener(v -> openGeneralStyleEditor());
         
         // Listener para el botón "Edit"
         binding.buttonEditItem.setOnClickListener(v -> showEditPopup());
@@ -192,6 +195,32 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(ACTION_DATA_UPDATE);
         intent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
         LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }
+
+    private void openGeneralStyleEditor() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        ButtonStyle currentStyle = activeLayout != null
+                ? activeLayout.getDefaultStyle()
+                : ButtonStyle.defaultTranslucent();
+        ButtonStyleEditorDialog.show(this, currentStyle, this::saveGeneralStyle);
+    }
+
+    private void saveGeneralStyle(ButtonStyle newStyle) {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+        activeLayout.setDefaultStyle(newStyle);
+        configRepository.save(config);
+        LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));
     }
 
     private void checkOverlayPermission() {

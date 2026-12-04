@@ -56,7 +56,8 @@ public class FloatingButtonService extends Service {
     
     private DataUpdateReceiver dataUpdateReceiver;
     // NUEVO: Receiver para la actualización del texto
-    private TextUpdateReceiver textUpdateReceiver; 
+    private TextUpdateReceiver textUpdateReceiver;
+    private StyleUpdateReceiver styleUpdateReceiver;
     
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
@@ -110,6 +111,10 @@ public class FloatingButtonService extends Service {
         LocalBroadcastManager.getInstance(this).registerReceiver(
             textUpdateReceiver, new IntentFilter(MyAdapter.ACTION_TEXT_UPDATE));
         // ***********************************************************
+
+        styleUpdateReceiver = new StyleUpdateReceiver();
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+                styleUpdateReceiver, new IntentFilter(MainActivity.ACTION_STYLE_UPDATE));
     }
 
     @Override
@@ -832,6 +837,26 @@ public class FloatingButtonService extends Service {
     }
     // *************************************************************
 
+    private class StyleUpdateReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!MainActivity.ACTION_STYLE_UPDATE.equals(intent.getAction())) {
+                return;
+            }
+            if (floatingButtons.isEmpty()) {
+                return;
+            }
+            KeyboardConfig config = configRepository.load();
+            KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                    config,
+                    KeyboardConfigRepository.resolveOrientation(FloatingButtonService.this)
+            );
+            for (FloatingButtonEntry entry : floatingButtons) {
+                entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
+            }
+        }
+    }
+
     @Override
     public void onDestroy() {
         super.onDestroy();
@@ -847,6 +872,10 @@ public class FloatingButtonService extends Service {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(textUpdateReceiver);
         }
         // ***************************************************************
+
+        if (styleUpdateReceiver != null) {
+            LocalBroadcastManager.getInstance(this).unregisterReceiver(styleUpdateReceiver);
+        }
         EstadoPrueba.limpiar(); // señal de pruebas (SUG-37): al ocultarse el teclado no queda nada anotado
     }
 

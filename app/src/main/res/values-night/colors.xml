@@ -1,2 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources></resources>
+<resources>
+    <color name="style_sheet_bg">#232229</color>
+    <color name="style_surface_bg">#25242A</color>
+    <color name="style_text_main">#E6E1E5</color>
+    <color name="style_text_muted">#A6A1AD</color>
+    <color name="style_border_soft">#3D3B45</color>
+    <color name="style_primary">#D0BCFF</color>
+    <color name="style_on_primary">#381E72</color>
+    <color name="style_tonal_bg">#332D41</color>
+    <color name="style_tonal_text">#E8DEF8</color>
+    <color name="style_sheet_handle">#575361</color>
+    <color name="style_checker_a">#2A2931</color>
+    <color name="style_checker_b">#1F1E25</color>
+</resources>

@@ -25,6 +25,7 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.LayerManager;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -53,6 +54,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
     }
 
     private OnButtonStyleClickListener onButtonStyleClickListener;
+    private String selectedLayerId;
 
     public MyAdapter(ArrayList<Integer> myDataset) {
         mDataset = myDataset;
@@ -60,6 +62,15 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
 
     public void setOnButtonStyleClickListener(OnButtonStyleClickListener listener) {
         this.onButtonStyleClickListener = listener;
+    }
+
+    public String getSelectedLayerId() {
+        return selectedLayerId;
+    }
+
+    public void setSelectedLayerId(String layerId) {
+        this.selectedLayerId = layerId;
+        notifyDataSetChanged();
     }
 
     public static class MyViewHolder extends RecyclerView.ViewHolder {
@@ -115,7 +126,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 config,
                 KeyboardConfigRepository.resolveOrientation(context)
         );
-        final LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
+        final LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
 
         // --- 1. Fila principal (número + chip de CLICK + estilo individual) ---
         boolean isExpanded = Boolean.TRUE.equals(expandedState.get(itemNumber));
@@ -134,8 +145,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 context.getString(R.string.action_expand_desc, itemNumberStr)
         );
 
-        KeyAction clickAction = baseLayer != null
-                ? baseLayer.getAction(itemNumberStr, GestureType.CLICK)
+        KeyAction clickAction = currentLayer != null
+                ? currentLayer.getAction(itemNumberStr, GestureType.CLICK)
                 : KeyAction.none();
         bindActionChip(
                 context,
@@ -192,8 +203,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                         subGesture == GestureType.HOLD ? R.color.style_primary : R.color.style_text_muted
                 ));
 
-                KeyAction subAction = baseLayer != null
-                        ? baseLayer.getAction(itemNumberStr, subGesture)
+                KeyAction subAction = currentLayer != null
+                        ? currentLayer.getAction(itemNumberStr, subGesture)
                         : KeyAction.none();
                 bindActionChip(
                         context,
@@ -300,11 +311,11 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 config,
                 KeyboardConfigRepository.resolveOrientation(context)
         );
-        LayerConfig baseLayer = activeLayout != null ? activeLayout.getBaseLayer() : null;
-        if (baseLayer == null) {
+        LayerConfig targetLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        if (targetLayer == null) {
             return;
         }
-        baseLayer.setAction(buttonId, gesture, action != null ? action : KeyAction.none());
+        targetLayer.setAction(buttonId, gesture, action != null ? action : KeyAction.none());
         repository.save(config);
     }
 

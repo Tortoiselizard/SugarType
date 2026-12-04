@@ -47,6 +47,39 @@ public final class KeyboardConfigRepository {
         return storage.getMigratedVersion() >= KeyboardConfig.CURRENT_SCHEMA_VERSION;
     }
 
+    public LayerConfig addLayer(Orientation orientation, String name) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
+        LayerConfig created = LayerManager.addLayer(activeLayout, name);
+        if (created == null) {
+            return null;
+        }
+        save(config);
+        return created;
+    }
+
+    public boolean renameLayer(Orientation orientation, String layerId, String newName) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
+        boolean renamed = LayerManager.renameLayer(activeLayout, layerId, newName);
+        if (!renamed) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
+    public boolean deleteLayer(Orientation orientation, String layerId) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
+        boolean deleted = LayerManager.deleteLayer(activeLayout, layerId);
+        if (!deleted) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
     public static Orientation resolveOrientation(Context context) {
         if (context != null && context.getResources() != null
                 && context.getResources().getConfiguration() != null

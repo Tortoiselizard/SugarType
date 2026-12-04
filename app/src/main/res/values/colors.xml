@@ -23,4 +23,7 @@
     <color name="action_chip_key_text">#1565C0</color>
     <color name="action_chip_mod_bg">#E0F7FA</color>
     <color name="action_chip_mod_text">#006064</color>
+
+    <color name="layer_danger_btn_bg">#B3261E</color>
+    <color name="layer_danger_btn_text">#FFFFFF</color>
 </resources>

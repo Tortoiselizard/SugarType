@@ -1,0 +1,148 @@
+package com.example.customkeyboardsystemlevel.config;
+
+import java.text.Normalizer;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Lógica de gestión de capas dentro de una distribución:
+ * crear con ID único estable, renombrar conservando el ID,
+ * resolver capa seleccionada y eliminar impidiendo borrar la última capa
+ * y limpiando referencias LAYER_SWITCH huérfanas.
+ */
+public final class LayerManager {
+    public static final int MIN_LAYERS = 1;
+    private static final String LAYER_ID_PREFIX = "layer_";
+
+    private LayerManager() {
+    }
+
+    public static LayerConfig addLayer(KeyboardLayoutConfig layout, String rawName) {
+        if (layout == null || rawName == null) {
+            return null;
+        }
+        String cleanName = rawName.trim();
+        if (cleanName.isEmpty()) {
+            return null;
+        }
+        String uniqueId = generateUniqueLayerId(layout, cleanName);
+        LayerConfig newLayer = new LayerConfig(uniqueId, cleanName);
+        if (!layout.addLayer(newLayer)) {
+            return null;
+        }
+        return layout.findLayerById(uniqueId);
+    }
+
+    public static boolean renameLayer(KeyboardLayoutConfig layout, String layerId, String rawNewName) {
+        if (layout == null || layerId == null || rawNewName == null) {
+            return false;
+        }
+        String cleanName = rawNewName.trim();
+        if (cleanName.isEmpty()) {
+            return false;
+        }
+        LayerConfig layer = layout.findLayerById(layerId);
+        if (layer == null) {
+            return false;
+        }
+        layer.setName(cleanName);
+        return true;
+    }
+
+    public static boolean canDeleteLayer(KeyboardLayoutConfig layout) {
+        return layout != null && layout.getLayers().size() > MIN_LAYERS;
+    }
+
+    public static boolean deleteLayer(KeyboardLayoutConfig layout, String layerId) {
+        if (layout == null || layerId == null || !canDeleteLayer(layout)) {
+            return false;
+        }
+        if (layout.findLayerById(layerId) == null) {
+            return false;
+        }
+        boolean removed = layout.removeLayer(layerId);
+        if (!removed) {
+            return false;
+        }
+        clearLayerSwitchReferences(layout, layerId);
+        return true;
+    }
+
+    public static LayerConfig resolveLayer(KeyboardLayoutConfig layout, String selectedLayerId) {
+        if (layout == null) {
+            return null;
+        }
+        if (selectedLayerId != null && !selectedLayerId.trim().isEmpty()) {
+            LayerConfig found = layout.findLayerById(selectedLayerId.trim());
+            if (found != null) {
+                return found;
+            }
+        }
+        return layout.getBaseLayer();
+    }
+
+    private static void clearLayerSwitchReferences(KeyboardLayoutConfig layout, String deletedLayerId) {
+        for (LayerConfig remainingLayer : layout.getLayers()) {
+            Map<String, Map<GestureType, KeyAction>> allActions = remainingLayer.getButtonActions();
+            for (Map.Entry<String, Map<GestureType, KeyAction>> buttonEntry : allActions.entrySet()) {
+                String buttonId = buttonEntry.getKey();
+                Map<GestureType, KeyAction> gestureMap = buttonEntry.getValue();
+                if (gestureMap == null) {
+                    continue;
+                }
+                for (Map.Entry<GestureType, KeyAction> gestureEntry : gestureMap.entrySet()) {
+                    KeyAction action = gestureEntry.getValue();
+                    if (action != null
+                            && action.getType() == ActionType.LAYER_SWITCH
+                            && deletedLayerId.equals(action.getValue())) {
+                        remainingLayer.setAction(buttonId, gestureEntry.getKey(), KeyAction.none());
+                    }
+                }
+            }
+        }
+    }
+
+    private static String generateUniqueLayerId(KeyboardLayoutConfig layout, String cleanName) {
+        String slug = slugify(cleanName);
+        String baseCandidate = slug.isEmpty()
+                ? (LAYER_ID_PREFIX + (layout.getLayers().size() + 1))
+                : (LAYER_ID_PREFIX + slug);
+
+        if (layout.findLayerById(baseCandidate) == null) {
+            return baseCandidate;
+        }
+        int suffix = 2;
+        while (layout.findLayerById(baseCandidate + "_" + suffix) != null) {
+            suffix++;
+        }
+        return baseCandidate + "_" + suffix;
+    }
+
+    private static String slugify(String input) {
+        if (input == null) {
+            return "";
+        }
+        String normalized = Normalizer.normalize(input, Normalizer.Form.NFD);
+        StringBuilder sb = new StringBuilder();
+        boolean lastWasUnderscore = false;
+        for (int i = 0; i < normalized.length(); i++) {
+            char c = normalized.charAt(i);
+            if (Character.getType(c) == Character.NON_SPACING_MARK) {
+                continue;
+            }
+            char lower = Character.toLowerCase(c);
+            if ((lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9')) {
+                sb.append(lower);
+                lastWasUnderscore = false;
+            } else if (!lastWasUnderscore && sb.length() > 0) {
+                sb.append('_');
+                lastWasUnderscore = true;
+            }
+        }
+        int end = sb.length();
+        while (end > 0 && sb.charAt(end - 1) == '_') {
+            end--;
+        }
+        return sb.substring(0, end).toLowerCase(Locale.ROOT);
+    }
+}

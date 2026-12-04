@@ -1,15 +1,29 @@
 package com.example.customkeyboardsystemlevel;
 
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import android.content.Intent;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.text.SpannableStringBuilder;
+import android.text.Spanned;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
+import android.util.TypedValue;
+import android.view.Menu;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.TextView;
 import android.widget.Toast;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
@@ -21,9 +35,12 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.LayerManager;
+import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
 import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
     private ActivityMainBinding binding;
@@ -48,10 +65,15 @@ public class MainActivity extends AppCompatActivity {
     private static final int DEFAULT_INITIAL_Y_OFFSET = 100;
     private static final int OFFSET_INCREMENT = 150;
 
+    private static final String STATE_SELECTED_LAYER_ID = "selected_layer_id";
+    private static final int MENU_LAYER_RENAME = 1;
+    private static final int MENU_LAYER_DELETE = 2;
+
     private KeyboardConfigRepository configRepository;
     private RecyclerView recyclerView;
     private MyAdapter adapter;
     private ArrayList<Integer> dataList;
+    private String selectedLayerId;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -73,7 +95,15 @@ public class MainActivity extends AppCompatActivity {
 
         adapter = new MyAdapter(dataList);
         adapter.setOnButtonStyleClickListener(this::openButtonStyleEditor);
+        if (savedInstanceState != null) {
+            selectedLayerId = savedInstanceState.getString(STATE_SELECTED_LAYER_ID);
+        }
         recyclerView.setAdapter(adapter);
+
+        styleLayersBarContainer();
+        binding.buttonAddLayer.setOnClickListener(v -> openCreateLayerDialog());
+        binding.buttonLayerMenu.setOnClickListener(this::showLayerOptionsMenu);
+        refreshLayersUi();
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
@@ -84,6 +114,14 @@ public class MainActivity extends AppCompatActivity {
 
         sendDataListBroadcast();
         checkOverlayPermission();
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        if (selectedLayerId != null) {
+            outState.putString(STATE_SELECTED_LAYER_ID, selectedLayerId);
+        }
     }
     
     private void loadDataListFromPrefs() {
@@ -244,9 +282,9 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         String previewText = "";
-        LayerConfig baseLayer = activeLayout.getBaseLayer();
-        if (baseLayer != null) {
-            KeyAction clickAction = baseLayer.getAction(buttonId, GestureType.CLICK);
+        LayerConfig activeLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        if (activeLayer != null) {
+            KeyAction clickAction = activeLayer.getAction(buttonId, GestureType.CLICK);
             if (clickAction.getType() == ActionType.TEXT) {
                 previewText = clickAction.getValue();
             }
@@ -307,6 +345,210 @@ public class MainActivity extends AppCompatActivity {
         } else {
             adapter.notifyDataSetChanged();
         }
+    }
+
+    private void styleLayersBarContainer() {
+        GradientDrawable barBg = new GradientDrawable();
+        barBg.setShape(GradientDrawable.RECTANGLE);
+        barBg.setColor(ContextCompat.getColor(this, R.color.style_surface_bg));
+        barBg.setCornerRadius(dpToPx(12));
+        barBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+        binding.layersBar.setBackground(barBg);
+    }
+
+    private void refreshLayersUi() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (activeLayout == null) {
+            return;
+        }
+
+        List<LayerConfig> layers = activeLayout.getLayers();
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        selectedLayerId = currentLayer != null ? currentLayer.getId() : activeLayout.getBaseLayerId();
+
+        if (!String.valueOf(selectedLayerId).equals(String.valueOf(adapter.getSelectedLayerId()))) {
+            adapter.setSelectedLayerId(selectedLayerId);
+        }
+
+        binding.layerChipsContainer.removeAllViews();
+        for (int i = 0; i < layers.size(); i++) {
+            LayerConfig layer = layers.get(i);
+            boolean isSelected = layer.getId().equals(selectedLayerId);
+            TextView chip = buildLayerChip(layer, isSelected, i < layers.size() - 1);
+            binding.layerChipsContainer.addView(chip);
+        }
+
+        String layerName = currentLayer != null ? currentLayer.getName() : "";
+        String prefix = getString(R.string.layer_editing_prefix);
+        SpannableStringBuilder contextText = new SpannableStringBuilder(prefix);
+        contextText.append(" ");
+        int nameStart = contextText.length();
+        contextText.append(layerName);
+        contextText.setSpan(
+                new StyleSpan(Typeface.BOLD),
+                nameStart,
+                contextText.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        );
+        contextText.setSpan(
+                new ForegroundColorSpan(ContextCompat.getColor(this, R.color.style_text_main)),
+                nameStart,
+                contextText.length(),
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+        );
+        binding.textViewEditingLayer.setText(contextText);
+
+        int layerCount = layers.size();
+        binding.textViewLayerCount.setText(layerCount == 1
+                ? getString(R.string.layer_count_single)
+                : getString(R.string.layer_count_multiple, layerCount));
+    }
+
+    private TextView buildLayerChip(LayerConfig layer, boolean isSelected, boolean addEndMargin) {
+        TextView chip = new TextView(this);
+        chip.setText(layer.getName());
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setSingleLine(true);
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
+
+        GradientDrawable chipBg = new GradientDrawable();
+        chipBg.setShape(GradientDrawable.RECTANGLE);
+        chipBg.setCornerRadius(dpToPx(18));
+        if (isSelected) {
+            chipBg.setColor(ContextCompat.getColor(this, R.color.style_primary));
+            chip.setTextColor(ContextCompat.getColor(this, R.color.style_on_primary));
+        } else {
+            chipBg.setColor(ContextCompat.getColor(this, R.color.style_sheet_bg));
+            chipBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+            chip.setTextColor(ContextCompat.getColor(this, R.color.style_text_main));
+        }
+        chip.setBackground(chipBg);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        if (addEndMargin) {
+            lp.setMarginEnd(dpToPx(6));
+        }
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> selectLayer(layer.getId()));
+        return chip;
+    }
+
+    private void selectLayer(String layerId) {
+        if (layerId == null || layerId.equals(selectedLayerId)) {
+            return;
+        }
+        selectedLayerId = layerId;
+        adapter.setSelectedLayerId(selectedLayerId);
+        refreshLayersUi();
+    }
+
+    private void openCreateLayerDialog() {
+        LayerDialogHelper.showCreateDialog(this, cleanName -> {
+            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
+            LayerConfig created = configRepository.addLayer(orientation, cleanName);
+            if (created == null) {
+                return;
+            }
+            selectedLayerId = created.getId();
+            adapter.setSelectedLayerId(selectedLayerId);
+            refreshLayersUi();
+            binding.layersScrollView.post(() -> binding.layersScrollView.fullScroll(View.FOCUS_RIGHT));
+            Toast.makeText(
+                    this,
+                    getString(R.string.layer_toast_created, created.getName()),
+                    Toast.LENGTH_SHORT
+            ).show();
+        });
+    }
+
+    private void showLayerOptionsMenu(View anchor) {
+        PopupMenu popupMenu = new PopupMenu(this, anchor);
+        Menu menu = popupMenu.getMenu();
+        menu.add(Menu.NONE, MENU_LAYER_RENAME, 0, R.string.layer_menu_rename);
+        menu.add(Menu.NONE, MENU_LAYER_DELETE, 1, R.string.layer_menu_delete);
+        popupMenu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == MENU_LAYER_RENAME) {
+                openRenameLayerDialog();
+                return true;
+            }
+            if (item.getItemId() == MENU_LAYER_DELETE) {
+                tryDeleteSelectedLayer();
+                return true;
+            }
+            return false;
+        });
+        popupMenu.show();
+    }
+
+    private void openRenameLayerDialog() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        if (currentLayer == null) {
+            return;
+        }
+        String targetLayerId = currentLayer.getId();
+        LayerDialogHelper.showRenameDialog(this, currentLayer.getName(), cleanName -> {
+            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
+            if (configRepository.renameLayer(orientation, targetLayerId, cleanName)) {
+                refreshLayersUi();
+                Toast.makeText(
+                        this,
+                        getString(R.string.layer_toast_renamed, cleanName),
+                        Toast.LENGTH_SHORT
+                ).show();
+            }
+        });
+    }
+
+    private void tryDeleteSelectedLayer() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+        if (!LayerManager.canDeleteLayer(activeLayout)) {
+            Toast.makeText(this, R.string.layer_toast_min_one, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        if (currentLayer == null) {
+            return;
+        }
+        String layerIdToDelete = currentLayer.getId();
+        String layerNameToDelete = currentLayer.getName();
+        LayerDialogHelper.showDeleteDialog(this, layerNameToDelete, () -> {
+            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
+            if (configRepository.deleteLayer(orientation, layerIdToDelete)) {
+                selectedLayerId = null;
+                refreshLayersUi();
+                Toast.makeText(
+                        this,
+                        getString(R.string.layer_toast_deleted, layerNameToDelete),
+                        Toast.LENGTH_SHORT
+                ).show();
+            } else {
+                Toast.makeText(this, R.string.layer_toast_min_one, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private int dpToPx(int dp) {
+        float density = getResources().getDisplayMetrics().density;
+        return Math.max(1, Math.round(dp * density));
     }
 
     private void checkOverlayPermission() {

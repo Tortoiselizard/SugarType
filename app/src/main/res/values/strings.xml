@@ -72,4 +72,30 @@
     <string name="action_picker_save">Guardar</string>
     <string name="action_expand_desc">Mostrar u ocultar gestos del botón %1$s</string>
     <string name="action_edit_desc">Cambiar acción de %1$s del botón %2$s</string>
+
+    <string name="layer_add_symbol">+</string>
+    <string name="layer_menu_symbol">⋮</string>
+    <string name="layer_add_desc">Agregar capa</string>
+    <string name="layer_menu_desc">Opciones de capa</string>
+    <string name="layer_editing_prefix">Editando capa: </string>
+    <string name="layer_count_single">1 capa</string>
+    <string name="layer_count_multiple">%1$d capas</string>
+    <string name="layer_menu_rename">Renombrar capa</string>
+    <string name="layer_menu_delete">Eliminar capa</string>
+    <string name="layer_dialog_create_title">Nueva capa</string>
+    <string name="layer_dialog_create_subtitle">Cada capa guarda sus propias acciones para los mismos botones.</string>
+    <string name="layer_dialog_create_confirm">Crear</string>
+    <string name="layer_dialog_rename_title">Renombrar capa</string>
+    <string name="layer_dialog_rename_subtitle">Las acciones y referencias de esta capa se conservan.</string>
+    <string name="layer_dialog_rename_confirm">Guardar</string>
+    <string name="layer_dialog_name_hint">Ej. Símbolos, Números…</string>
+    <string name="layer_dialog_name_error">Escribe un nombre para la capa.</string>
+    <string name="layer_dialog_cancel">Cancelar</string>
+    <string name="layer_dialog_delete_title">Eliminar capa</string>
+    <string name="layer_dialog_delete_message">¿Eliminar la capa «%1$s»? Se borrarán sus acciones y se limpiarán los botones que apuntaban a ella.</string>
+    <string name="layer_dialog_delete_confirm">Eliminar</string>
+    <string name="layer_toast_created">Capa «%1$s» creada</string>
+    <string name="layer_toast_renamed">Capa renombrada a «%1$s»</string>
+    <string name="layer_toast_deleted">Capa «%1$s» eliminada</string>
+    <string name="layer_toast_min_one">Debe quedar al menos 1 capa</string>
 </resources>

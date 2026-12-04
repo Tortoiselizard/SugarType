@@ -140,6 +140,33 @@ public final class KeyboardLayoutConfig {
         return null;
     }
 
+    public boolean addLayer(LayerConfig layer) {
+        if (layer == null || findLayerById(layer.getId()) != null) {
+            return false;
+        }
+        layers.add(layer.copy());
+        if (baseLayerId == null || baseLayerId.isEmpty()) {
+            baseLayerId = layer.getId();
+        }
+        return true;
+    }
+
+    public boolean removeLayer(String layerId) {
+        if (layerId == null || layers.size() <= 1) {
+            return false;
+        }
+        for (int i = 0; i < layers.size(); i++) {
+            if (layerId.equals(layers.get(i).getId())) {
+                layers.remove(i);
+                if (layerId.equals(baseLayerId)) {
+                    baseLayerId = layers.isEmpty() ? "" : layers.get(0).getId();
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
     public String getBaseLayerId() {
         return baseLayerId;
     }

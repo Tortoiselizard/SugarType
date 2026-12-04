@@ -8,6 +8,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import android.content.Intent;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -36,6 +37,7 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
+import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
 
@@ -50,6 +52,9 @@ public class MainActivity extends AppCompatActivity {
     // Constante para la acción del Broadcast
     public static final String ACTION_DATA_UPDATE = "com.example.customkeyboardsystemlevel.DATA_UPDATE";
     public static final String ACTION_STYLE_UPDATE = "com.example.customkeyboardsystemlevel.STYLE_UPDATE";
+    public static final String ACTION_LAYOUT_UPDATE = "com.example.customkeyboardsystemlevel.LAYOUT_UPDATE";
+    public static final String EXTRA_ORIENTATION = "extraOrientation";
+    public static final String EXTRA_LAYOUT_ID = "extraLayoutId";
     
     // NUEVAS CONSTANTES PARA PASAR EL ESTADO
     public static final String INITIAL_STATE_KEY = "initialState";
@@ -65,7 +70,11 @@ public class MainActivity extends AppCompatActivity {
     private static final int DEFAULT_INITIAL_Y_OFFSET = 100;
     private static final int OFFSET_INCREMENT = 150;
 
+    private static final String STATE_SELECTED_ORIENTATION = "selected_orientation";
+    private static final String STATE_SELECTED_LAYOUT_ID = "selected_layout_id";
     private static final String STATE_SELECTED_LAYER_ID = "selected_layer_id";
+    private static final int MENU_LAYOUT_RENAME = 1;
+    private static final int MENU_LAYOUT_DELETE = 2;
     private static final int MENU_LAYER_RENAME = 1;
     private static final int MENU_LAYER_DELETE = 2;
 
@@ -73,6 +82,8 @@ public class MainActivity extends AppCompatActivity {
     private RecyclerView recyclerView;
     private MyAdapter adapter;
     private ArrayList<Integer> dataList;
+    private Orientation selectedOrientation;
+    private String selectedLayoutId;
     private String selectedLayerId;
 
     @Override
@@ -82,28 +93,34 @@ public class MainActivity extends AppCompatActivity {
         setContentView(binding.getRoot());
 
         configRepository = new KeyboardConfigRepository(this);
-
-        // Cargar o inicializar la lista desde el repositorio (dispara migración si hace falta)
-        loadDataListFromPrefs();
-        if (dataList.isEmpty()) {
-            dataList.add(1);
-            addButtonToRepository(1);
+        selectedOrientation = KeyboardConfigRepository.resolveOrientation(this);
+        if (savedInstanceState != null) {
+            String savedOrientation = savedInstanceState.getString(STATE_SELECTED_ORIENTATION);
+            if (savedOrientation != null) {
+                selectedOrientation = Orientation.fromName(savedOrientation, selectedOrientation);
+            }
+            selectedLayoutId = savedInstanceState.getString(STATE_SELECTED_LAYOUT_ID);
+            selectedLayerId = savedInstanceState.getString(STATE_SELECTED_LAYER_ID);
         }
 
+        dataList = new ArrayList<>();
         recyclerView = binding.recyclerViewList;
         recyclerView.setLayoutManager(new LinearLayoutManager(this));
 
         adapter = new MyAdapter(dataList);
         adapter.setOnButtonStyleClickListener(this::openButtonStyleEditor);
-        if (savedInstanceState != null) {
-            selectedLayerId = savedInstanceState.getString(STATE_SELECTED_LAYER_ID);
-        }
         recyclerView.setAdapter(adapter);
 
+        styleLayoutsCardContainer();
         styleLayersBarContainer();
+
+        binding.buttonOrientationPortrait.setOnClickListener(v -> selectOrientation(Orientation.PORTRAIT));
+        binding.buttonOrientationLandscape.setOnClickListener(v -> selectOrientation(Orientation.LANDSCAPE));
+        binding.buttonAddLayout.setOnClickListener(v -> openCreateLayoutDialog());
+        binding.buttonLayoutMenu.setOnClickListener(this::showLayoutOptionsMenu);
+
         binding.buttonAddLayer.setOnClickListener(v -> openCreateLayerDialog());
         binding.buttonLayerMenu.setOnClickListener(this::showLayerOptionsMenu);
-        refreshLayersUi();
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
@@ -112,6 +129,7 @@ public class MainActivity extends AppCompatActivity {
         // Listener para el botón "Edit"
         binding.buttonEditItem.setOnClickListener(v -> showEditPopup());
 
+        refreshSelectedLayout();
         sendDataListBroadcast();
         checkOverlayPermission();
     }
@@ -119,27 +137,56 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onSaveInstanceState(@NonNull Bundle outState) {
         super.onSaveInstanceState(outState);
+        if (selectedOrientation != null) {
+            outState.putString(STATE_SELECTED_ORIENTATION, selectedOrientation.name());
+        }
+        if (selectedLayoutId != null) {
+            outState.putString(STATE_SELECTED_LAYOUT_ID, selectedLayoutId);
+        }
         if (selectedLayerId != null) {
             outState.putString(STATE_SELECTED_LAYER_ID, selectedLayerId);
         }
     }
-    
-    private void loadDataListFromPrefs() {
-        KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
-        dataList = new ArrayList<>();
 
-        if (activeLayout != null) {
-            for (ButtonConfig button : activeLayout.getButtons()) {
-                try {
-                    dataList.add(Integer.parseInt(button.getId().trim()));
-                } catch (NumberFormatException e) {
-                    // Ignorar valores no numéricos
-                }
+    private KeyboardLayoutConfig resolveSelectedLayout(KeyboardConfig config) {
+        Orientation orientation = selectedOrientation != null
+                ? selectedOrientation
+                : KeyboardConfigRepository.resolveOrientation(this);
+        return LayoutManager.resolveLayout(config, orientation, selectedLayoutId);
+    }
+
+    private void refreshSelectedLayout() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+        if (activeLayout == null) {
+            return;
+        }
+        selectedOrientation = activeLayout.getOrientation();
+        selectedLayoutId = activeLayout.getId();
+
+        if (activeLayout.getButtons().isEmpty()) {
+            activeLayout.addButton(new ButtonConfig("1", DEFAULT_INITIAL_X, DEFAULT_INITIAL_Y_OFFSET));
+            configRepository.save(config);
+        }
+
+        dataList.clear();
+        for (ButtonConfig button : activeLayout.getButtons()) {
+            try {
+                dataList.add(Integer.parseInt(button.getId().trim()));
+            } catch (NumberFormatException e) {
+                // Ignorar valores no numéricos
             }
+        }
+
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        selectedLayerId = currentLayer != null ? currentLayer.getId() : activeLayout.getBaseLayerId();
+
+        adapter.setSelectedLayout(selectedOrientation, selectedLayoutId, selectedLayerId);
+        refreshLayoutsUi(config, activeLayout);
+        refreshLayersUi(activeLayout, currentLayer);
+
+        if (isFloatingButtonServiceActive) {
+            sendLayoutUpdateBroadcast();
         }
     }
 
@@ -150,6 +197,7 @@ public class MainActivity extends AppCompatActivity {
         adapter.notifyItemInserted(position);
         recyclerView.scrollToPosition(position);
         addButtonToRepository(newItem);
+        updateCurrentLayoutMeta();
         sendDataListBroadcast();
     }
 
@@ -159,6 +207,7 @@ public class MainActivity extends AppCompatActivity {
             int removedItem = dataList.remove(position);
             adapter.notifyItemRemoved(position);
             removeButtonFromRepository(removedItem);
+            updateCurrentLayoutMeta();
             sendDataListBroadcast();
         } else {
             Toast.makeText(this, "La lista está vacía.", Toast.LENGTH_SHORT).show();
@@ -192,6 +241,15 @@ public class MainActivity extends AppCompatActivity {
             
             // 2. Pasar la lista de datos actual del MainActivity al servicio
             serviceIntent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
+            if (selectedOrientation != null) {
+                serviceIntent.putExtra(EXTRA_ORIENTATION, selectedOrientation.name());
+            }
+            if (selectedLayoutId != null) {
+                serviceIntent.putExtra(EXTRA_LAYOUT_ID, selectedLayoutId);
+            }
+            if (selectedLayerId != null) {
+                serviceIntent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, selectedLayerId);
+            }
             
             // MODIFICACIÓN: Establecer el estado inicial a EDITING
             serviceIntent.putExtra(INITIAL_STATE_KEY, STATE_EDITING_VALUE); // EDITING
@@ -207,10 +265,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void addButtonToRepository(int itemNumber) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -222,10 +277,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void removeButtonFromRepository(int itemNumber) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -237,15 +289,36 @@ public class MainActivity extends AppCompatActivity {
     private void sendDataListBroadcast() {
         Intent intent = new Intent(ACTION_DATA_UPDATE);
         intent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
+        if (selectedOrientation != null) {
+            intent.putExtra(EXTRA_ORIENTATION, selectedOrientation.name());
+        }
+        if (selectedLayoutId != null) {
+            intent.putExtra(EXTRA_LAYOUT_ID, selectedLayoutId);
+        }
+        if (selectedLayerId != null) {
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, selectedLayerId);
+        }
+        LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
+    }
+
+    private void sendLayoutUpdateBroadcast() {
+        Intent intent = new Intent(ACTION_LAYOUT_UPDATE);
+        intent.putIntegerArrayListExtra(DATA_LIST_KEY, new ArrayList<>(dataList));
+        if (selectedOrientation != null) {
+            intent.putExtra(EXTRA_ORIENTATION, selectedOrientation.name());
+        }
+        if (selectedLayoutId != null) {
+            intent.putExtra(EXTRA_LAYOUT_ID, selectedLayoutId);
+        }
+        if (selectedLayerId != null) {
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, selectedLayerId);
+        }
         LocalBroadcastManager.getInstance(this).sendBroadcast(intent);
     }
 
     private void openGeneralStyleEditor() {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         ButtonStyle currentStyle = activeLayout != null
                 ? activeLayout.getDefaultStyle()
                 : ButtonStyle.defaultTranslucent();
@@ -254,10 +327,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void saveGeneralStyle(ButtonStyle newStyle) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -269,10 +339,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void openButtonStyleEditor(int itemNumber) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -302,10 +369,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void saveButtonStyleOverride(int itemNumber, ButtonStyle newStyle) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -321,10 +385,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void clearButtonStyleOverride(int itemNumber) {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -347,6 +408,251 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private void styleLayoutsCardContainer() {
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setShape(GradientDrawable.RECTANGLE);
+        cardBg.setColor(ContextCompat.getColor(this, R.color.style_surface_bg));
+        cardBg.setCornerRadius(dpToPx(12));
+        cardBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+        binding.layoutsCard.setBackground(cardBg);
+
+        GradientDrawable toggleBg = new GradientDrawable();
+        toggleBg.setShape(GradientDrawable.RECTANGLE);
+        toggleBg.setColor(ContextCompat.getColor(this, R.color.style_sheet_bg));
+        toggleBg.setCornerRadius(dpToPx(10));
+        toggleBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+        binding.orientationToggle.setBackground(toggleBg);
+
+        GradientDrawable activeTagBg = new GradientDrawable();
+        activeTagBg.setShape(GradientDrawable.RECTANGLE);
+        activeTagBg.setColor(ContextCompat.getColor(this, R.color.layout_active_badge_bg));
+        activeTagBg.setCornerRadius(dpToPx(999));
+        binding.textViewLayoutActiveTag.setBackground(activeTagBg);
+    }
+
+    private void refreshLayoutsUi(KeyboardConfig config, KeyboardLayoutConfig activeLayout) {
+        int portraitCount = config.getLayoutsForOrientation(Orientation.PORTRAIT).size();
+        int landscapeCount = config.getLayoutsForOrientation(Orientation.LANDSCAPE).size();
+
+        binding.buttonOrientationPortrait.setText(getString(
+                R.string.layout_orientation_tab_label,
+                getString(R.string.layout_orientation_portrait),
+                portraitCount
+        ));
+        binding.buttonOrientationLandscape.setText(getString(
+                R.string.layout_orientation_tab_label,
+                getString(R.string.layout_orientation_landscape),
+                landscapeCount
+        ));
+
+        boolean isPortrait = selectedOrientation != Orientation.LANDSCAPE;
+        styleOrientationTab(binding.buttonOrientationPortrait, isPortrait);
+        styleOrientationTab(binding.buttonOrientationLandscape, !isPortrait);
+
+        List<KeyboardLayoutConfig> layouts = config.getLayoutsForOrientation(selectedOrientation);
+        binding.layoutChipsContainer.removeAllViews();
+        for (int i = 0; i < layouts.size(); i++) {
+            KeyboardLayoutConfig layout = layouts.get(i);
+            boolean isSelected = layout.getId().equals(selectedLayoutId);
+            TextView chip = buildLayoutChip(layout, isSelected, i < layouts.size() - 1);
+            binding.layoutChipsContainer.addView(chip);
+        }
+
+        updateLayoutMeta(activeLayout);
+        binding.textViewLayoutActiveTag.setText(isPortrait
+                ? R.string.layout_active_tag_portrait
+                : R.string.layout_active_tag_landscape);
+    }
+
+    private void styleOrientationTab(TextView tabView, boolean isSelected) {
+        if (isSelected) {
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setColor(ContextCompat.getColor(this, R.color.style_primary));
+            bg.setCornerRadius(dpToPx(7));
+            tabView.setBackground(bg);
+            tabView.setTextColor(ContextCompat.getColor(this, R.color.style_on_primary));
+        } else {
+            tabView.setBackgroundColor(Color.TRANSPARENT);
+            tabView.setTextColor(ContextCompat.getColor(this, R.color.style_text_muted));
+        }
+    }
+
+    private TextView buildLayoutChip(KeyboardLayoutConfig layout, boolean isSelected, boolean addEndMargin) {
+        TextView chip = new TextView(this);
+        chip.setText(layout.getName());
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        chip.setTypeface(Typeface.DEFAULT_BOLD);
+        chip.setSingleLine(true);
+        chip.setClickable(true);
+        chip.setFocusable(true);
+        chip.setPadding(dpToPx(11), dpToPx(6), dpToPx(11), dpToPx(6));
+
+        GradientDrawable chipBg = new GradientDrawable();
+        chipBg.setShape(GradientDrawable.RECTANGLE);
+        chipBg.setCornerRadius(dpToPx(18));
+        if (isSelected) {
+            int onPrimary = ContextCompat.getColor(this, R.color.style_on_primary);
+            chipBg.setColor(ContextCompat.getColor(this, R.color.style_primary));
+            chip.setTextColor(onPrimary);
+            GradientDrawable activeDot = new GradientDrawable();
+            activeDot.setShape(GradientDrawable.OVAL);
+            activeDot.setColor(onPrimary);
+            int dotSize = dpToPx(6);
+            activeDot.setBounds(0, 0, dotSize, dotSize);
+            chip.setCompoundDrawables(activeDot, null, null, null);
+            chip.setCompoundDrawablePadding(dpToPx(5));
+        } else {
+            chipBg.setColor(ContextCompat.getColor(this, R.color.style_sheet_bg));
+            chipBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+            chip.setTextColor(ContextCompat.getColor(this, R.color.style_text_main));
+        }
+        chip.setBackground(chipBg);
+
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        if (addEndMargin) {
+            lp.setMarginEnd(dpToPx(6));
+        }
+        chip.setLayoutParams(lp);
+        chip.setOnClickListener(v -> selectLayout(layout.getId()));
+        return chip;
+    }
+
+    private void updateCurrentLayoutMeta() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+        if (activeLayout != null) {
+            updateLayoutMeta(activeLayout);
+        }
+    }
+
+    private void updateLayoutMeta(KeyboardLayoutConfig layout) {
+        if (layout == null) {
+            return;
+        }
+        int buttonCount = layout.getButtons().size();
+        int layerCount = layout.getLayers().size();
+        String buttonsLabel = buttonCount == 1
+                ? getString(R.string.layout_button_count_single)
+                : getString(R.string.layout_button_count_multiple, buttonCount);
+        String layersLabel = layerCount == 1
+                ? getString(R.string.layer_count_single)
+                : getString(R.string.layer_count_multiple, layerCount);
+        binding.textViewLayoutMeta.setText(getString(R.string.layout_meta_format, buttonsLabel, layersLabel));
+    }
+
+    private void selectOrientation(Orientation orientation) {
+        if (orientation == null || orientation == selectedOrientation) {
+            return;
+        }
+        selectedOrientation = orientation;
+        selectedLayoutId = null;
+        selectedLayerId = null;
+        refreshSelectedLayout();
+    }
+
+    private void selectLayout(String layoutId) {
+        if (layoutId == null || layoutId.equals(selectedLayoutId)) {
+            return;
+        }
+        configRepository.setActiveLayout(selectedOrientation, layoutId);
+        selectedLayoutId = layoutId;
+        selectedLayerId = null;
+        refreshSelectedLayout();
+    }
+
+    private void openCreateLayoutDialog() {
+        Orientation targetOrientation = selectedOrientation != null
+                ? selectedOrientation
+                : Orientation.PORTRAIT;
+        LayoutDialogHelper.showCreateDialog(this, targetOrientation, cleanName -> {
+            KeyboardLayoutConfig created = configRepository.addLayout(targetOrientation, cleanName);
+            if (created == null) {
+                return;
+            }
+            selectedOrientation = targetOrientation;
+            selectedLayoutId = created.getId();
+            selectedLayerId = null;
+            refreshSelectedLayout();
+            binding.layoutsScrollView.post(() -> binding.layoutsScrollView.fullScroll(View.FOCUS_RIGHT));
+            Toast.makeText(
+                    this,
+                    getString(R.string.layout_toast_created, created.getName()),
+                    Toast.LENGTH_SHORT
+            ).show();
+        });
+    }
+
+    private void showLayoutOptionsMenu(View anchor) {
+        PopupMenu popupMenu = new PopupMenu(this, anchor);
+        Menu menu = popupMenu.getMenu();
+        menu.add(Menu.NONE, MENU_LAYOUT_RENAME, 0, R.string.layout_menu_rename);
+        menu.add(Menu.NONE, MENU_LAYOUT_DELETE, 1, R.string.layout_menu_delete);
+        popupMenu.setOnMenuItemClickListener(item -> {
+            if (item.getItemId() == MENU_LAYOUT_RENAME) {
+                openRenameLayoutDialog();
+                return true;
+            }
+            if (item.getItemId() == MENU_LAYOUT_DELETE) {
+                tryDeleteSelectedLayout();
+                return true;
+            }
+            return false;
+        });
+        popupMenu.show();
+    }
+
+    private void openRenameLayoutDialog() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+        if (activeLayout == null) {
+            return;
+        }
+        String targetLayoutId = activeLayout.getId();
+        LayoutDialogHelper.showRenameDialog(this, activeLayout.getName(), cleanName -> {
+            if (configRepository.renameLayout(targetLayoutId, cleanName)) {
+                refreshSelectedLayout();
+                Toast.makeText(
+                        this,
+                        getString(R.string.layout_toast_renamed, cleanName),
+                        Toast.LENGTH_SHORT
+                ).show();
+            }
+        });
+    }
+
+    private void tryDeleteSelectedLayout() {
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+        if (activeLayout == null) {
+            return;
+        }
+        Orientation targetOrientation = activeLayout.getOrientation();
+        if (!LayoutManager.canDeleteLayout(config, targetOrientation)) {
+            Toast.makeText(this, R.string.layout_toast_min_one, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String layoutIdToDelete = activeLayout.getId();
+        String layoutNameToDelete = activeLayout.getName();
+        LayoutDialogHelper.showDeleteDialog(this, layoutNameToDelete, () -> {
+            if (configRepository.deleteLayout(targetOrientation, layoutIdToDelete)) {
+                selectedLayoutId = null;
+                selectedLayerId = null;
+                refreshSelectedLayout();
+                Toast.makeText(
+                        this,
+                        getString(R.string.layout_toast_deleted, layoutNameToDelete),
+                        Toast.LENGTH_SHORT
+                ).show();
+            } else {
+                Toast.makeText(this, R.string.layout_toast_min_one, Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
     private void styleLayersBarContainer() {
         GradientDrawable barBg = new GradientDrawable();
         barBg.setShape(GradientDrawable.RECTANGLE);
@@ -358,21 +664,25 @@ public class MainActivity extends AppCompatActivity {
 
     private void refreshLayersUi() {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
-
-        List<LayerConfig> layers = activeLayout.getLayers();
         LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
         selectedLayerId = currentLayer != null ? currentLayer.getId() : activeLayout.getBaseLayerId();
 
         if (!String.valueOf(selectedLayerId).equals(String.valueOf(adapter.getSelectedLayerId()))) {
             adapter.setSelectedLayerId(selectedLayerId);
         }
+        updateLayoutMeta(activeLayout);
+        refreshLayersUi(activeLayout, currentLayer);
+    }
+
+    private void refreshLayersUi(KeyboardLayoutConfig activeLayout, LayerConfig currentLayer) {
+        if (activeLayout == null) {
+            return;
+        }
+        List<LayerConfig> layers = activeLayout.getLayers();
 
         binding.layerChipsContainer.removeAllViews();
         for (int i = 0; i < layers.size(); i++) {
@@ -454,8 +764,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void openCreateLayerDialog() {
         LayerDialogHelper.showCreateDialog(this, cleanName -> {
-            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
-            LayerConfig created = configRepository.addLayer(orientation, cleanName);
+            LayerConfig created = configRepository.addLayer(selectedOrientation, selectedLayoutId, cleanName);
             if (created == null) {
                 return;
             }
@@ -492,18 +801,14 @@ public class MainActivity extends AppCompatActivity {
 
     private void openRenameLayerDialog() {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
         if (currentLayer == null) {
             return;
         }
         String targetLayerId = currentLayer.getId();
         LayerDialogHelper.showRenameDialog(this, currentLayer.getName(), cleanName -> {
-            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
-            if (configRepository.renameLayer(orientation, targetLayerId, cleanName)) {
+            if (configRepository.renameLayer(selectedOrientation, selectedLayoutId, targetLayerId, cleanName)) {
                 refreshLayersUi();
                 Toast.makeText(
                         this,
@@ -516,10 +821,7 @@ public class MainActivity extends AppCompatActivity {
 
     private void tryDeleteSelectedLayer() {
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (!LayerManager.canDeleteLayer(activeLayout)) {
             Toast.makeText(this, R.string.layer_toast_min_one, Toast.LENGTH_SHORT).show();
             return;
@@ -531,8 +833,7 @@ public class MainActivity extends AppCompatActivity {
         String layerIdToDelete = currentLayer.getId();
         String layerNameToDelete = currentLayer.getName();
         LayerDialogHelper.showDeleteDialog(this, layerNameToDelete, () -> {
-            Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
-            if (configRepository.deleteLayer(orientation, layerIdToDelete)) {
+            if (configRepository.deleteLayer(selectedOrientation, selectedLayoutId, layerIdToDelete)) {
                 selectedLayerId = null;
                 refreshLayersUi();
                 Toast.makeText(

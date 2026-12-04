@@ -97,6 +97,61 @@ public final class KeyboardConfig {
         return forOrientation.isEmpty() ? null : forOrientation.get(0);
     }
 
+    public boolean addLayout(KeyboardLayoutConfig layout) {
+        if (layout == null || findLayoutById(layout.getId()) != null) {
+            return false;
+        }
+        layouts.add(layout.copy());
+        Orientation orientation = layout.getOrientation();
+        if (!activeLayoutIds.containsKey(orientation)) {
+            activeLayoutIds.put(orientation, layout.getId());
+        }
+        return true;
+    }
+
+    public boolean setActiveLayoutId(Orientation orientation, String layoutId) {
+        if (orientation == null || layoutId == null || layoutId.trim().isEmpty()) {
+            return false;
+        }
+        String cleanId = layoutId.trim();
+        KeyboardLayoutConfig target = findLayoutById(cleanId);
+        if (target == null || target.getOrientation() != orientation) {
+            return false;
+        }
+        activeLayoutIds.put(orientation, cleanId);
+        return true;
+    }
+
+    public boolean removeLayout(String layoutId) {
+        if (layoutId == null) {
+            return false;
+        }
+        KeyboardLayoutConfig target = findLayoutById(layoutId);
+        if (target == null) {
+            return false;
+        }
+        Orientation orientation = target.getOrientation();
+        List<KeyboardLayoutConfig> sameOrientation = getLayoutsForOrientation(orientation);
+        if (sameOrientation.size() <= 1) {
+            return false;
+        }
+        for (int i = 0; i < layouts.size(); i++) {
+            if (layoutId.equals(layouts.get(i).getId())) {
+                layouts.remove(i);
+                break;
+            }
+        }
+        if (layoutId.equals(activeLayoutIds.get(orientation))) {
+            List<KeyboardLayoutConfig> remaining = getLayoutsForOrientation(orientation);
+            if (!remaining.isEmpty()) {
+                activeLayoutIds.put(orientation, remaining.get(0).getId());
+            } else {
+                activeLayoutIds.remove(orientation);
+            }
+        }
+        return true;
+    }
+
     public KeyboardConfig copy() {
         return new KeyboardConfig(schemaVersion, layouts, activeLayoutIds);
     }

@@ -26,6 +26,8 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
+import com.example.customkeyboardsystemlevel.config.LayoutManager;
+import com.example.customkeyboardsystemlevel.config.Orientation;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -55,6 +57,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
     }
 
     private OnButtonStyleClickListener onButtonStyleClickListener;
+    private Orientation selectedOrientation;
+    private String selectedLayoutId;
     private String selectedLayerId;
 
     public MyAdapter(ArrayList<Integer> myDataset) {
@@ -72,6 +76,24 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
     public void setSelectedLayerId(String layerId) {
         this.selectedLayerId = layerId;
         notifyDataSetChanged();
+    }
+
+    public void setSelectedLayout(Orientation orientation, String layoutId, String layerId) {
+        boolean layoutChanged = !String.valueOf(this.selectedLayoutId).equals(String.valueOf(layoutId));
+        this.selectedOrientation = orientation;
+        this.selectedLayoutId = layoutId;
+        this.selectedLayerId = layerId;
+        if (layoutChanged) {
+            expandedState.clear();
+        }
+        notifyDataSetChanged();
+    }
+
+    private KeyboardLayoutConfig resolveTargetLayout(Context context, KeyboardConfig config) {
+        Orientation targetOrientation = selectedOrientation != null
+                ? selectedOrientation
+                : KeyboardConfigRepository.resolveOrientation(context);
+        return LayoutManager.resolveLayout(config, targetOrientation, selectedLayoutId);
     }
 
     public static class MyViewHolder extends RecyclerView.ViewHolder {
@@ -123,10 +145,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         final String itemNumberStr = String.valueOf(itemNumber);
         final KeyboardConfigRepository repository = new KeyboardConfigRepository(context);
         final KeyboardConfig config = repository.load();
-        final KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(context)
-        );
+        final KeyboardLayoutConfig activeLayout = resolveTargetLayout(context, config);
         final LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
 
         // --- 1. Fila principal (número + chip de CLICK + estilo individual) ---
@@ -327,10 +346,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             return;
         }
         KeyboardConfig config = repository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(context)
-        );
+        KeyboardLayoutConfig activeLayout = resolveTargetLayout(context, config);
         LayerConfig targetLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
         if (targetLayer == null) {
             return;

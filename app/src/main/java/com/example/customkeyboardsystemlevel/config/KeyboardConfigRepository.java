@@ -48,9 +48,13 @@ public final class KeyboardConfigRepository {
     }
 
     public LayerConfig addLayer(Orientation orientation, String name) {
+        return addLayer(orientation, null, name);
+    }
+
+    public LayerConfig addLayer(Orientation orientation, String layoutId, String name) {
         KeyboardConfig config = load();
-        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
-        LayerConfig created = LayerManager.addLayer(activeLayout, name);
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        LayerConfig created = LayerManager.addLayer(targetLayout, name);
         if (created == null) {
             return null;
         }
@@ -59,9 +63,13 @@ public final class KeyboardConfigRepository {
     }
 
     public boolean renameLayer(Orientation orientation, String layerId, String newName) {
+        return renameLayer(orientation, null, layerId, newName);
+    }
+
+    public boolean renameLayer(Orientation orientation, String layoutId, String layerId, String newName) {
         KeyboardConfig config = load();
-        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
-        boolean renamed = LayerManager.renameLayer(activeLayout, layerId, newName);
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        boolean renamed = LayerManager.renameLayer(targetLayout, layerId, newName);
         if (!renamed) {
             return false;
         }
@@ -70,9 +78,53 @@ public final class KeyboardConfigRepository {
     }
 
     public boolean deleteLayer(Orientation orientation, String layerId) {
+        return deleteLayer(orientation, null, layerId);
+    }
+
+    public boolean deleteLayer(Orientation orientation, String layoutId, String layerId) {
         KeyboardConfig config = load();
-        KeyboardLayoutConfig activeLayout = resolveActiveLayout(config, orientation);
-        boolean deleted = LayerManager.deleteLayer(activeLayout, layerId);
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        boolean deleted = LayerManager.deleteLayer(targetLayout, layerId);
+        if (!deleted) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
+    public KeyboardLayoutConfig addLayout(Orientation orientation, String name) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig created = LayoutManager.addLayout(config, orientation, name);
+        if (created == null) {
+            return null;
+        }
+        save(config);
+        return created;
+    }
+
+    public boolean renameLayout(String layoutId, String newName) {
+        KeyboardConfig config = load();
+        boolean renamed = LayoutManager.renameLayout(config, layoutId, newName);
+        if (!renamed) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
+    public boolean setActiveLayout(Orientation orientation, String layoutId) {
+        KeyboardConfig config = load();
+        boolean updated = LayoutManager.setActiveLayout(config, orientation, layoutId);
+        if (!updated) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
+    public boolean deleteLayout(Orientation orientation, String layoutId) {
+        KeyboardConfig config = load();
+        boolean deleted = LayoutManager.deleteLayout(config, orientation, layoutId);
         if (!deleted) {
             return false;
         }

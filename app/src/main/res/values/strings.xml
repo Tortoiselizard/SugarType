@@ -103,4 +103,33 @@
     <string name="layer_toast_renamed">Capa renombrada a «%1$s»</string>
     <string name="layer_toast_deleted">Capa «%1$s» eliminada</string>
     <string name="layer_toast_min_one">Debe quedar al menos 1 capa</string>
+
+    <string name="layout_orientation_portrait">Vertical</string>
+    <string name="layout_orientation_landscape">Horizontal</string>
+    <string name="layout_orientation_tab_label">%1$s (%2$d)</string>
+    <string name="layout_add_desc">Agregar distribución</string>
+    <string name="layout_menu_desc">Opciones de distribución</string>
+    <string name="layout_active_tag_portrait">Activa en Vertical</string>
+    <string name="layout_active_tag_landscape">Activa en Horizontal</string>
+    <string name="layout_button_count_single">1 botón</string>
+    <string name="layout_button_count_multiple">%1$d botones</string>
+    <string name="layout_meta_format">%1$s · %2$s</string>
+    <string name="layout_menu_rename">Renombrar distribución</string>
+    <string name="layout_menu_delete">Eliminar distribución</string>
+    <string name="layout_dialog_create_title">Nueva distribución (%1$s)</string>
+    <string name="layout_dialog_create_subtitle">Tendrá sus propios botones, posiciones, tamaños, estilos y capas.</string>
+    <string name="layout_dialog_create_confirm">Crear</string>
+    <string name="layout_dialog_rename_title">Renombrar distribución</string>
+    <string name="layout_dialog_rename_subtitle">Conserva sus botones, posiciones, tamaños, estilos y capas.</string>
+    <string name="layout_dialog_rename_confirm">Guardar</string>
+    <string name="layout_dialog_name_hint">Ej. 1 dedo, 2 dedos, Juegos…</string>
+    <string name="layout_dialog_name_error">Escribe un nombre para la distribución.</string>
+    <string name="layout_dialog_cancel">Cancelar</string>
+    <string name="layout_dialog_delete_title">Eliminar distribución</string>
+    <string name="layout_dialog_delete_message">¿Eliminar la distribución «%1$s»? Se borrarán sus botones, estilos y capas.</string>
+    <string name="layout_dialog_delete_confirm">Eliminar</string>
+    <string name="layout_toast_created">Distribución «%1$s» creada</string>
+    <string name="layout_toast_renamed">Distribución renombrada a «%1$s»</string>
+    <string name="layout_toast_deleted">Distribución «%1$s» eliminada</string>
+    <string name="layout_toast_min_one">Debe quedar al menos 1 distribución por orientación</string>
 </resources>

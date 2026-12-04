@@ -28,7 +28,9 @@ import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
+import com.example.customkeyboardsystemlevel.config.Orientation;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -36,6 +38,7 @@ import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Objects;
 
 public class FloatingButtonService extends Service {
 
@@ -69,9 +72,13 @@ public class FloatingButtonService extends Service {
     // NUEVO: Receiver para la actualización del texto
     private TextUpdateReceiver textUpdateReceiver;
     private StyleUpdateReceiver styleUpdateReceiver;
+    private LayoutUpdateReceiver layoutUpdateReceiver;
     
     // Para almacenar el estado actual (WORKING o EDITING)
     private StatefulButtonView.State currentButtonState = StatefulButtonView.State.WORKING;
+    private Orientation editingOrientation = null;
+    private String editingLayoutId = null;
+    private String currentRenderedLayoutId = null;
     private String activeLayerId = null;
     private KeyboardConfigRepository configRepository;
 
@@ -129,6 +136,10 @@ public class FloatingButtonService extends Service {
         styleUpdateReceiver = new StyleUpdateReceiver();
         LocalBroadcastManager.getInstance(this).registerReceiver(
                 styleUpdateReceiver, new IntentFilter(MainActivity.ACTION_STYLE_UPDATE));
+
+        layoutUpdateReceiver = new LayoutUpdateReceiver();
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+                layoutUpdateReceiver, new IntentFilter(MainActivity.ACTION_LAYOUT_UPDATE));
     }
 
     @Override
@@ -165,6 +176,19 @@ public class FloatingButtonService extends Service {
 
             if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
                 this.activeLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
+            }
+
+            if (this.currentButtonState == StatefulButtonView.State.EDITING) {
+                if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                    String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                    this.editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
+                }
+                if (intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)) {
+                    this.editingLayoutId = intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID);
+                }
+            } else {
+                this.editingOrientation = null;
+                this.editingLayoutId = null;
             }
 
             if (intent.hasExtra(MainActivity.DATA_LIST_KEY)) {
@@ -223,16 +247,30 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private KeyboardLayoutConfig resolveCurrentLayout(KeyboardConfig config) {
+        if (config == null) {
+            return null;
+        }
+        if (currentButtonState == StatefulButtonView.State.EDITING
+                && (editingOrientation != null || editingLayoutId != null)) {
+            Orientation targetOrientation = editingOrientation != null
+                    ? editingOrientation
+                    : KeyboardConfigRepository.resolveOrientation(this);
+            return LayoutManager.resolveLayout(config, targetOrientation, editingLayoutId);
+        }
+        return KeyboardConfigRepository.resolveActiveLayout(
+                config,
+                KeyboardConfigRepository.resolveOrientation(this)
+        );
+    }
+
     private void applyActiveLayer(String layerId) {
         this.activeLayerId = layerId;
         if (floatingButtons.isEmpty() || configRepository == null) {
             return;
         }
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(entry.view);
@@ -295,12 +333,12 @@ public class FloatingButtonService extends Service {
         if (currentButtonState != StatefulButtonView.State.EDITING) {
             hideEditSizeBar();
         }
-        if (!floatingButtons.isEmpty() && items.equals(currentItems)) {
-            KeyboardConfig config = configRepository.load();
-            KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                    config,
-                    KeyboardConfigRepository.resolveOrientation(this)
-            );
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        String targetLayoutId = activeLayout != null ? activeLayout.getId() : null;
+        if (!floatingButtons.isEmpty()
+                && items.equals(currentItems)
+                && Objects.equals(targetLayoutId, currentRenderedLayoutId)) {
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
                 entry.view.setState(currentButtonState);
@@ -349,6 +387,7 @@ public class FloatingButtonService extends Service {
         }
         floatingButtons.clear();
         currentItems = null;
+        currentRenderedLayoutId = null;
     }
 
     /**
@@ -361,10 +400,8 @@ public class FloatingButtonService extends Service {
         removeAllFloatingViews();
 
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        currentRenderedLayoutId = activeLayout != null ? activeLayout.getId() : null;
 
         StatefulButtonView.State initialState = this.currentButtonState;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
@@ -611,10 +648,7 @@ public class FloatingButtonService extends Service {
             return;
         }
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -810,10 +844,7 @@ public class FloatingButtonService extends Service {
             return;
         }
         KeyboardConfig config = configRepository.load();
-        KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                config,
-                KeyboardConfigRepository.resolveOrientation(this)
-        );
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         if (activeLayout == null) {
             return;
         }
@@ -920,6 +951,19 @@ public class FloatingButtonService extends Service {
                     }
                 }
 
+                if (FloatingButtonService.this.currentButtonState == StatefulButtonView.State.EDITING) {
+                    if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                        String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                        editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
+                    }
+                    if (intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)) {
+                        editingLayoutId = intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID);
+                    }
+                    if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
+                        activeLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
+                    }
+                }
+
                 if (dataList != null) {
                     if (buttonsVisible) {
                         if (!dataList.equals(currentItems)) {
@@ -937,6 +981,32 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private class LayoutUpdateReceiver extends BroadcastReceiver {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!MainActivity.ACTION_LAYOUT_UPDATE.equals(intent.getAction())) {
+                return;
+            }
+            if (currentButtonState != StatefulButtonView.State.EDITING) {
+                return;
+            }
+            if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
+                String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
+                editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
+            }
+            if (intent.hasExtra(MainActivity.EXTRA_LAYOUT_ID)) {
+                editingLayoutId = intent.getStringExtra(MainActivity.EXTRA_LAYOUT_ID);
+            }
+            if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
+                activeLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
+            }
+            ArrayList<Integer> dataList = intent.getIntegerArrayListExtra(MainActivity.DATA_LIST_KEY);
+            if (dataList != null && buttonsVisible) {
+                updateButtons(dataList);
+            }
+        }
+    }
+
     // *** NUEVA CLASE: Receiver para la actualización del texto ***
     private class TextUpdateReceiver extends BroadcastReceiver {
         @Override
@@ -946,12 +1016,7 @@ public class FloatingButtonService extends Service {
 
                 if (updatedButtonValue != null) {
                     KeyboardConfig config = configRepository != null ? configRepository.load() : null;
-                    KeyboardLayoutConfig activeLayout = config != null
-                            ? KeyboardConfigRepository.resolveActiveLayout(
-                                    config,
-                                    KeyboardConfigRepository.resolveOrientation(FloatingButtonService.this)
-                            )
-                            : null;
+                    KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
                     // Buscar el StatefulButtonView correspondiente y actualizar su etiqueta para la capa activa
                     for (FloatingButtonEntry entry : floatingButtons) {
                         StatefulButtonView statefulButton = entry.view;
@@ -977,10 +1042,7 @@ public class FloatingButtonService extends Service {
                 return;
             }
             KeyboardConfig config = configRepository.load();
-            KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
-                    config,
-                    KeyboardConfigRepository.resolveOrientation(FloatingButtonService.this)
-            );
+            KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
             for (FloatingButtonEntry entry : floatingButtons) {
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
             }
@@ -1011,6 +1073,9 @@ public class FloatingButtonService extends Service {
 
         if (styleUpdateReceiver != null) {
             LocalBroadcastManager.getInstance(this).unregisterReceiver(styleUpdateReceiver);
+        }
+        if (layoutUpdateReceiver != null) {
+            LocalBroadcastManager.getInstance(this).unregisterReceiver(layoutUpdateReceiver);
         }
         EstadoPrueba.limpiar(); // señal de pruebas (SUG-37): al ocultarse el teclado no queda nada anotado
     }

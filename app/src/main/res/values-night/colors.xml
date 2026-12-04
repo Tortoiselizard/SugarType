@@ -29,4 +29,7 @@
 
     <color name="layer_danger_btn_bg">#F2B8B5</color>
     <color name="layer_danger_btn_text">#601410</color>
+
+    <color name="layout_active_badge_bg">#163322</color>
+    <color name="layout_active_badge_text">#81C784</color>
 </resources>

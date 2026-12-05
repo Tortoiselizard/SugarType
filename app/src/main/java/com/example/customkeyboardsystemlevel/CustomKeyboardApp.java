@@ -309,7 +309,7 @@ public class CustomKeyboardApp extends InputMethodService {
                     lastVisiblePackageName
             )) {
                 updateLastVisiblePackage(info);
-                showFloatingButtons();
+                showFloatingButtons(newOrientation);
             }
         }
     }
@@ -350,9 +350,15 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void showFloatingButtons() {
+        showFloatingButtons(OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration()));
+    }
+
+    private void showFloatingButtons(Orientation targetOrientation) {
         reopenAfterConfigChangeUntilMs = 0L;
         lastVisibleFinishUptimeMs = 0L;
-        Orientation orientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+        Orientation orientation = targetOrientation != null
+                ? targetOrientation
+                : OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
         loadConfigFromRepository(orientation);
         // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
         String baseLayerId = activeLayerController.resetToBase();

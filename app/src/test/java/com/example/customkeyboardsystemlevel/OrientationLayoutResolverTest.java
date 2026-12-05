@@ -7,6 +7,8 @@ import com.example.customkeyboardsystemlevel.config.Orientation;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class OrientationLayoutResolverTest {
 
@@ -125,5 +127,125 @@ public class OrientationLayoutResolverTest {
                         StatefulButtonView.State.EDITING
                 )
         );
+    }
+
+    @Test
+    public void workingShowPrefersCurrentDeviceOrientationOverStaleRequest() {
+        assertEquals(
+                Orientation.LANDSCAPE,
+                OrientationLayoutResolver.resolveWorkingShowOrientation(
+                        Orientation.LANDSCAPE,
+                        Orientation.PORTRAIT
+                )
+        );
+        assertTrue(
+                OrientationLayoutResolver.isStaleWorkingShowRequest(
+                        Orientation.LANDSCAPE,
+                        Orientation.PORTRAIT
+                )
+        );
+        assertEquals(
+                Orientation.PORTRAIT,
+                OrientationLayoutResolver.resolveWorkingShowOrientation(
+                        Orientation.PORTRAIT,
+                        Orientation.LANDSCAPE
+                )
+        );
+        assertTrue(
+                OrientationLayoutResolver.isStaleWorkingShowRequest(
+                        Orientation.PORTRAIT,
+                        Orientation.LANDSCAPE
+                )
+        );
+        assertFalse(
+                OrientationLayoutResolver.isStaleWorkingShowRequest(
+                        Orientation.LANDSCAPE,
+                        Orientation.LANDSCAPE
+                )
+        );
+        assertFalse(
+                OrientationLayoutResolver.isStaleWorkingShowRequest(
+                        Orientation.LANDSCAPE,
+                        null
+                )
+        );
+    }
+
+    @Test
+    public void resolveShowActionAvoidsDoubleRebuildWhenSameRotationMountIsPending() {
+        assertEquals(
+                OrientationLayoutResolver.ShowAction.KEEP_PENDING_MOUNT,
+                OrientationLayoutResolver.resolveShowAction(
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true,
+                        false,
+                        null,
+                        null,
+                        false,
+                        true,
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true
+                )
+        );
+        assertEquals(
+                OrientationLayoutResolver.ShowAction.REBUILD_VIEWS,
+                OrientationLayoutResolver.resolveShowAction(
+                        Orientation.PORTRAIT,
+                        "port-1",
+                        true,
+                        false,
+                        null,
+                        null,
+                        false,
+                        true,
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true
+                )
+        );
+    }
+
+    @Test
+    public void resolveShowActionReusesMountedViewsOnlyWhenOrientationAndLayoutMatch() {
+        assertEquals(
+                OrientationLayoutResolver.ShowAction.REUSE_MOUNTED_VIEWS,
+                OrientationLayoutResolver.resolveShowAction(
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true,
+                        true,
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true,
+                        false,
+                        null,
+                        null,
+                        false
+                )
+        );
+        assertEquals(
+                OrientationLayoutResolver.ShowAction.REBUILD_VIEWS,
+                OrientationLayoutResolver.resolveShowAction(
+                        Orientation.LANDSCAPE,
+                        "land-1",
+                        true,
+                        true,
+                        Orientation.PORTRAIT,
+                        "port-1",
+                        true,
+                        false,
+                        null,
+                        null,
+                        false
+                )
+        );
+    }
+
+    @Test
+    public void shouldDeferMountOnlyWhenReplacingVisibleViews() {
+        assertTrue(OrientationLayoutResolver.shouldDeferMountAfterRemoval(true));
+        assertFalse(OrientationLayoutResolver.shouldDeferMountAfterRemoval(false));
     }
 }

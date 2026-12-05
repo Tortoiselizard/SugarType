@@ -62,6 +62,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private long lastVisibleFinishUptimeMs = 0L;
     private long reopenAfterConfigChangeUntilMs = 0L;
     private long rotationIgnoreHideUntilMs = 0L;
+    private String lastVisiblePackageName = null;
     private Orientation currentOrientation = Orientation.PORTRAIT;
     private String currentLayoutId = null;
 
@@ -163,7 +164,10 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public boolean onShowInputRequested(int flags, boolean configChange) {
         EditorInfo info = getCurrentInputEditorInfo();
-        if (isEditableInput(info)) {
+        boolean hasConnection = getCurrentInputConnection() != null;
+        int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        if (InputVisibilityPolicy.shouldShowOnRequest(info != null, inputType, hasConnection)) {
+            updateLastVisiblePackage(info);
             showFloatingButtons();
         }
         return false;
@@ -172,17 +176,35 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        if (!isEditableInput(attribute)) {
+        boolean hasConnection = getCurrentInputConnection() != null;
+        int inputType = attribute != null ? attribute.inputType : InputType.TYPE_NULL;
+        String packageName = attribute != null ? attribute.packageName : null;
+        long now = SystemClock.uptimeMillis();
+        boolean withinReopenWindow = reopenAfterConfigChangeUntilMs > 0L
+                && now <= reopenAfterConfigChangeUntilMs;
+        InputVisibilityPolicy.StartInputAction action = InputVisibilityPolicy.decideOnStartInput(
+                attribute != null,
+                inputType,
+                hasConnection,
+                packageName,
+                lastVisiblePackageName,
+                floatingButtonsVisible,
+                restarting,
+                withinReopenWindow
+        );
+        if (action == InputVisibilityPolicy.StartInputAction.HIDE) {
             rotationIgnoreHideUntilMs = 0L;
             hideFloatingButtons();
             return;
         }
-        if (reopenAfterConfigChangeUntilMs > 0L) {
-            long deadline = reopenAfterConfigChangeUntilMs;
+        if (action == InputVisibilityPolicy.StartInputAction.REOPEN) {
             reopenAfterConfigChangeUntilMs = 0L;
-            if (SystemClock.uptimeMillis() <= deadline) {
-                showFloatingButtons();
-            }
+            updateLastVisiblePackage(attribute);
+            showFloatingButtons();
+            return;
+        }
+        if (reopenAfterConfigChangeUntilMs > 0L && now > reopenAfterConfigChangeUntilMs) {
+            reopenAfterConfigChangeUntilMs = 0L;
         }
     }
 
@@ -253,6 +275,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (dialog != null) {
             configureTransparentImeWindow(dialog.getWindow());
         }
+        updateLastVisiblePackage(getCurrentInputEditorInfo());
         showFloatingButtons();
     }
 
@@ -272,7 +295,20 @@ public class CustomKeyboardApp extends InputMethodService {
         if (wasOpenBeforeRotation) {
             reopenAfterConfigChangeUntilMs = now + ROTATION_REOPEN_WINDOW_MS;
             rotationIgnoreHideUntilMs = now + ROTATION_IGNORE_HIDE_MS;
-            if (!floatingButtonsVisible && isEditableInput(getCurrentInputEditorInfo())) {
+            EditorInfo info = getCurrentInputEditorInfo();
+            boolean hasConnection = getCurrentInputConnection() != null;
+            int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+            String packageName = info != null ? info.packageName : null;
+            if (InputVisibilityPolicy.shouldReopenOnConfigChange(
+                    wasOpenBeforeRotation,
+                    floatingButtonsVisible,
+                    info != null,
+                    inputType,
+                    hasConnection,
+                    packageName,
+                    lastVisiblePackageName
+            )) {
+                updateLastVisiblePackage(info);
                 showFloatingButtons();
             }
         }
@@ -291,13 +327,26 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean shouldIgnoreHideDuringRotation() {
-        return rotationIgnoreHideUntilMs > 0L
-                && SystemClock.uptimeMillis() <= rotationIgnoreHideUntilMs
-                && isEditableInput(getCurrentInputEditorInfo());
+        boolean withinWindow = rotationIgnoreHideUntilMs > 0L
+                && SystemClock.uptimeMillis() <= rotationIgnoreHideUntilMs;
+        EditorInfo info = getCurrentInputEditorInfo();
+        boolean hasConnection = getCurrentInputConnection() != null;
+        int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        String packageName = info != null ? info.packageName : null;
+        return InputVisibilityPolicy.shouldIgnoreHideDuringRotation(
+                withinWindow,
+                info != null,
+                inputType,
+                hasConnection,
+                packageName,
+                lastVisiblePackageName
+        );
     }
 
-    private boolean isEditableInput(EditorInfo info) {
-        return info != null && info.inputType != InputType.TYPE_NULL;
+    private void updateLastVisiblePackage(EditorInfo info) {
+        if (info != null && info.packageName != null && !info.packageName.isEmpty()) {
+            lastVisiblePackageName = info.packageName;
+        }
     }
 
     private void showFloatingButtons() {
@@ -352,6 +401,7 @@ public class CustomKeyboardApp extends InputMethodService {
         reopenAfterConfigChangeUntilMs = 0L;
         lastVisibleFinishUptimeMs = 0L;
         rotationIgnoreHideUntilMs = 0L;
+        lastVisiblePackageName = null;
         if (activeListenerRef != null && activeListenerRef.get() == keyActionListener) {
             activeListenerRef.clear();
             activeListenerRef = null;

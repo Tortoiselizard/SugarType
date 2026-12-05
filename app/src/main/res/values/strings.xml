@@ -16,6 +16,7 @@
     <string name="main_button_backup_desc">Opciones de respaldo de configuración</string>
     <string name="main_button_style">Estilo</string>
     <string name="main_button_edit_on">Edit (ON)</string>
+    <string name="main_button_edit_off">Edit (OFF)</string>
 
     <string name="backup_menu_export">Exportar configuración (.json)</string>
     <string name="backup_menu_import">Importar configuración (.json)</string>

@@ -368,6 +368,42 @@ public class FloatingButtonService extends Service {
                 && service.currentButtonState == StatefulButtonView.State.EDITING;
     }
 
+    /**
+     * Detiene el modo edición y limpia sus vistas (incluida la barra de tamaño)
+     * solo si el servicio está en estado EDITING. Nunca afecta el modo WORKING.
+     */
+    static boolean stopEditingIfActive() {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return false;
+        }
+        boolean isEditing = service.currentButtonState == StatefulButtonView.State.EDITING;
+        if (!EditModeLifecyclePolicy.shouldStopServiceForEditingExit(isEditing)) {
+            return false;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.exitEditingModeAndStop();
+        } else {
+            new Handler(Looper.getMainLooper()).post(service::exitEditingModeAndStop);
+        }
+        return true;
+    }
+
+    private void exitEditingModeAndStop() {
+        boolean isEditing = currentButtonState == StatefulButtonView.State.EDITING;
+        if (!EditModeLifecyclePolicy.shouldStopServiceForEditingExit(isEditing)) {
+            return;
+        }
+        removeAllFloatingViews();
+        buttonsVisible = false;
+        editingOrientation = null;
+        editingLayoutId = null;
+        activeLayerId = null;
+        EstadoPrueba.limpiar();
+        stopSelf();
+    }
+
     private Orientation resolveTargetOrientation() {
         if (currentButtonState == StatefulButtonView.State.EDITING && editingOrientation != null) {
             return editingOrientation;
@@ -1402,6 +1438,15 @@ public class FloatingButtonService extends Service {
             for (FloatingButtonEntry entry : floatingButtons) {
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
             }
+        }
+    }
+
+    @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        super.onTaskRemoved(rootIntent);
+        if (EditModeLifecyclePolicy.shouldStopEditingOnTaskRemoved(
+                currentButtonState == StatefulButtonView.State.EDITING)) {
+            exitEditingModeAndStop();
         }
     }
 

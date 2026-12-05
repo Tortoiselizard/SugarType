@@ -9,6 +9,8 @@ public final class ActionLabelFormatter {
 
     public static final String SUMMARY_NONE = "Sin acción";
     public static final String SUMMARY_DELETED_LAYER = "Capa: (eliminada)";
+    public static final String SUMMARY_HIDE_KEYBOARD = "Ocultar teclado";
+    public static final String LABEL_HIDE_KEYBOARD = "▼";
     private static final int MAX_SHORT_LAYER_NAME_LEN = 5;
     private static final int MAX_HINT_LABEL_LEN = 4;
     private static final int MAX_HINT_LAYER_NAME_LEN = 4;
@@ -75,6 +77,8 @@ public final class ActionLabelFormatter {
                     return formatShortLayerName(target.getName(), fallback);
                 }
                 return formatShortLayerName(value, fallback);
+            case HIDE_KEYBOARD:
+                return LABEL_HIDE_KEYBOARD;
             case NONE:
             default:
                 return fallback;
@@ -130,6 +134,8 @@ public final class ActionLabelFormatter {
                     return formatShortHintLayerName(target.getName());
                 }
                 return formatShortHintLayerName(value);
+            case HIDE_KEYBOARD:
+                return LABEL_HIDE_KEYBOARD;
             case NONE:
             default:
                 return "";
@@ -232,6 +238,8 @@ public final class ActionLabelFormatter {
                     return target != null ? ("Capa: " + target.getName()) : SUMMARY_DELETED_LAYER;
                 }
                 return value.isEmpty() ? SUMMARY_DELETED_LAYER : ("Capa: " + value);
+            case HIDE_KEYBOARD:
+                return SUMMARY_HIDE_KEYBOARD;
             case NONE:
             default:
                 return SUMMARY_NONE;

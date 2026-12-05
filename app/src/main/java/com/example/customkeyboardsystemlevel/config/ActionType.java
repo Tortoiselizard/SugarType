@@ -5,7 +5,8 @@ public enum ActionType {
     TEXT,
     KEY,
     MODIFIER,
-    LAYER_SWITCH;
+    LAYER_SWITCH,
+    HIDE_KEYBOARD;
 
     public static ActionType fromName(String name, ActionType fallback) {
         if (name == null || name.isEmpty()) {

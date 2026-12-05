@@ -4,13 +4,16 @@ import java.util.Objects;
 
 public final class KeyAction {
     private static final KeyAction NONE_INSTANCE = new KeyAction(ActionType.NONE, "");
+    private static final KeyAction HIDE_KEYBOARD_INSTANCE = new KeyAction(ActionType.HIDE_KEYBOARD, "");
 
     private final ActionType type;
     private final String value;
 
     public KeyAction(ActionType type, String value) {
         this.type = type != null ? type : ActionType.NONE;
-        this.value = (this.type == ActionType.NONE || value == null) ? "" : value;
+        this.value = (this.type == ActionType.NONE || this.type == ActionType.HIDE_KEYBOARD || value == null)
+                ? ""
+                : value;
     }
 
     public static KeyAction none() {
@@ -43,6 +46,10 @@ public final class KeyAction {
             return NONE_INSTANCE;
         }
         return new KeyAction(ActionType.LAYER_SWITCH, targetLayerId);
+    }
+
+    public static KeyAction hideKeyboard() {
+        return HIDE_KEYBOARD_INSTANCE;
     }
 
     public ActionType getType() {

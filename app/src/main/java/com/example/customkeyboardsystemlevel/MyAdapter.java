@@ -294,6 +294,12 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 borderColor = ContextCompat.getColor(context, R.color.action_chip_layer_border);
                 borderDp = 1;
                 break;
+            case HIDE_KEYBOARD:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_hide_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_hide_text);
+                borderColor = ContextCompat.getColor(context, R.color.action_chip_hide_border);
+                borderDp = 1;
+                break;
             case NONE:
             default:
                 bgColor = ContextCompat.getColor(context, R.color.action_chip_none_bg);

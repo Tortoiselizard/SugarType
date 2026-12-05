@@ -164,4 +164,17 @@ public class ActionLabelFormatterTest {
         assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(
                 KeyAction.layerSwitch("layer_deleted"), layout));
     }
+
+    @Test
+    public void formatHideKeyboardActionReturnsCompactSymbolAndReadableSummary() {
+        KeyAction hideAction = KeyAction.hideKeyboard();
+        assertEquals(ActionType.HIDE_KEYBOARD, hideAction.getType());
+        assertEquals("", hideAction.getValue());
+        assertEquals(ActionType.HIDE_KEYBOARD, ActionLabelFormatter.effectiveType(hideAction));
+        assertEquals(hideAction, new KeyAction(ActionType.HIDE_KEYBOARD, "ignored"));
+
+        assertEquals("▼", ActionLabelFormatter.formatButtonLabel(hideAction, "5"));
+        assertEquals("▼", ActionLabelFormatter.formatDirectionalHintLabel(hideAction));
+        assertEquals("Ocultar teclado", ActionLabelFormatter.formatListSummary(hideAction));
+    }
 }

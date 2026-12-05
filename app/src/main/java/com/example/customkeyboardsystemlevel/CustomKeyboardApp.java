@@ -477,6 +477,14 @@ public class CustomKeyboardApp extends InputMethodService {
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
         ActionType type = safeAction.getType();
+        if (type == ActionType.HIDE_KEYBOARD) {
+            reopenAfterConfigChangeUntilMs = 0L;
+            rotationIgnoreHideUntilMs = 0L;
+            lastVisibleFinishUptimeMs = 0L;
+            hideFloatingButtons();
+            requestHideSelf(0);
+            return;
+        }
         if (type == ActionType.LAYER_SWITCH) {
             if (activeLayerController.switchToLayer(safeAction.getValue())) {
                 FloatingButtonService.updateActiveLayer(activeLayerController.getActiveLayerId());

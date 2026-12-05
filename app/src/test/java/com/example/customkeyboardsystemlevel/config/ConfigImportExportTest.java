@@ -517,6 +517,44 @@ public class ConfigImportExportTest {
         assertTrue(nullResult.getConfig().isFloatingButtonAnimationEnabled());
     }
 
+    @Test
+    public void roundTripExportAndImportPreservesHideKeyboardAction() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.DOWN, KeyAction.hideKeyboard());
+        baseLayer.setAction("2", GestureType.CLICK, KeyAction.hideKeyboard());
+        baseLayer.setAction("2", GestureType.HOLD, KeyAction.hideKeyboard());
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"HIDE_KEYBOARD\""));
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.hideKeyboard(), reloadedBase.getAction("1", GestureType.DOWN));
+        assertEquals(KeyAction.hideKeyboard(), reloadedBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.hideKeyboard(), reloadedBase.getAction("2", GestureType.HOLD));
+        // Acciones previas en la misma tecla se conservan intactas.
+        assertEquals(KeyAction.text("hola"), reloadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.layerSwitch("symbols"), reloadedBase.getAction("1", GestureType.RIGHT));
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

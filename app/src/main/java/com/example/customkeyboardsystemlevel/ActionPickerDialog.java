@@ -65,12 +65,14 @@ public final class ActionPickerDialog {
     private TextView buttonTypeKey;
     private TextView buttonTypeModifier;
     private TextView buttonTypeLayerSwitch;
+    private TextView buttonTypeHideKeyboard;
 
     private View panelNone;
     private View panelText;
     private View panelKey;
     private View panelModifier;
     private View panelLayerSwitch;
+    private View panelHideKeyboard;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -227,12 +229,14 @@ public final class ActionPickerDialog {
         buttonTypeKey = root.findViewById(R.id.buttonTypeKey);
         buttonTypeModifier = root.findViewById(R.id.buttonTypeModifier);
         buttonTypeLayerSwitch = root.findViewById(R.id.buttonTypeLayerSwitch);
+        buttonTypeHideKeyboard = root.findViewById(R.id.buttonTypeHideKeyboard);
 
         buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
         buttonTypeText.setOnClickListener(v -> selectType(ActionType.TEXT));
         buttonTypeKey.setOnClickListener(v -> selectType(ActionType.KEY));
         buttonTypeModifier.setOnClickListener(v -> selectType(ActionType.MODIFIER));
         buttonTypeLayerSwitch.setOnClickListener(v -> selectType(ActionType.LAYER_SWITCH));
+        buttonTypeHideKeyboard.setOnClickListener(v -> selectType(ActionType.HIDE_KEYBOARD));
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
         panelConfig.setBackground(makeRoundedDrawable(
@@ -247,6 +251,22 @@ public final class ActionPickerDialog {
         panelKey = root.findViewById(R.id.panelKey);
         panelModifier = root.findViewById(R.id.panelModifier);
         panelLayerSwitch = root.findViewById(R.id.panelLayerSwitch);
+        panelHideKeyboard = root.findViewById(R.id.panelHideKeyboard);
+
+        View panelHideHighlight = root.findViewById(R.id.panelHideKeyboardHighlight);
+        panelHideHighlight.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.action_chip_hide_bg),
+                ContextCompat.getColor(context, R.color.action_chip_hide_border),
+                1,
+                10
+        ));
+        View panelHideIcon = root.findViewById(R.id.panelHideKeyboardIcon);
+        panelHideIcon.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.action_chip_hide_border),
+                1,
+                999
+        ));
 
         editTextActionValue = root.findViewById(R.id.editTextActionValue);
         editTextActionValue.setBackground(makeRoundedDrawable(
@@ -332,6 +352,8 @@ public final class ActionPickerDialog {
                 return KeyAction.modifier(draftModifierName);
             case LAYER_SWITCH:
                 return KeyAction.layerSwitch(draftTargetLayerId);
+            case HIDE_KEYBOARD:
+                return KeyAction.hideKeyboard();
             case NONE:
             default:
                 return KeyAction.none();
@@ -344,12 +366,14 @@ public final class ActionPickerDialog {
         styleTypeOption(buttonTypeKey, draftType == ActionType.KEY);
         styleTypeOption(buttonTypeModifier, draftType == ActionType.MODIFIER);
         styleLayerTypeOption(buttonTypeLayerSwitch, draftType == ActionType.LAYER_SWITCH);
+        styleHideKeyboardTypeOption(buttonTypeHideKeyboard, draftType == ActionType.HIDE_KEYBOARD);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
         panelText.setVisibility(draftType == ActionType.TEXT ? View.VISIBLE : View.GONE);
         panelKey.setVisibility(draftType == ActionType.KEY ? View.VISIBLE : View.GONE);
         panelModifier.setVisibility(draftType == ActionType.MODIFIER ? View.VISIBLE : View.GONE);
         panelLayerSwitch.setVisibility(draftType == ActionType.LAYER_SWITCH ? View.VISIBLE : View.GONE);
+        panelHideKeyboard.setVisibility(draftType == ActionType.HIDE_KEYBOARD ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
@@ -369,6 +393,20 @@ public final class ActionPickerDialog {
                     10
             ));
             button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_layer_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void styleHideKeyboardTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_hide_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_hide_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_hide_text));
         } else {
             styleTypeOption(button, false);
         }

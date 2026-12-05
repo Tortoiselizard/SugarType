@@ -17,4 +17,12 @@
         android:gravity="center"
         android:background="?android:attr/selectableItemBackground"
         android:textAllCaps="false" />
+
+    <com.example.customkeyboardsystemlevel.DirectionalHintsOverlayView
+        android:id="@+id/stateful_button_hints"
+        android:layout_width="60dp"
+        android:layout_height="60dp"
+        android:layout_margin="4dp"
+        android:clickable="false"
+        android:focusable="false" />
 </merge>

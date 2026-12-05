@@ -10,6 +10,8 @@ public final class ActionLabelFormatter {
     public static final String SUMMARY_NONE = "Sin acción";
     public static final String SUMMARY_DELETED_LAYER = "Capa: (eliminada)";
     private static final int MAX_SHORT_LAYER_NAME_LEN = 5;
+    private static final int MAX_HINT_LABEL_LEN = 4;
+    private static final int MAX_HINT_LAYER_NAME_LEN = 4;
 
     private ActionLabelFormatter() {
     }
@@ -77,6 +79,106 @@ public final class ActionLabelFormatter {
             default:
                 return fallback;
         }
+    }
+
+    /**
+     * Etiqueta ultracorta para las mini-etiquetas periféricas de gestos direccionales (SUG-59).
+     * Devuelve cadena vacía si no hay acción o si la capa destino fue eliminada.
+     */
+    public static String formatDirectionalHintLabel(KeyAction action) {
+        return formatDirectionalHintLabel(action, null);
+    }
+
+    /**
+     * Etiqueta ultracorta para las mini-etiquetas periféricas resolviendo capas cuando aplica.
+     */
+    public static String formatDirectionalHintLabel(
+            KeyAction action,
+            KeyboardLayoutConfig layout
+    ) {
+        ActionType type = effectiveType(action);
+        if (type == ActionType.NONE) {
+            return "";
+        }
+        String value = action.getValue();
+        switch (type) {
+            case TEXT:
+                if (value == null || value.isEmpty()) {
+                    return "";
+                }
+                if (" ".equals(value)) {
+                    return "␣";
+                }
+                return truncateDirectionalHint(value);
+            case KEY:
+                return formatDirectionalKeyHint(value);
+            case MODIFIER:
+                ModifierKey mod = ModifierKey.findByName(value);
+                if (mod == ModifierKey.SHIFT) {
+                    return "⇧";
+                }
+                if (mod != null) {
+                    return truncateDirectionalHint(mod.getLabel());
+                }
+                return value == null || value.isEmpty() ? "" : truncateDirectionalHint(value);
+            case LAYER_SWITCH:
+                if (layout != null) {
+                    LayerConfig target = layout.findLayerById(value);
+                    if (target == null) {
+                        return "";
+                    }
+                    return formatShortHintLayerName(target.getName());
+                }
+                return formatShortHintLayerName(value);
+            case NONE:
+            default:
+                return "";
+        }
+    }
+
+    private static String formatDirectionalKeyHint(String value) {
+        KeyCatalog.SpecialKey key = KeyCatalog.findByName(value);
+        if (key != null) {
+            switch (key.getCodeName()) {
+                case "KEYCODE_SPACE":
+                    return "␣";
+                case "KEYCODE_DEL":
+                    return "⌫";
+                case "KEYCODE_ENTER":
+                    return "↵";
+                case "KEYCODE_FORWARD_DEL":
+                    return "⌦";
+                case "KEYCODE_TAB":
+                    return "⇥";
+                default:
+                    return truncateDirectionalHint(key.getShortLabel());
+            }
+        }
+        return value == null || value.isEmpty() ? "" : truncateDirectionalHint(value);
+    }
+
+    private static String formatShortHintLayerName(String layerName) {
+        if (layerName == null) {
+            return "";
+        }
+        String trimmed = layerName.trim();
+        if (trimmed.isEmpty()) {
+            return "";
+        }
+        if (trimmed.length() > MAX_HINT_LAYER_NAME_LEN) {
+            return trimmed.substring(0, MAX_HINT_LAYER_NAME_LEN - 1) + ".";
+        }
+        return trimmed;
+    }
+
+    private static String truncateDirectionalHint(String label) {
+        if (label == null || label.isEmpty()) {
+            return "";
+        }
+        if (label.length() > MAX_HINT_LABEL_LEN) {
+            return label.substring(0, MAX_HINT_LABEL_LEN - 1) + "…";
+        }
+        return label;
     }
 
     /**

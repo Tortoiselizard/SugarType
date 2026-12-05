@@ -29,6 +29,9 @@ import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
+import java.util.EnumMap;
+import java.util.Map;
+
 public class StatefulButtonView extends FrameLayout {
 
     public enum State {
@@ -58,6 +61,7 @@ public class StatefulButtonView extends FrameLayout {
     private State currentState;
     private String buttonValue; // Este es el número del ítem, no el texto
     private Button button;
+    private DirectionalHintsOverlayView hintsOverlay;
     private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
     private int sizeDp = ButtonConfig.DEFAULT_SIZE_DP;
     private boolean selectedForEditing = false;
@@ -72,7 +76,9 @@ public class StatefulButtonView extends FrameLayout {
     private static final int EDITING_SELECTED_BORDER_COLOR = 0xFF6750A4;
     private static final float EDITING_SELECTED_BORDER_WIDTH_DP = 3.5f;
     private static final int EDITING_TEXT_COLOR = 0xFF1C1B1F;
+    private static final int EDITING_HINT_TEXT_COLOR = 0xB81C1B1F;
     private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
+    private static final int WORKING_HINT_TEXT_COLOR = 0xD4FFFFFF;
     private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
     private static final int MOD_ACTIVE_BACKGROUND_COLOR = 0x5900ACC1;
     private static final int MOD_ACTIVE_BORDER_COLOR = 0xFF4DD0E1;
@@ -88,6 +94,9 @@ public class StatefulButtonView extends FrameLayout {
     private static final float MIN_TEXT_SIZE_SP = 12f;
     private static final float MAX_TEXT_SIZE_SP = 36f;
     private static final float TEXT_SIZE_RATIO = 0.4f;
+    private static final float HINTS_MIN_TEXT_SIZE_SP = 10.5f;
+    private static final float HINTS_MAX_TEXT_SIZE_SP = 32f;
+    private static final float HINTS_TEXT_SIZE_RATIO = 0.33f;
     private static final float MOD_MIN_TEXT_SIZE_SP = 10f;
     private static final float MOD_MAX_TEXT_SIZE_SP = 18f;
     private static final float MOD_TEXT_SIZE_RATIO = 0.24f;
@@ -117,6 +126,7 @@ public class StatefulButtonView extends FrameLayout {
     private void init(Context context, AttributeSet attrs) {
         LayoutInflater.from(context).inflate(R.layout.stateful_button_layout, this, true);
         button = findViewById(R.id.stateful_button);
+        hintsOverlay = findViewById(R.id.stateful_button_hints);
         button.setStateListAnimator(null);
         button.setBackgroundTintList(null);
 
@@ -239,6 +249,14 @@ public class StatefulButtonView extends FrameLayout {
             lp.height = sizePx;
             button.setLayoutParams(lp);
         }
+        if (hintsOverlay != null) {
+            ViewGroup.LayoutParams hintLp = hintsOverlay.getLayoutParams();
+            if (hintLp != null) {
+                hintLp.width = sizePx;
+                hintLp.height = sizePx;
+                hintsOverlay.setLayoutParams(hintLp);
+            }
+        }
         applyTextSize();
         requestLayout();
     }
@@ -254,6 +272,11 @@ public class StatefulButtonView extends FrameLayout {
             textSizeSp = Math.max(
                     MOD_MIN_TEXT_SIZE_SP,
                     Math.min(MOD_MAX_TEXT_SIZE_SP, Math.round(sizeDp * MOD_TEXT_SIZE_RATIO))
+            );
+        } else if (hintsOverlay != null && hintsOverlay.hasHints()) {
+            textSizeSp = Math.max(
+                    HINTS_MIN_TEXT_SIZE_SP,
+                    Math.min(HINTS_MAX_TEXT_SIZE_SP, Math.round(sizeDp * HINTS_TEXT_SIZE_RATIO))
             );
         } else {
             textSizeSp = Math.max(
@@ -309,6 +332,19 @@ public class StatefulButtonView extends FrameLayout {
                 && activeLayout != null
                 && activeLayout.findLayerById(action.getValue()) != null;
         this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue, activeLayout);
+        if (hintsOverlay != null) {
+            Map<GestureType, String> directionalHints = new EnumMap<>(GestureType.class);
+            if (layer != null) {
+                for (GestureType direction : GestureType.DIRECTIONS) {
+                    KeyAction dirAction = layer.getAction(this.buttonValue, direction);
+                    String hint = ActionLabelFormatter.formatDirectionalHintLabel(dirAction, activeLayout);
+                    if (!hint.isEmpty()) {
+                        directionalHints.put(direction, hint);
+                    }
+                }
+            }
+            hintsOverlay.setHints(directionalHints);
+        }
         applyTextSize();
         updateButtonLabel();
         updateButtonState();
@@ -418,6 +454,15 @@ public class StatefulButtonView extends FrameLayout {
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
             button.setBackground(background);
+        }
+
+        if (hintsOverlay != null) {
+            if (currentState == State.EDITING) {
+                hintsOverlay.setHintStyle(EDITING_HINT_TEXT_COLOR, false, Color.TRANSPARENT);
+            } else {
+                hintsOverlay.setHintStyle(WORKING_HINT_TEXT_COLOR, true, WORKING_TEXT_SHADOW_COLOR);
+            }
+            hintsOverlay.setElevation(button.getElevation() + 1f);
         }
     }
 

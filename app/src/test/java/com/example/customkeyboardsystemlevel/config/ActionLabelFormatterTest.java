@@ -113,4 +113,55 @@ public class ActionLabelFormatterTest {
         }
         assertEquals(KeyCatalog.getAll().size(), seen.size());
     }
+
+    @Test
+    public void formatDirectionalHintLabelProducesCompactLabels() {
+        assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(null));
+        assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.none()));
+        assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(new KeyAction(ActionType.TEXT, "")));
+
+        // Textos cortos y truncado de textos largos
+        assertEquals("é", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.text("é")));
+        assertEquals(",", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.text(",")));
+        assertEquals("␣", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.text(" ")));
+        assertEquals("hola", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.text("hola")));
+        assertEquals("hol…", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.text("holamundo")));
+
+        // Teclas frecuentes compactas y resto del catálogo
+        assertEquals("␣", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_SPACE")));
+        assertEquals("⌫", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_DEL")));
+        assertEquals("↵", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_ENTER")));
+        assertEquals("⌦", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_FORWARD_DEL")));
+        assertEquals("⇥", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_TAB")));
+        assertEquals("Esc", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_ESCAPE")));
+        assertEquals("←", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_DPAD_LEFT")));
+        assertEquals("PgUp", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_PAGE_UP")));
+        assertEquals("Scr…", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.key("KEYCODE_SCROLL_LOCK")));
+
+        // Modificadores (Shift compacto)
+        assertEquals("⇧", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.modifier("SHIFT")));
+        assertEquals("Ctrl", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.modifier("CTRL")));
+        assertEquals("Alt", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.modifier("ALT")));
+        assertEquals("Meta", ActionLabelFormatter.formatDirectionalHintLabel(KeyAction.modifier("META")));
+
+        // Capas existentes y eliminadas
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                java.util.Collections.emptyList(),
+                java.util.Arrays.asList(
+                        new LayerConfig("layer_base", "Base"),
+                        new LayerConfig("layer_symbols", "Símbolos")
+                ),
+                "layer_base"
+        );
+        assertEquals("Base", ActionLabelFormatter.formatDirectionalHintLabel(
+                KeyAction.layerSwitch("layer_base"), layout));
+        assertEquals("Sím.", ActionLabelFormatter.formatDirectionalHintLabel(
+                KeyAction.layerSwitch("layer_symbols"), layout));
+        assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(
+                KeyAction.layerSwitch("layer_deleted"), layout));
+    }
 }

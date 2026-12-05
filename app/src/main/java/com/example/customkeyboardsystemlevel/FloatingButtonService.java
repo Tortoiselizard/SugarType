@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.provider.Settings;
 import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
@@ -96,6 +97,7 @@ public class FloatingButtonService extends Service {
     private String mountedLayerId = null;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private int mountGeneration = 0;
+    private int visibilityTransitionGeneration = 0;
     private Runnable pendingMountRunnable = null;
     private Orientation pendingMountOrientation = null;
     private String pendingMountLayoutId = null;
@@ -230,7 +232,7 @@ public class FloatingButtonService extends Service {
                 // Ignorar valores no numéricos si los hubiera
             }
         }
-        showButtons(newItems);
+        showButtons(newItems, true);
     }
 
     private void updateGestureThresholds() {
@@ -323,6 +325,26 @@ public class FloatingButtonService extends Service {
             flags |= WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL;
         }
         return flags;
+    }
+
+    /**
+     * Punto de extensión para SUG-63: aquí se consultará el interruptor de animaciones
+     * en KeyboardConfig. Por ahora queda encendido por defecto.
+     */
+    protected boolean isButtonAnimationEnabled() {
+        return ButtonAnimationPolicy.DEFAULT_ANIMATIONS_ENABLED;
+    }
+
+    private float resolveSystemAnimatorDurationScale() {
+        try {
+            return Settings.Global.getFloat(
+                    getContentResolver(),
+                    Settings.Global.ANIMATOR_DURATION_SCALE,
+                    1.0f
+            );
+        } catch (Exception e) {
+            return 1.0f;
+        }
     }
 
     private ButtonStyle resolveButtonStyle(KeyboardLayoutConfig activeLayout, String buttonId) {
@@ -498,9 +520,21 @@ public class FloatingButtonService extends Service {
     }
 
     private void showButtons(ArrayList<Integer> items) {
+        showButtons(items, false);
+    }
+
+    private void showButtons(ArrayList<Integer> items, boolean immediateReload) {
         if (currentButtonState != StatefulButtonView.State.EDITING) {
             hideEditSizeBar();
         }
+        boolean wasVisible = buttonsVisible;
+        boolean animateEnter = ButtonAnimationPolicy.shouldAnimateEnter(
+                currentButtonState,
+                isButtonAnimationEnabled(),
+                resolveSystemAnimatorDurationScale(),
+                wasVisible,
+                immediateReload
+        );
         KeyboardConfig config = configRepository.load();
         Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
@@ -525,6 +559,7 @@ public class FloatingButtonService extends Service {
             return;
         }
         if (showAction == OrientationLayoutResolver.ShowAction.REUSE_MOUNTED_VIEWS) {
+            visibilityTransitionGeneration++;
             mountedLayerId = activeLayerId;
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
@@ -534,19 +569,30 @@ public class FloatingButtonService extends Service {
                 entry.view.refreshForLayer(activeLayout, activeLayerId);
                 applyModifierStateToView(entry.view);
                 entry.params.flags = flagsForState(currentButtonState, true);
+                if (animateEnter) {
+                    entry.view.prepareForEnterAnimation();
+                } else {
+                    entry.view.resetAnimationState();
+                }
                 entry.view.setVisibility(View.VISIBLE);
                 if (entry.view.getParent() != null) {
                     windowManager.updateViewLayout(entry.view, entry.params);
+                }
+                if (animateEnter) {
+                    entry.view.animateEnter();
                 }
             }
             buttonsVisible = true;
             return;
         }
-        updateButtons(items);
+        updateButtons(items, animateEnter);
     }
 
     private void hideButtons() {
+        boolean wasVisible = buttonsVisible;
         buttonsVisible = false;
+        visibilityTransitionGeneration++;
+        final int exitGeneration = visibilityTransitionGeneration;
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
@@ -556,12 +602,33 @@ public class FloatingButtonService extends Service {
             stopSelf();
             return;
         }
+        boolean animateExit = ButtonAnimationPolicy.shouldAnimateExit(
+                currentButtonState,
+                isButtonAnimationEnabled(),
+                resolveSystemAnimatorDurationScale(),
+                wasVisible
+        );
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
-            entry.view.setVisibility(View.GONE);
             entry.params.flags = flagsForState(currentButtonState, false);
             if (entry.view.getParent() != null) {
                 windowManager.updateViewLayout(entry.view, entry.params);
+            }
+            if (animateExit) {
+                final StatefulButtonView buttonView = entry.view;
+                buttonView.animateExit(() -> {
+                    if (!ButtonAnimationPolicy.shouldFinalizeExit(
+                            exitGeneration,
+                            visibilityTransitionGeneration,
+                            buttonsVisible)) {
+                        return;
+                    }
+                    buttonView.setVisibility(View.GONE);
+                    buttonView.resetAnimationState();
+                });
+            } else {
+                entry.view.resetAnimationState();
+                entry.view.setVisibility(View.GONE);
             }
         }
     }
@@ -592,9 +659,13 @@ public class FloatingButtonService extends Service {
 
     private void removeAllFloatingViews() {
         mountGeneration++;
+        visibilityTransitionGeneration++;
         cancelPendingMount();
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view != null) {
+                entry.view.resetAnimationState();
+            }
             removeViewSafelyImmediate(entry.view);
         }
         floatingButtons.clear();
@@ -610,6 +681,10 @@ public class FloatingButtonService extends Service {
      * separada al WindowManager.
      */
     private void updateButtons(ArrayList<Integer> items) {
+        updateButtons(items, false);
+    }
+
+    private void updateButtons(ArrayList<Integer> items, boolean animateEnter) {
         boolean hadVisibleViews = buttonsVisible && !floatingButtons.isEmpty();
 
         // PASO 1: Remover todas las vistas flotantes actuales de inmediato.
@@ -621,6 +696,7 @@ public class FloatingButtonService extends Service {
         }
 
         final ArrayList<Integer> itemsToMount = new ArrayList<>(items);
+        final boolean shouldAnimateEnter = animateEnter;
         if (OrientationLayoutResolver.shouldDeferMountAfterRemoval(hadVisibleViews)) {
             KeyboardConfig config = configRepository.load();
             Orientation targetOrientation = resolveTargetOrientation();
@@ -638,16 +714,16 @@ public class FloatingButtonService extends Service {
                 if (expectedGeneration != mountGeneration || !buttonsVisible) {
                     return;
                 }
-                mountButtonsNow(itemsToMount);
+                mountButtonsNow(itemsToMount, shouldAnimateEnter);
             };
             mainHandler.post(pendingMountRunnable);
             return;
         }
 
-        mountButtonsNow(itemsToMount);
+        mountButtonsNow(itemsToMount, shouldAnimateEnter);
     }
 
-    private void mountButtonsNow(ArrayList<Integer> items) {
+    private void mountButtonsNow(ArrayList<Integer> items, boolean animateEnter) {
         KeyboardConfig config = configRepository.load();
         Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
@@ -723,12 +799,22 @@ public class FloatingButtonService extends Service {
             // MODIFICACIÓN: Se añade el itemNumber para guardar la posición.
             setupDragListener(statefulButton, individualParams, itemNumber, viewOrientation, viewLayoutId);
 
+            if (animateEnter) {
+                statefulButton.prepareForEnterAnimation();
+            } else {
+                statefulButton.resetAnimationState();
+            }
+
             // PASO 5: Añadir la vista al WindowManager. Esto crea la ventana flotante.
             windowManager.addView(statefulButton, individualParams);
             viewCreationCount++;
 
             // PASO 6: Rastrear la vista y sus parámetros para poder reutilizarla u ocultarla más tarde.
             floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams, viewOrientation, viewLayoutId));
+
+            if (animateEnter) {
+                statefulButton.animateEnter();
+            }
         }
 
         currentItems = new ArrayList<>(items);

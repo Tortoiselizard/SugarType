@@ -12,7 +12,10 @@ import android.text.style.RelativeSizeSpan;
 import android.util.AttributeSet;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.AccelerateInterpolator;
+import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
 
@@ -60,6 +63,7 @@ public class StatefulButtonView extends FrameLayout {
 
     private State currentState;
     private String buttonValue; // Este es el número del ítem, no el texto
+    private View contentContainer;
     private Button button;
     private DirectionalHintsOverlayView hintsOverlay;
     private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
@@ -125,6 +129,7 @@ public class StatefulButtonView extends FrameLayout {
 
     private void init(Context context, AttributeSet attrs) {
         LayoutInflater.from(context).inflate(R.layout.stateful_button_layout, this, true);
+        contentContainer = findViewById(R.id.stateful_button_content);
         button = findViewById(R.id.stateful_button);
         hintsOverlay = findViewById(R.id.stateful_button_hints);
         button.setStateListAnimator(null);
@@ -387,6 +392,55 @@ public class StatefulButtonView extends FrameLayout {
 
     public String getButtonValue() {
         return this.buttonValue;
+    }
+
+    private View animationTarget() {
+        return contentContainer != null ? contentContainer : this;
+    }
+
+    public void resetAnimationState() {
+        View target = animationTarget();
+        target.animate().cancel();
+        target.animate().setListener(null);
+        target.setAlpha(ButtonAnimationPolicy.ENTER_END_ALPHA);
+        target.setScaleX(ButtonAnimationPolicy.ENTER_END_SCALE);
+        target.setScaleY(ButtonAnimationPolicy.ENTER_END_SCALE);
+    }
+
+    public void prepareForEnterAnimation() {
+        View target = animationTarget();
+        target.animate().cancel();
+        target.animate().setListener(null);
+        target.setAlpha(ButtonAnimationPolicy.ENTER_START_ALPHA);
+        target.setScaleX(ButtonAnimationPolicy.ENTER_START_SCALE);
+        target.setScaleY(ButtonAnimationPolicy.ENTER_START_SCALE);
+    }
+
+    public void animateEnter() {
+        View target = animationTarget();
+        target.animate().cancel();
+        target.animate()
+                .setListener(null)
+                .alpha(ButtonAnimationPolicy.ENTER_END_ALPHA)
+                .scaleX(ButtonAnimationPolicy.ENTER_END_SCALE)
+                .scaleY(ButtonAnimationPolicy.ENTER_END_SCALE)
+                .setDuration(ButtonAnimationPolicy.ENTER_DURATION_MS)
+                .setInterpolator(new DecelerateInterpolator())
+                .start();
+    }
+
+    public void animateExit(Runnable onEnd) {
+        View target = animationTarget();
+        target.animate().cancel();
+        target.animate()
+                .setListener(null)
+                .alpha(ButtonAnimationPolicy.EXIT_END_ALPHA)
+                .scaleX(ButtonAnimationPolicy.EXIT_END_SCALE)
+                .scaleY(ButtonAnimationPolicy.EXIT_END_SCALE)
+                .setDuration(ButtonAnimationPolicy.EXIT_DURATION_MS)
+                .setInterpolator(new AccelerateInterpolator())
+                .withEndAction(onEnd)
+                .start();
     }
 
     private void updateButtonState() {

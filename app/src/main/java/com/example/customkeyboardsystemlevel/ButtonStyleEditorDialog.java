@@ -21,10 +21,12 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.appcompat.widget.SwitchCompat;
 import androidx.core.content.ContextCompat;
 
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
+import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.google.android.material.bottomsheet.BottomSheetBehavior;
 import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
@@ -33,6 +35,10 @@ public final class ButtonStyleEditorDialog {
 
     public interface OnStyleSavedListener {
         void onStyleSaved(ButtonStyle style);
+    }
+
+    public interface OnGeneralStyleSavedListener {
+        void onGeneralStyleSaved(ButtonStyle style, boolean animationEnabled);
     }
 
     public interface OnUseGeneralStyleListener {
@@ -73,7 +79,11 @@ public final class ButtonStyleEditorDialog {
     private final String title;
     private final String subtitle;
     private final String previewLabel;
+    private final boolean showAnimationToggle;
+    @Nullable
     private final OnStyleSavedListener listener;
+    @Nullable
+    private final OnGeneralStyleSavedListener generalListener;
     @Nullable
     private final OnUseGeneralStyleListener useGeneralListener;
 
@@ -82,6 +92,7 @@ public final class ButtonStyleEditorDialog {
     private int draftBorderColor;
     private int draftBorderOpacity;
     private int draftBorderWidthDp;
+    private boolean draftAnimationEnabled;
     private boolean updatingControls = false;
 
     private StatefulButtonView previewButton;
@@ -93,6 +104,8 @@ public final class ButtonStyleEditorDialog {
     private SeekBar seekBarBorderOpacity;
     private TextView textBorderWidthValue;
     private SeekBar seekBarBorderWidth;
+    private View cardAnimationToggle;
+    private SwitchCompat switchButtonAnimation;
 
     private ButtonStyleEditorDialog(
             Context context,
@@ -100,14 +113,20 @@ public final class ButtonStyleEditorDialog {
             String subtitle,
             String previewLabel,
             ButtonStyle initialStyle,
-            OnStyleSavedListener listener,
+            boolean showAnimationToggle,
+            boolean initialAnimationEnabled,
+            @Nullable OnStyleSavedListener listener,
+            @Nullable OnGeneralStyleSavedListener generalListener,
             @Nullable OnUseGeneralStyleListener useGeneralListener
     ) {
         this.context = context;
         this.title = title;
         this.subtitle = subtitle;
         this.previewLabel = previewLabel;
+        this.showAnimationToggle = showAnimationToggle;
+        this.draftAnimationEnabled = initialAnimationEnabled;
         this.listener = listener;
+        this.generalListener = generalListener;
         this.useGeneralListener = useGeneralListener;
         loadDraftFromStyle(initialStyle);
     }
@@ -128,6 +147,27 @@ public final class ButtonStyleEditorDialog {
 
     public static BottomSheetDialog show(
             Context context,
+            ButtonStyle initialStyle,
+            boolean initialAnimationEnabled,
+            OnGeneralStyleSavedListener listener
+    ) {
+        ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
+                context,
+                context.getString(R.string.style_editor_title),
+                context.getString(R.string.style_editor_subtitle),
+                context.getString(R.string.style_editor_preview_sample),
+                initialStyle,
+                true,
+                initialAnimationEnabled,
+                null,
+                listener,
+                null
+        );
+        return editor.createAndShow();
+    }
+
+    public static BottomSheetDialog show(
+            Context context,
             String title,
             String subtitle,
             ButtonStyle initialStyle,
@@ -139,7 +179,10 @@ public final class ButtonStyleEditorDialog {
                 subtitle,
                 context.getString(R.string.style_editor_preview_sample),
                 initialStyle,
+                false,
+                KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 listener,
+                null,
                 null
         );
         return editor.createAndShow();
@@ -168,7 +211,10 @@ public final class ButtonStyleEditorDialog {
                 subtitle,
                 preview,
                 initialStyle,
+                false,
+                KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 saveListener,
+                null,
                 useGeneralListener
         );
         return editor.createAndShow();
@@ -264,6 +310,21 @@ public final class ButtonStyleEditorDialog {
         seekBarBorderOpacity = contentView.findViewById(R.id.seekBarBorderOpacity);
         textBorderWidthValue = contentView.findViewById(R.id.textBorderWidthValue);
         seekBarBorderWidth = contentView.findViewById(R.id.seekBarBorderWidth);
+        cardAnimationToggle = contentView.findViewById(R.id.cardAnimationToggle);
+        switchButtonAnimation = contentView.findViewById(R.id.switchButtonAnimation);
+
+        if (showAnimationToggle) {
+            cardAnimationToggle.setVisibility(View.VISIBLE);
+            switchButtonAnimation.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingControls) {
+                    return;
+                }
+                draftAnimationEnabled = isChecked;
+            });
+            cardAnimationToggle.setOnClickListener(v -> switchButtonAnimation.toggle());
+        } else {
+            cardAnimationToggle.setVisibility(View.GONE);
+        }
 
         MaterialButton resetButton = contentView.findViewById(R.id.buttonResetStyle);
         MaterialButton cancelButton = contentView.findViewById(R.id.buttonCancelStyle);
@@ -312,6 +373,7 @@ public final class ButtonStyleEditorDialog {
         } else {
             resetButton.setOnClickListener(v -> {
                 loadDraftFromStyle(ButtonStyle.defaultTranslucent());
+                draftAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
                 renderAll();
             });
         }
@@ -319,8 +381,11 @@ public final class ButtonStyleEditorDialog {
         cancelButton.setOnClickListener(v -> dialog.dismiss());
 
         saveButton.setOnClickListener(v -> {
-            if (listener != null) {
-                listener.onStyleSaved(buildDraftStyle());
+            ButtonStyle draftStyle = buildDraftStyle();
+            if (generalListener != null) {
+                generalListener.onGeneralStyleSaved(draftStyle, draftAnimationEnabled);
+            } else if (listener != null) {
+                listener.onStyleSaved(draftStyle);
             }
             dialog.dismiss();
         });
@@ -357,6 +422,9 @@ public final class ButtonStyleEditorDialog {
             seekBarBgOpacity.setProgress(opacityToPercent(draftBgOpacity));
             seekBarBorderOpacity.setProgress(opacityToPercent(draftBorderOpacity));
             seekBarBorderWidth.setProgress(draftBorderWidthDp);
+            if (showAnimationToggle && switchButtonAnimation != null) {
+                switchButtonAnimation.setChecked(draftAnimationEnabled);
+            }
         } finally {
             updatingControls = false;
         }

@@ -320,4 +320,38 @@ public class KeyboardConfigRepositoryTest {
         assertEquals(50, storage.getLegacyButtonX(1, -1));
         assertEquals(100, storage.getLegacyButtonY(1, -1));
     }
+
+    @Test
+    public void roundTripSaveAndLoadPreservesFloatingButtonAnimationPreference() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig initial = repository.load();
+        assertTrue(initial.isFloatingButtonAnimationEnabled());
+
+        initial.setFloatingButtonAnimationEnabled(false);
+        repository.save(initial);
+
+        KeyboardConfig reloadedDisabled = repository.load();
+        assertFalse(reloadedDisabled.isFloatingButtonAnimationEnabled());
+        assertEquals(initial, reloadedDisabled);
+
+        reloadedDisabled.setFloatingButtonAnimationEnabled(true);
+        repository.save(reloadedDisabled);
+
+        KeyboardConfig reloadedEnabled = repository.load();
+        assertTrue(reloadedEnabled.isFloatingButtonAnimationEnabled());
+        assertEquals(reloadedDisabled, reloadedEnabled);
+
+        // Simular un JSON guardado antes de SUG-63 (sin la clave floatingButtonAnimationEnabled).
+        String legacySavedJson = storage.getConfigJson()
+                .replace("\"floatingButtonAnimationEnabled\":true,", "")
+                .replace(",\"floatingButtonAnimationEnabled\":true", "");
+        assertFalse(legacySavedJson.contains("floatingButtonAnimationEnabled"));
+        storage.saveConfigJson(legacySavedJson);
+
+        KeyboardConfig reloadedLegacy = repository.load();
+        assertTrue(reloadedLegacy.isFloatingButtonAnimationEnabled());
+        assertEquals(reloadedEnabled.getLayouts(), reloadedLegacy.getLayouts());
+    }
 }

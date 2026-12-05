@@ -385,16 +385,22 @@ public class MainActivity extends AppCompatActivity {
         ButtonStyle currentStyle = activeLayout != null
                 ? activeLayout.getDefaultStyle()
                 : ButtonStyle.defaultTranslucent();
-        ButtonStyleEditorDialog.show(this, currentStyle, this::saveGeneralStyle);
+        ButtonStyleEditorDialog.show(
+                this,
+                currentStyle,
+                config.isFloatingButtonAnimationEnabled(),
+                this::saveGeneralStyle
+        );
     }
 
-    private void saveGeneralStyle(ButtonStyle newStyle) {
+    private void saveGeneralStyle(ButtonStyle newStyle, boolean animationEnabled) {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
             return;
         }
         activeLayout.setDefaultStyle(newStyle);
+        config.setFloatingButtonAnimationEnabled(animationEnabled);
         configRepository.save(config);
         adapter.notifyDataSetChanged();
         LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));

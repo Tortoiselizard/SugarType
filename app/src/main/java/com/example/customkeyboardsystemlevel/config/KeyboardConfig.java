@@ -9,15 +9,26 @@ import java.util.Objects;
 
 public final class KeyboardConfig {
     public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final boolean DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED = true;
 
     private final int schemaVersion;
     private final List<KeyboardLayoutConfig> layouts;
     private final Map<Orientation, String> activeLayoutIds;
+    private boolean floatingButtonAnimationEnabled;
 
     public KeyboardConfig(
             int schemaVersion,
             List<KeyboardLayoutConfig> layouts,
             Map<Orientation, String> activeLayoutIds
+    ) {
+        this(schemaVersion, layouts, activeLayoutIds, DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED);
+    }
+
+    public KeyboardConfig(
+            int schemaVersion,
+            List<KeyboardLayoutConfig> layouts,
+            Map<Orientation, String> activeLayoutIds,
+            boolean floatingButtonAnimationEnabled
     ) {
         this.schemaVersion = schemaVersion > 0 ? schemaVersion : CURRENT_SCHEMA_VERSION;
         this.layouts = new ArrayList<>();
@@ -36,10 +47,19 @@ public final class KeyboardConfig {
                 }
             }
         }
+        this.floatingButtonAnimationEnabled = floatingButtonAnimationEnabled;
     }
 
     public int getSchemaVersion() {
         return schemaVersion;
+    }
+
+    public boolean isFloatingButtonAnimationEnabled() {
+        return floatingButtonAnimationEnabled;
+    }
+
+    public void setFloatingButtonAnimationEnabled(boolean floatingButtonAnimationEnabled) {
+        this.floatingButtonAnimationEnabled = floatingButtonAnimationEnabled;
     }
 
     public List<KeyboardLayoutConfig> getLayouts() {
@@ -153,7 +173,12 @@ public final class KeyboardConfig {
     }
 
     public KeyboardConfig copy() {
-        return new KeyboardConfig(schemaVersion, layouts, activeLayoutIds);
+        return new KeyboardConfig(
+                schemaVersion,
+                layouts,
+                activeLayoutIds,
+                floatingButtonAnimationEnabled
+        );
     }
 
     @Override
@@ -166,12 +191,13 @@ public final class KeyboardConfig {
         }
         KeyboardConfig that = (KeyboardConfig) o;
         return schemaVersion == that.schemaVersion
+                && floatingButtonAnimationEnabled == that.floatingButtonAnimationEnabled
                 && Objects.equals(layouts, that.layouts)
                 && Objects.equals(activeLayoutIds, that.activeLayoutIds);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(schemaVersion, layouts, activeLayoutIds);
+        return Objects.hash(schemaVersion, floatingButtonAnimationEnabled, layouts, activeLayoutIds);
     }
 }

@@ -153,6 +153,14 @@ public final class ConfigImportExport {
             return ImportResult.error(ErrorCode.UNSUPPORTED_SCHEMA_VERSION, MSG_UNSUPPORTED_VERSION);
         }
 
+        if (!isValidOptionalBoolean(root, KeyboardConfigSerializer.KEY_FLOATING_BUTTON_ANIMATION_ENABLED)) {
+            return ImportResult.error(ErrorCode.INVALID_STRUCTURE, MSG_INVALID_STRUCTURE);
+        }
+        boolean floatingButtonAnimationEnabled = root.optBoolean(
+                KeyboardConfigSerializer.KEY_FLOATING_BUTTON_ANIMATION_ENABLED,
+                KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED
+        );
+
         Object rawLayouts = root.opt(KeyboardConfigSerializer.KEY_LAYOUTS);
         if (!(rawLayouts instanceof JSONArray)) {
             return ImportResult.error(ErrorCode.NO_VALID_LAYOUTS, MSG_NO_VALID_LAYOUTS);
@@ -207,7 +215,13 @@ public final class ConfigImportExport {
             }
         }
 
-        KeyboardConfig normalized = normalizeConfig(schemaVersion, layouts, seenLayoutIds, rawActiveIds);
+        KeyboardConfig normalized = normalizeConfig(
+                schemaVersion,
+                layouts,
+                seenLayoutIds,
+                rawActiveIds,
+                floatingButtonAnimationEnabled
+        );
         return ImportResult.ok(normalized);
     }
 
@@ -351,7 +365,8 @@ public final class ConfigImportExport {
             int schemaVersion,
             List<KeyboardLayoutConfig> layouts,
             Set<String> seenLayoutIds,
-            Map<Orientation, String> rawActiveIds
+            Map<Orientation, String> rawActiveIds,
+            boolean floatingButtonAnimationEnabled
     ) {
         LegacyConfigMigrator migrator = new LegacyConfigMigrator();
         KeyboardConfig defaults = null;
@@ -384,7 +399,12 @@ public final class ConfigImportExport {
             }
         }
 
-        return new KeyboardConfig(schemaVersion, layouts, normalizedActiveIds);
+        return new KeyboardConfig(
+                schemaVersion,
+                layouts,
+                normalizedActiveIds,
+                floatingButtonAnimationEnabled
+        );
     }
 
     private static boolean hasLayoutForOrientation(
@@ -467,5 +487,12 @@ public final class ConfigImportExport {
             return true;
         }
         return obj.opt(key) instanceof Integer;
+    }
+
+    private static boolean isValidOptionalBoolean(JSONObject obj, String key) {
+        if (!obj.has(key) || obj.isNull(key)) {
+            return true;
+        }
+        return obj.opt(key) instanceof Boolean;
     }
 }

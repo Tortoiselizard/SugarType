@@ -394,6 +394,129 @@ public class ConfigImportExportTest {
         assertFalse(okResult.toString().contains("hola"));
     }
 
+    @Test
+    public void legacyJsonWithoutAnimationFieldDefaultsToTrueWithoutAlteringLayoutsOrButtons() {
+        String legacyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"activeLayoutIds\": {\"PORTRAIT\": \"p_legacy\", \"LANDSCAPE\": \"l_legacy\"},"
+                + "\"layouts\": ["
+                + "  {"
+                + "    \"id\": \"p_legacy\","
+                + "    \"name\": \"Vertical Vieja\","
+                + "    \"orientation\": \"PORTRAIT\","
+                + "    \"baseLayerId\": \"base\","
+                + "    \"buttons\": [{\"id\": \"1\", \"x\": 25, \"y\": 110, \"widthDp\": 64, \"heightDp\": 64}],"
+                + "    \"layers\": [{\"id\": \"base\", \"name\": \"Base\", \"buttonActions\": {\"1\": {\"CLICK\": {\"type\": \"TEXT\", \"value\": \"ok\"}}}}]"
+                + "  },"
+                + "  {"
+                + "    \"id\": \"l_legacy\","
+                + "    \"name\": \"Horizontal Vieja\","
+                + "    \"orientation\": \"LANDSCAPE\","
+                + "    \"baseLayerId\": \"base\","
+                + "    \"buttons\": [{\"id\": \"1\", \"x\": 10, \"y\": 40}],"
+                + "    \"layers\": [{\"id\": \"base\", \"name\": \"Base\"}]"
+                + "  }"
+                + "]}";
+
+        KeyboardConfig fromSerializer = KeyboardConfigSerializer.fromJson(legacyJson);
+        assertTrue(fromSerializer.isFloatingButtonAnimationEnabled());
+        assertEquals(2, fromSerializer.getLayouts().size());
+        assertEquals(KeyAction.text("ok"),
+                fromSerializer.getActiveLayout(Orientation.PORTRAIT)
+                        .getBaseLayer().getAction("1", GestureType.CLICK));
+
+        ConfigImportExport.ImportResult importResult = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(importResult.isSuccess());
+        KeyboardConfig imported = importResult.getConfig();
+        assertNotNull(imported);
+        assertTrue(imported.isFloatingButtonAnimationEnabled());
+        assertEquals(2, imported.getLayouts().size());
+        ButtonConfig btn1 = imported.getActiveLayout(Orientation.PORTRAIT).findButtonById("1");
+        assertNotNull(btn1);
+        assertEquals(25, btn1.getX());
+        assertEquals(110, btn1.getY());
+        assertEquals(64, btn1.getWidthDp());
+        assertEquals(KeyAction.text("ok"),
+                imported.getActiveLayout(Orientation.PORTRAIT)
+                        .getBaseLayer().getAction("1", GestureType.CLICK));
+    }
+
+    @Test
+    public void roundTripExportAndImportPreservesFloatingButtonAnimationFlag() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+
+        // 1. Guardar y exportar con animación apagada (false)
+        KeyboardConfig disabledConfig = buildRichConfig();
+        disabledConfig.setFloatingButtonAnimationEnabled(false);
+        sourceRepo.save(disabledConfig);
+
+        String exportedDisabled = sourceRepo.exportConfigJson();
+        assertTrue(exportedDisabled.contains("\"floatingButtonAnimationEnabled\": false"));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult disabledResult = targetRepo.importConfigJson(exportedDisabled);
+        assertTrue(disabledResult.isSuccess());
+        assertFalse(disabledResult.getConfig().isFloatingButtonAnimationEnabled());
+        assertFalse(targetRepo.load().isFloatingButtonAnimationEnabled());
+        assertEquals(disabledConfig, targetRepo.load());
+
+        // 2. Guardar y exportar con animación encendida (true)
+        KeyboardConfig enabledConfig = buildRichConfig();
+        enabledConfig.setFloatingButtonAnimationEnabled(true);
+        sourceRepo.save(enabledConfig);
+
+        String exportedEnabled = sourceRepo.exportConfigJson();
+        assertTrue(exportedEnabled.contains("\"floatingButtonAnimationEnabled\": true"));
+
+        ConfigImportExport.ImportResult enabledResult = targetRepo.importConfigJson(exportedEnabled);
+        assertTrue(enabledResult.isSuccess());
+        assertTrue(enabledResult.getConfig().isFloatingButtonAnimationEnabled());
+        assertTrue(targetRepo.load().isFloatingButtonAnimationEnabled());
+        assertEquals(enabledConfig, targetRepo.load());
+    }
+
+    @Test
+    public void rejectsInvalidFloatingButtonAnimationFieldTypeWithoutLeakingOrAlteringConfig() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+        KeyboardConfig existing = buildRichConfig();
+        existing.setFloatingButtonAnimationEnabled(false);
+        repo.save(existing);
+        String savedJsonBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+
+        String secret = "SECRETO_ANIM_991122";
+        String baseLayouts = "\"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]}]";
+
+        String withString = "{\"schemaVersion\": 1, \"floatingButtonAnimationEnabled\": \"" + secret + "\", " + baseLayouts + "}";
+        String withNumber = "{\"schemaVersion\": 1, \"floatingButtonAnimationEnabled\": 1, " + baseLayouts + "}";
+        String withObject = "{\"schemaVersion\": 1, \"floatingButtonAnimationEnabled\": {}, " + baseLayouts + "}";
+        String withArray = "{\"schemaVersion\": 1, \"floatingButtonAnimationEnabled\": [true], " + baseLayouts + "}";
+
+        for (String badInput : new String[]{withString, withNumber, withObject, withArray}) {
+            ConfigImportExport.ImportResult result = repo.importConfigJson(badInput);
+            assertFalse(result.isSuccess());
+            assertEquals(ConfigImportExport.ErrorCode.INVALID_STRUCTURE, result.getErrorCode());
+            assertNotNull(result.getErrorMessage());
+            assertFalse(result.getErrorMessage().contains(secret));
+            assertFalse(result.toString().contains(secret));
+            assertNull(result.getConfig());
+        }
+
+        // La configuración guardada permanece intacta.
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedJsonBefore, storage.getConfigJson());
+        assertEquals(existing, repo.load());
+
+        // Si el campo es null explícito, se trata como ausente y toma el valor por defecto true.
+        String withNull = "{\"schemaVersion\": 1, \"floatingButtonAnimationEnabled\": null, " + baseLayouts + "}";
+        ConfigImportExport.ImportResult nullResult = ConfigImportExport.parseAndValidate(withNull);
+        assertTrue(nullResult.isSuccess());
+        assertTrue(nullResult.getConfig().isFloatingButtonAnimationEnabled());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

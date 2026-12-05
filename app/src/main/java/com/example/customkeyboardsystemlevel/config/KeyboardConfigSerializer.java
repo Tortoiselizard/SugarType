@@ -12,6 +12,7 @@ import java.util.Map;
 
 public final class KeyboardConfigSerializer {
     static final String KEY_SCHEMA_VERSION = "schemaVersion";
+    static final String KEY_FLOATING_BUTTON_ANIMATION_ENABLED = "floatingButtonAnimationEnabled";
     static final String KEY_ACTIVE_LAYOUT_IDS = "activeLayoutIds";
     static final String KEY_LAYOUTS = "layouts";
 
@@ -69,6 +70,7 @@ public final class KeyboardConfigSerializer {
     private static JSONObject toRootJsonObject(KeyboardConfig config) throws JSONException {
         JSONObject root = new JSONObject();
         root.put(KEY_SCHEMA_VERSION, config.getSchemaVersion());
+        root.put(KEY_FLOATING_BUTTON_ANIMATION_ENABLED, config.isFloatingButtonAnimationEnabled());
 
         JSONObject activeIdsObj = new JSONObject();
         for (Map.Entry<Orientation, String> entry : config.getActiveLayoutIds().entrySet()) {
@@ -92,6 +94,10 @@ public final class KeyboardConfigSerializer {
         try {
             JSONObject root = new JSONObject(json);
             int schemaVersion = root.optInt(KEY_SCHEMA_VERSION, KeyboardConfig.CURRENT_SCHEMA_VERSION);
+            boolean floatingButtonAnimationEnabled = root.optBoolean(
+                    KEY_FLOATING_BUTTON_ANIMATION_ENABLED,
+                    KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED
+            );
 
             Map<Orientation, String> activeLayoutIds = new EnumMap<>(Orientation.class);
             JSONObject activeIdsObj = root.optJSONObject(KEY_ACTIVE_LAYOUT_IDS);
@@ -118,7 +124,12 @@ public final class KeyboardConfigSerializer {
                 }
             }
 
-            return new KeyboardConfig(schemaVersion, layouts, activeLayoutIds);
+            return new KeyboardConfig(
+                    schemaVersion,
+                    layouts,
+                    activeLayoutIds,
+                    floatingButtonAnimationEnabled
+            );
         } catch (JSONException e) {
             throw new IllegalArgumentException("Failed to parse keyboard configuration JSON", e);
         }

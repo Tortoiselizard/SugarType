@@ -104,6 +104,7 @@ public class FloatingButtonService extends Service {
     private ArrayList<Integer> pendingMountItems = null;
     private String activeLayerId = null;
     private KeyboardConfigRepository configRepository;
+    private boolean floatingButtonAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -147,6 +148,7 @@ public class FloatingButtonService extends Service {
         
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         configRepository = new KeyboardConfigRepository(this);
+        syncAnimationPreference(configRepository.load());
         currentDeviceOrientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
         updateGestureThresholds();
 
@@ -327,12 +329,14 @@ public class FloatingButtonService extends Service {
         return flags;
     }
 
-    /**
-     * Punto de extensión para SUG-63: aquí se consultará el interruptor de animaciones
-     * en KeyboardConfig. Por ahora queda encendido por defecto.
-     */
+    private void syncAnimationPreference(KeyboardConfig config) {
+        this.floatingButtonAnimationEnabled = config != null
+                ? config.isFloatingButtonAnimationEnabled()
+                : KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
+    }
+
     protected boolean isButtonAnimationEnabled() {
-        return ButtonAnimationPolicy.DEFAULT_ANIMATIONS_ENABLED;
+        return floatingButtonAnimationEnabled;
     }
 
     private float resolveSystemAnimatorDurationScale() {
@@ -528,6 +532,8 @@ public class FloatingButtonService extends Service {
             hideEditSizeBar();
         }
         boolean wasVisible = buttonsVisible;
+        KeyboardConfig config = configRepository.load();
+        syncAnimationPreference(config);
         boolean animateEnter = ButtonAnimationPolicy.shouldAnimateEnter(
                 currentButtonState,
                 isButtonAnimationEnabled(),
@@ -535,7 +541,6 @@ public class FloatingButtonService extends Service {
                 wasVisible,
                 immediateReload
         );
-        KeyboardConfig config = configRepository.load();
         Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         Orientation resolvedTargetOrientation = activeLayout != null ? activeLayout.getOrientation() : targetOrientation;
@@ -725,6 +730,7 @@ public class FloatingButtonService extends Service {
 
     private void mountButtonsNow(ArrayList<Integer> items, boolean animateEnter) {
         KeyboardConfig config = configRepository.load();
+        syncAnimationPreference(config);
         Orientation targetOrientation = resolveTargetOrientation();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
         mountedOrientation = activeLayout != null ? activeLayout.getOrientation() : targetOrientation;
@@ -1447,6 +1453,9 @@ public class FloatingButtonService extends Service {
             if (!MainActivity.ACTION_CONFIG_IMPORTED.equals(intent.getAction())) {
                 return;
             }
+            if (configRepository != null) {
+                syncAnimationPreference(configRepository.load());
+            }
             currentModifierStates.clear();
             hideEditSizeBar();
             boolean wasVisible = buttonsVisible;
@@ -1516,13 +1525,17 @@ public class FloatingButtonService extends Service {
             if (!MainActivity.ACTION_STYLE_UPDATE.equals(intent.getAction())) {
                 return;
             }
+            KeyboardConfig config = configRepository.load();
+            syncAnimationPreference(config);
             if (floatingButtons.isEmpty()) {
                 return;
             }
-            KeyboardConfig config = configRepository.load();
             KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
             for (FloatingButtonEntry entry : floatingButtons) {
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, entry.view.getButtonValue()));
+                if (!floatingButtonAnimationEnabled && buttonsVisible) {
+                    entry.view.resetAnimationState();
+                }
             }
         }
     }

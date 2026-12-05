@@ -42,6 +42,8 @@
     <string name="style_editor_preview_sample">A</string>
     <string name="style_editor_section_background">Fondo</string>
     <string name="style_editor_section_border">Borde</string>
+    <string name="style_editor_animation_title">Animación al aparecer y desaparecer</string>
+    <string name="style_editor_animation_subtitle">Fade y zoom suave al abrir o cerrar el teclado</string>
     <string name="style_editor_bg_opacity">Opacidad del fondo</string>
     <string name="style_editor_border_opacity">Opacidad del borde</string>
     <string name="style_editor_border_width">Grosor del borde</string>

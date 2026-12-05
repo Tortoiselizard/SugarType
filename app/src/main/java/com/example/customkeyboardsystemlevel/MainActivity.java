@@ -269,15 +269,14 @@ public class MainActivity extends AppCompatActivity {
         Intent serviceIntent = new Intent(this, FloatingButtonService.class);
         
         if (isFloatingButtonServiceActive) {
-            // DETENER EL SERVICIO (Toggle OFF)
-            stopService(serviceIntent);
-            isFloatingButtonServiceActive = false;
+            // DETENER EL MODO EDICIÓN (Toggle OFF) sin afectar nunca el modo WORKING
+            FloatingButtonService.stopEditingIfActive();
+            syncEditButtonState(false);
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (imm != null && binding != null) {
                 imm.hideSoftInputFromWindow(binding.getRoot().getWindowToken(), 0);
             }
             Toast.makeText(this, "Floating Button Service Stopped", Toast.LENGTH_SHORT).show();
-            binding.buttonEditItem.setText("Edit (OFF)");
 
         } else {
             // 1. Verificar el permiso de superposición (draw over other apps)
@@ -306,9 +305,8 @@ public class MainActivity extends AppCompatActivity {
             
             // 3. Iniciar el servicio
             startService(serviceIntent);
-            isFloatingButtonServiceActive = true;
+            syncEditButtonState(true);
             Toast.makeText(this, "Floating Button Service Started", Toast.LENGTH_SHORT).show();
-            binding.buttonEditItem.setText("Edit (ON)");
         }
     }
 
@@ -1106,6 +1104,38 @@ public class MainActivity extends AppCompatActivity {
             }
         } else {
             super.onActivityResult(requestCode, resultCode, data);
+        }
+    }
+
+    private void syncEditButtonState(boolean active) {
+        isFloatingButtonServiceActive = active;
+        if (binding != null) {
+            binding.buttonEditItem.setText(
+                    active ? R.string.main_button_edit_on : R.string.main_button_edit_off
+            );
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        syncEditButtonState(
+                EditModeLifecyclePolicy.shouldSyncEditButtonActive(
+                        FloatingButtonService.isEditingActive()
+                )
+        );
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        boolean editingActive = isFloatingButtonServiceActive || FloatingButtonService.isEditingActive();
+        if (EditModeLifecyclePolicy.shouldStopEditingOnActivityStop(
+                isChangingConfigurations(),
+                editingActive
+        )) {
+            FloatingButtonService.stopEditingIfActive();
+            syncEditButtonState(false);
         }
     }
 

@@ -107,6 +107,9 @@ public class FloatingButtonService extends Service {
     private KeyboardConfigRepository configRepository;
     private boolean floatingButtonAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
     private boolean hapticFeedbackEnabled = ButtonHapticPolicy.DEFAULT_HAPTIC_FEEDBACK_ENABLED;
+    private int keyRepeatSession = 0;
+    private Runnable keyRepeatRunnable = null;
+    private boolean keyRepeatStarted = false;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -180,6 +183,7 @@ public class FloatingButtonService extends Service {
     @Override
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        cancelKeyRepeat();
         updateGestureThresholds();
 
         Orientation previousOrientation = currentDeviceOrientation;
@@ -460,6 +464,7 @@ public class FloatingButtonService extends Service {
     }
 
     private void applyActiveLayer(String layerId) {
+        cancelKeyRepeat();
         this.activeLayerId = layerId;
         this.mountedLayerId = layerId;
         if (floatingButtons.isEmpty() || configRepository == null) {
@@ -600,6 +605,7 @@ public class FloatingButtonService extends Service {
         buttonsVisible = false;
         visibilityTransitionGeneration++;
         final int exitGeneration = visibilityTransitionGeneration;
+        cancelKeyRepeat();
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
@@ -667,6 +673,7 @@ public class FloatingButtonService extends Service {
     private void removeAllFloatingViews() {
         mountGeneration++;
         visibilityTransitionGeneration++;
+        cancelKeyRepeat();
         cancelPendingMount();
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
@@ -849,11 +856,13 @@ public class FloatingButtonService extends Service {
             private int touchGeneration = -1;
             private boolean dragCancelledByRotation = false;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
+            private boolean repeatEligibleOnDown = false;
             private static final int MAX_CLICK_DURATION = 200;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (!buttonsVisible) {
+                    cancelKeyRepeat();
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
@@ -873,6 +882,16 @@ public class FloatingButtonService extends Service {
                         touchGeneration = mountGeneration;
                         dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
+                        repeatEligibleOnDown = false;
+                        if (state == StatefulButtonView.State.WORKING
+                                && viewToDrag instanceof StatefulButtonView) {
+                            repeatEligibleOnDown = startKeyRepeatIfEligible(
+                                    (StatefulButtonView) viewToDrag,
+                                    touchGeneration
+                            );
+                        } else {
+                            cancelKeyRepeat();
+                        }
                         if (ButtonHapticPolicy.shouldTriggerKeyTap(
                                 state,
                                 buttonsVisible,
@@ -918,6 +937,7 @@ public class FloatingButtonService extends Service {
                             if (Math.abs(event.getRawX() - initialTouchX) > touchSlopPx || 
                                 Math.abs(event.getRawY() - initialTouchY) > touchSlopPx) {
                                 isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
+                                cancelKeyRepeat();
                                 EstadoPrueba.mueve(calculateSwipeDirection(event.getRawX() - initialTouchX, event.getRawY() - initialTouchY).name()); // señal de pruebas (SUG-37)
                             }
                             // No se actualiza la posición de la vista en modo WORKING para impedir el arrastre.
@@ -931,13 +951,29 @@ public class FloatingButtonService extends Service {
                         // Lógica de "click" vs "drag/swipe"
 
                         if (state == StatefulButtonView.State.WORKING) {
-                            // --- Lógica para WORKING: Click vs Hold vs Swipe ---
+                            // --- Lógica para WORKING: Click vs Hold vs Swipe vs Repetición ---
+                            final boolean wasRepeatStarted = keyRepeatStarted;
+                            final boolean wasRepeatEligible = repeatEligibleOnDown;
+                            repeatEligibleOnDown = false;
+                            cancelKeyRepeat();
+
+                            if (wasRepeatStarted) {
+                                EstadoPrueba.suelta("repetir");
+                                return true;
+                            }
+
                             long pressDuration = endTime - startTime;
                             
-                            // 1. Detección de Click (Toque simple)
-                            if (pressDuration < MAX_CLICK_DURATION && 
-                                Math.abs(deltaX) < touchSlopPx && 
-                                Math.abs(deltaY) < touchSlopPx) {
+                            // 1. Detección de Click (Toque simple, o suelta antes de iniciar repetición en botón repetible)
+                            boolean withinTouchSlop = Math.abs(deltaX) < touchSlopPx
+                                    && Math.abs(deltaY) < touchSlopPx;
+                            if (withinTouchSlop && !isMoving
+                                    && (pressDuration < MAX_CLICK_DURATION || wasRepeatEligible)
+                                    && KeyRepeatPolicy.shouldTriggerTapOnRelease(
+                                            true,
+                                            buttonsVisible,
+                                            wasRepeatStarted
+                                    )) {
                                 
                                 // Si es un click, llamamos a la acción de la CustomView.
                                 EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
@@ -1029,6 +1065,8 @@ public class FloatingButtonService extends Service {
                         return false; 
                     case MotionEvent.ACTION_CANCEL:
                         // El sistema canceló el toque: solo se deja de estar presionada (señal de pruebas, SUG-37).
+                        cancelKeyRepeat();
+                        repeatEligibleOnDown = false;
                         isMoving = false;
                         dragCancelledByRotation = false;
                         EstadoPrueba.cancela();
@@ -1037,6 +1075,51 @@ public class FloatingButtonService extends Service {
                 return false;
             }
         });
+    }
+
+    private boolean startKeyRepeatIfEligible(
+            final StatefulButtonView buttonView,
+            final int expectedGeneration
+    ) {
+        cancelKeyRepeat();
+        if (buttonView == null
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || !buttonsVisible) {
+            return false;
+        }
+        final String buttonValue = buttonView.getButtonValue();
+        if (!CustomKeyboardApp.canRepeatPrimary(buttonValue)) {
+            return false;
+        }
+        final int session = ++keyRepeatSession;
+        keyRepeatStarted = false;
+        keyRepeatRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (session != keyRepeatSession
+                        || expectedGeneration != mountGeneration
+                        || !buttonsVisible
+                        || currentButtonState != StatefulButtonView.State.WORKING
+                        || !CustomKeyboardApp.canRepeatPrimary(buttonValue)) {
+                    cancelKeyRepeat();
+                    return;
+                }
+                keyRepeatStarted = true;
+                buttonView.performClickAction();
+                mainHandler.postDelayed(this, KeyRepeatPolicy.REPEAT_INTERVAL_MS);
+            }
+        };
+        mainHandler.postDelayed(keyRepeatRunnable, KeyRepeatPolicy.INITIAL_DELAY_MS);
+        return true;
+    }
+
+    private void cancelKeyRepeat() {
+        keyRepeatSession++;
+        keyRepeatStarted = false;
+        if (keyRepeatRunnable != null) {
+            mainHandler.removeCallbacks(keyRepeatRunnable);
+            keyRepeatRunnable = null;
+        }
     }
 
     private void saveButtonPosition(
@@ -1562,6 +1645,7 @@ public class FloatingButtonService extends Service {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        cancelKeyRepeat();
         if (activeInstanceRef != null && activeInstanceRef.get() == this) {
             activeInstanceRef.clear();
             activeInstanceRef = null;

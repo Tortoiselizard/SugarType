@@ -29,6 +29,9 @@
     <color name="action_chip_hide_bg">#E8F5E9</color>
     <color name="action_chip_hide_text">#1B5E20</color>
     <color name="action_chip_hide_border">#43A047</color>
+    <color name="action_chip_repeat_bg">#FCE4EC</color>
+    <color name="action_chip_repeat_text">#AD1457</color>
+    <color name="action_chip_repeat_border">#EC407A</color>
 
     <color name="layer_danger_btn_bg">#B3261E</color>
     <color name="layer_danger_btn_text">#FFFFFF</color>

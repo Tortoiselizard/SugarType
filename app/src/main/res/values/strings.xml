@@ -86,6 +86,7 @@
     <string name="action_type_modifier">Modificador</string>
     <string name="action_type_layer_switch">Cambiar de capa</string>
     <string name="action_type_hide_keyboard">Ocultar teclado</string>
+    <string name="action_type_repeat_primary">↻ Repetir tecla</string>
     <string name="action_panel_none_hint">Este gesto quedará sin acción asignada. Si es el toque principal, la tecla mostrará su número.</string>
     <string name="action_panel_text_hint">Escribe una letra, símbolo o texto libre:</string>
     <string name="action_panel_text_placeholder">Ej. a, @, hola</string>
@@ -94,6 +95,9 @@
     <string name="action_panel_hide_hint">Al hacer este gesto en modo normal, las teclas flotantes se ocultan al instante sin cerrar la app. Toca el campo de texto para volver a mostrarlas.</string>
     <string name="action_panel_hide_icon">▼</string>
     <string name="action_panel_hide_badge">Etiqueta en la tecla: «▼» · Sin opciones extra</string>
+    <string name="action_panel_repeat_hint">Al mantener presionado este botón en modo normal, su acción principal se repetirá continuamente hasta que sueltes el dedo o deslices.</string>
+    <string name="action_panel_repeat_icon">↻</string>
+    <string name="action_panel_repeat_badge">Repite letras, símbolos, espacio, borrar y flechas · Sin opciones extra</string>
     <string name="action_layer_selected_mark">✓</string>
     <string name="action_layer_arrow_mark">→</string>
     <string name="action_layer_choice_desc">Cambiar a la capa %1$s</string>

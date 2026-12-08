@@ -177,4 +177,17 @@ public class ActionLabelFormatterTest {
         assertEquals("▼", ActionLabelFormatter.formatDirectionalHintLabel(hideAction));
         assertEquals("Ocultar teclado", ActionLabelFormatter.formatListSummary(hideAction));
     }
+
+    @Test
+    public void formatRepeatPrimaryActionReturnsReadableSummaryAndSafeFallbackLabels() {
+        KeyAction repeatAction = KeyAction.repeatPrimary();
+        assertEquals(ActionType.REPEAT_PRIMARY, repeatAction.getType());
+        assertEquals("", repeatAction.getValue());
+        assertEquals(ActionType.REPEAT_PRIMARY, ActionLabelFormatter.effectiveType(repeatAction));
+        assertEquals(repeatAction, new KeyAction(ActionType.REPEAT_PRIMARY, "ignored"));
+
+        assertEquals("1", ActionLabelFormatter.formatButtonLabel(repeatAction, "1"));
+        assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(repeatAction));
+        assertEquals("Repetir tecla", ActionLabelFormatter.formatListSummary(repeatAction));
+    }
 }

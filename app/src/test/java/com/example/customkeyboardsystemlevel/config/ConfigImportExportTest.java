@@ -555,6 +555,49 @@ public class ConfigImportExportTest {
         assertEquals(KeyAction.layerSwitch("symbols"), reloadedBase.getAction("1", GestureType.RIGHT));
     }
 
+    @Test
+    public void roundTripExportAndImportPreservesRepeatPrimaryInHoldAndNormalizesOtherGestures() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.HOLD, KeyAction.repeatPrimary());
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"REPEAT_PRIMARY\""));
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.repeatPrimary(), reloadedBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.text("hola"), reloadedBase.getAction("1", GestureType.CLICK));
+
+        // Si un JSON externo trajera REPEAT_PRIMARY en un gesto distinto de HOLD, se normaliza a NONE sin fallar.
+        baseLayer.setAction("2", GestureType.DOWN_RIGHT, KeyAction.repeatPrimary());
+        sourceRepo.save(original);
+        String misplacedJson = sourceRepo.exportConfigJson();
+        ConfigImportExport.ImportResult misplacedResult = targetRepo.importConfigJson(misplacedJson);
+        assertTrue(misplacedResult.isSuccess());
+        LayerConfig normalizedBase = misplacedResult.getConfig()
+                .getActiveLayout(Orientation.PORTRAIT)
+                .getBaseLayer();
+        assertEquals(KeyAction.none(), normalizedBase.getAction("2", GestureType.DOWN_RIGHT));
+        assertEquals(KeyAction.repeatPrimary(), normalizedBase.getAction("1", GestureType.HOLD));
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

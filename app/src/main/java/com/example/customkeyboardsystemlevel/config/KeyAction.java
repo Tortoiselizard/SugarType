@@ -5,13 +5,17 @@ import java.util.Objects;
 public final class KeyAction {
     private static final KeyAction NONE_INSTANCE = new KeyAction(ActionType.NONE, "");
     private static final KeyAction HIDE_KEYBOARD_INSTANCE = new KeyAction(ActionType.HIDE_KEYBOARD, "");
+    private static final KeyAction REPEAT_PRIMARY_INSTANCE = new KeyAction(ActionType.REPEAT_PRIMARY, "");
 
     private final ActionType type;
     private final String value;
 
     public KeyAction(ActionType type, String value) {
         this.type = type != null ? type : ActionType.NONE;
-        this.value = (this.type == ActionType.NONE || this.type == ActionType.HIDE_KEYBOARD || value == null)
+        this.value = (this.type == ActionType.NONE
+                || this.type == ActionType.HIDE_KEYBOARD
+                || this.type == ActionType.REPEAT_PRIMARY
+                || value == null)
                 ? ""
                 : value;
     }
@@ -50,6 +54,10 @@ public final class KeyAction {
 
     public static KeyAction hideKeyboard() {
         return HIDE_KEYBOARD_INSTANCE;
+    }
+
+    public static KeyAction repeatPrimary() {
+        return REPEAT_PRIMARY_INSTANCE;
     }
 
     public ActionType getType() {

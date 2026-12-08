@@ -301,7 +301,11 @@ public final class KeyboardConfigSerializer {
                             ActionType.NONE
                     );
                     String value = actionObj.optString(KEY_VALUE, "");
-                    layer.setAction(buttonId, gesture, new KeyAction(type, value));
+                    if (type == ActionType.REPEAT_PRIMARY && gesture != GestureType.HOLD) {
+                        layer.setAction(buttonId, gesture, KeyAction.none());
+                    } else {
+                        layer.setAction(buttonId, gesture, new KeyAction(type, value));
+                    }
                 }
             }
         }

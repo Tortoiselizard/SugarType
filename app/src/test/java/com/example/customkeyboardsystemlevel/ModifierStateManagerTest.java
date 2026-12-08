@@ -37,27 +37,55 @@ public class ModifierStateManagerTest {
     }
 
     @Test
-    public void toggleFollowsThreeStateCycleOffActiveLockedOff() {
+    public void toggleAlternatesOffAndActiveAndTurnsOffLocked() {
         ModifierStateManager manager = new ModifierStateManager();
         assertEquals(ModifierStateManager.ModifierState.OFF, manager.getState(ModifierKey.CTRL));
         assertFalse(manager.isActive(ModifierKey.CTRL));
         assertFalse(manager.hasAnyActive());
 
-        // 1er toque: OFF -> ACTIVE (1 tecla)
+        // 1er toque: OFF -> ACTIVE (1x)
         assertEquals(ModifierStateManager.ModifierState.ACTIVE, manager.toggle(ModifierKey.CTRL));
         assertTrue(manager.isActive(ModifierKey.CTRL));
         assertTrue(manager.hasAnyActive());
         assertTrue(manager.hasCommandModifierActive());
 
-        // 2do toque: ACTIVE -> LOCKED (fijo)
-        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.toggle(ModifierKey.CTRL));
-        assertTrue(manager.isActive(ModifierKey.CTRL));
-
-        // 3er toque: LOCKED -> OFF
+        // 2do toque: ACTIVE -> OFF
         assertEquals(ModifierStateManager.ModifierState.OFF, manager.toggle(ModifierKey.CTRL));
         assertFalse(manager.isActive(ModifierKey.CTRL));
         assertFalse(manager.hasAnyActive());
         assertFalse(manager.hasCommandModifierActive());
+
+        // Mantener presionado desde OFF: lock -> LOCKED (FIJO)
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.lock(ModifierKey.CTRL));
+        assertTrue(manager.isActive(ModifierKey.CTRL));
+        assertTrue(manager.hasCommandModifierActive());
+
+        // Toque cuando está LOCKED -> OFF
+        assertEquals(ModifierStateManager.ModifierState.OFF, manager.toggle(ModifierKey.CTRL));
+        assertFalse(manager.isActive(ModifierKey.CTRL));
+        assertFalse(manager.hasAnyActive());
+    }
+
+    @Test
+    public void lockTransitionsDirectlyFromAnyStateToLocked() {
+        ModifierStateManager manager = new ModifierStateManager();
+
+        // Desde OFF -> LOCKED
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.lock(ModifierKey.SHIFT));
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.getState(ModifierKey.SHIFT));
+
+        // Desde LOCKED -> sigue LOCKED
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.lock(ModifierKey.SHIFT));
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.getState(ModifierKey.SHIFT));
+
+        // Desde ACTIVE -> LOCKED
+        manager.toggle(ModifierKey.ALT);
+        assertEquals(ModifierStateManager.ModifierState.ACTIVE, manager.getState(ModifierKey.ALT));
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.lock(ModifierKey.ALT));
+        assertEquals(ModifierStateManager.ModifierState.LOCKED, manager.getState(ModifierKey.ALT));
+
+        // null es seguro
+        assertEquals(ModifierStateManager.ModifierState.OFF, manager.lock(null));
     }
 
     @Test
@@ -101,9 +129,8 @@ public class ModifierStateManagerTest {
         ModifierStateManager manager = new ModifierStateManager();
         // Ctrl en ACTIVE (1 toque)
         manager.toggle(ModifierKey.CTRL);
-        // Shift en LOCKED (2 toques)
-        manager.toggle(ModifierKey.SHIFT);
-        manager.toggle(ModifierKey.SHIFT);
+        // Shift en LOCKED (mantener presionado)
+        manager.lock(ModifierKey.SHIFT);
 
         assertTrue(manager.consumeOneShot());
         assertEquals(ModifierStateManager.ModifierState.OFF, manager.getState(ModifierKey.CTRL));
@@ -120,8 +147,7 @@ public class ModifierStateManagerTest {
     public void clearAllResetsActiveAndLockedModifiers() {
         ModifierStateManager manager = new ModifierStateManager();
         manager.toggle(ModifierKey.CTRL);
-        manager.toggle(ModifierKey.ALT);
-        manager.toggle(ModifierKey.ALT); // LOCKED
+        manager.lock(ModifierKey.ALT); // LOCKED
         manager.toggle(ModifierKey.META);
 
         assertTrue(manager.clearAll());

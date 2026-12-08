@@ -8,8 +8,9 @@ import java.util.Map;
 
 /**
  * Gestor del estado de las teclas modificadoras (Ctrl, Alt, Shift, Meta).
- * Implementa el ciclo de 3 estados (Opción A aprobada):
- * OFF -> ACTIVE (1 tecla) -> LOCKED (fijo para varias teclas) -> OFF.
+ * Implementa el modelo tipo Gboard:
+ * - Toque corto: OFF -> ACTIVE (1 tecla), y ACTIVE o LOCKED -> OFF.
+ * - Mantener presionado: pasa directamente a LOCKED (fijo para varias teclas).
  *
  * Solo vive en memoria y nunca registra teclas en Log.
  */
@@ -30,26 +31,32 @@ public final class ModifierStateManager {
     }
 
     /**
-     * Alterna el estado de un modificador:
-     * 1er toque: OFF -> ACTIVE (1 tecla)
-     * 2do toque: ACTIVE -> LOCKED (fijo)
-     * 3er toque: LOCKED -> OFF (apagado)
+     * Alterna el estado de un modificador con un toque corto:
+     * - OFF -> ACTIVE (1 tecla)
+     * - ACTIVE o LOCKED -> OFF (apagado)
      */
     public ModifierState toggle(ModifierKey key) {
         if (key == null) {
             return ModifierState.OFF;
         }
         ModifierState current = getState(key);
-        ModifierState next;
-        if (current == ModifierState.OFF) {
-            next = ModifierState.ACTIVE;
-        } else if (current == ModifierState.ACTIVE) {
-            next = ModifierState.LOCKED;
-        } else {
-            next = ModifierState.OFF;
-        }
+        ModifierState next = (current == ModifierState.OFF)
+                ? ModifierState.ACTIVE
+                : ModifierState.OFF;
         states.put(key, next);
         return next;
+    }
+
+    /**
+     * Fija un modificador directamente en LOCKED (FIJO) desde cualquier estado
+     * al mantenerlo presionado.
+     */
+    public ModifierState lock(ModifierKey key) {
+        if (key == null) {
+            return ModifierState.OFF;
+        }
+        states.put(key, ModifierState.LOCKED);
+        return ModifierState.LOCKED;
     }
 
     public ModifierState getState(ModifierKey key) {

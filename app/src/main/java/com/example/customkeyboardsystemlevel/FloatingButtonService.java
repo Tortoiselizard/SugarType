@@ -110,6 +110,10 @@ public class FloatingButtonService extends Service {
     private int keyRepeatSession = 0;
     private Runnable keyRepeatRunnable = null;
     private boolean keyRepeatStarted = false;
+    private int modifierHoldSession = 0;
+    private Runnable modifierHoldRunnable = null;
+    private StatefulButtonView modifierHoldTarget = null;
+    private boolean modifierLockedOnHold = false;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -184,6 +188,8 @@ public class FloatingButtonService extends Service {
     public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
         cancelKeyRepeat();
+        cancelModifierHold();
+        modifierLockedOnHold = false;
         updateGestureThresholds();
 
         Orientation previousOrientation = currentDeviceOrientation;
@@ -606,6 +612,8 @@ public class FloatingButtonService extends Service {
         visibilityTransitionGeneration++;
         final int exitGeneration = visibilityTransitionGeneration;
         cancelKeyRepeat();
+        cancelModifierHold();
+        modifierLockedOnHold = false;
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
@@ -622,6 +630,7 @@ public class FloatingButtonService extends Service {
                 wasVisible
         );
         for (FloatingButtonEntry entry : floatingButtons) {
+            entry.view.setModifierPressed(false);
             entry.view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
             entry.params.flags = flagsForState(currentButtonState, false);
             if (entry.view.getParent() != null) {
@@ -674,10 +683,13 @@ public class FloatingButtonService extends Service {
         mountGeneration++;
         visibilityTransitionGeneration++;
         cancelKeyRepeat();
+        cancelModifierHold();
+        modifierLockedOnHold = false;
         cancelPendingMount();
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
+                entry.view.setModifierPressed(false);
                 entry.view.resetAnimationState();
             }
             removeViewSafelyImmediate(entry.view);
@@ -863,6 +875,8 @@ public class FloatingButtonService extends Service {
             public boolean onTouch(View v, MotionEvent event) {
                 if (!buttonsVisible) {
                     cancelKeyRepeat();
+                    cancelModifierHold();
+                    modifierLockedOnHold = false;
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
@@ -885,12 +899,22 @@ public class FloatingButtonService extends Service {
                         repeatEligibleOnDown = false;
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
-                            repeatEligibleOnDown = startKeyRepeatIfEligible(
-                                    (StatefulButtonView) viewToDrag,
-                                    touchGeneration
-                            );
+                            StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
+                            if (statefulView.getAssignedModifier() != null) {
+                                cancelKeyRepeat();
+                                startModifierHold(statefulView, touchGeneration);
+                            } else {
+                                cancelModifierHold();
+                                modifierLockedOnHold = false;
+                                repeatEligibleOnDown = startKeyRepeatIfEligible(
+                                        statefulView,
+                                        touchGeneration
+                                );
+                            }
                         } else {
                             cancelKeyRepeat();
+                            cancelModifierHold();
+                            modifierLockedOnHold = false;
                         }
                         if (ButtonHapticPolicy.shouldTriggerKeyTap(
                                 state,
@@ -938,6 +962,7 @@ public class FloatingButtonService extends Service {
                                 Math.abs(event.getRawY() - initialTouchY) > touchSlopPx) {
                                 isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
                                 cancelKeyRepeat();
+                                cancelModifierHold();
                                 EstadoPrueba.mueve(calculateSwipeDirection(event.getRawX() - initialTouchX, event.getRawY() - initialTouchY).name()); // señal de pruebas (SUG-37)
                             }
                             // No se actualiza la posición de la vista en modo WORKING para impedir el arrastre.
@@ -957,6 +982,15 @@ public class FloatingButtonService extends Service {
                             repeatEligibleOnDown = false;
                             cancelKeyRepeat();
 
+                            final boolean wasModifierLocked = modifierLockedOnHold;
+                            modifierLockedOnHold = false;
+                            cancelModifierHold();
+
+                            if (wasModifierLocked) {
+                                EstadoPrueba.suelta("sostener");
+                                return true;
+                            }
+
                             if (wasRepeatStarted) {
                                 EstadoPrueba.suelta("repetir");
                                 return true;
@@ -964,11 +998,13 @@ public class FloatingButtonService extends Service {
 
                             long pressDuration = endTime - startTime;
                             
-                            // 1. Detección de Click (Toque simple, o suelta antes de iniciar repetición en botón repetible)
+                            // 1. Detección de Click (Toque simple, o suelta antes de iniciar repetición/fijado)
                             boolean withinTouchSlop = Math.abs(deltaX) < touchSlopPx
                                     && Math.abs(deltaY) < touchSlopPx;
+                            boolean isModifierButton = viewToDrag instanceof StatefulButtonView
+                                    && ((StatefulButtonView) viewToDrag).getAssignedModifier() != null;
                             if (withinTouchSlop && !isMoving
-                                    && (pressDuration < MAX_CLICK_DURATION || wasRepeatEligible)
+                                    && (pressDuration < MAX_CLICK_DURATION || wasRepeatEligible || isModifierButton)
                                     && KeyRepeatPolicy.shouldTriggerTapOnRelease(
                                             true,
                                             buttonsVisible,
@@ -1066,6 +1102,8 @@ public class FloatingButtonService extends Service {
                     case MotionEvent.ACTION_CANCEL:
                         // El sistema canceló el toque: solo se deja de estar presionada (señal de pruebas, SUG-37).
                         cancelKeyRepeat();
+                        cancelModifierHold();
+                        modifierLockedOnHold = false;
                         repeatEligibleOnDown = false;
                         isMoving = false;
                         dragCancelledByRotation = false;
@@ -1119,6 +1157,52 @@ public class FloatingButtonService extends Service {
         if (keyRepeatRunnable != null) {
             mainHandler.removeCallbacks(keyRepeatRunnable);
             keyRepeatRunnable = null;
+        }
+    }
+
+    private void startModifierHold(
+            final StatefulButtonView buttonView,
+            final int expectedGeneration
+    ) {
+        cancelModifierHold();
+        modifierLockedOnHold = false;
+        if (buttonView == null
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || !buttonsVisible
+                || buttonView.getAssignedModifier() == null) {
+            return;
+        }
+        buttonView.setModifierPressed(true);
+        modifierHoldTarget = buttonView;
+        final int session = ++modifierHoldSession;
+        modifierHoldRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (session != modifierHoldSession
+                        || expectedGeneration != mountGeneration
+                        || !buttonsVisible
+                        || currentButtonState != StatefulButtonView.State.WORKING
+                        || buttonView.getAssignedModifier() == null) {
+                    cancelModifierHold();
+                    return;
+                }
+                modifierHoldRunnable = null;
+                modifierLockedOnHold = true;
+                buttonView.performModifierLockAction();
+            }
+        };
+        mainHandler.postDelayed(modifierHoldRunnable, holdTimeoutMs);
+    }
+
+    private void cancelModifierHold() {
+        modifierHoldSession++;
+        if (modifierHoldRunnable != null) {
+            mainHandler.removeCallbacks(modifierHoldRunnable);
+            modifierHoldRunnable = null;
+        }
+        if (modifierHoldTarget != null) {
+            modifierHoldTarget.setModifierPressed(false);
+            modifierHoldTarget = null;
         }
     }
 

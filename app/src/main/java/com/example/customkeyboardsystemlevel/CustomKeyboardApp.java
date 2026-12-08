@@ -43,6 +43,7 @@ public class CustomKeyboardApp extends InputMethodService {
         void onKeyClick(String buttonValue);
         void onKeyHold(String buttonValue);
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
+        void onModifierLock(String buttonValue);
         boolean canRepeatPrimary(String buttonValue);
     }
 
@@ -100,6 +101,17 @@ public class CustomKeyboardApp extends InputMethodService {
         }
     }
 
+    static void dispatchModifierLock(String buttonValue) {
+        if (buttonValue == null) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onModifierLock(buttonValue);
+        }
+    }
+
     static boolean canRepeatPrimary(String buttonValue) {
         if (buttonValue == null) {
             return false;
@@ -138,6 +150,11 @@ public class CustomKeyboardApp extends InputMethodService {
             @Override
             public void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
                 handleKeySwipe(buttonValue, direction);
+            }
+
+            @Override
+            public void onModifierLock(String buttonValue) {
+                handleModifierLock(buttonValue);
             }
 
             @Override
@@ -487,6 +504,18 @@ public class CustomKeyboardApp extends InputMethodService {
         GestureType gesture = GestureType.fromName(direction.name());
         KeyAction action = activeLayerController.resolveAction(buttonValue, gesture);
         executeAction(action);
+    }
+
+    private void handleModifierLock(String buttonValue) {
+        KeyAction action = activeLayerController.resolveAction(buttonValue, GestureType.CLICK);
+        if (action == null || action.getType() != ActionType.MODIFIER) {
+            return;
+        }
+        ModifierKey modifier = ModifierKey.findByName(action.getValue());
+        if (modifier != null) {
+            modifierStateManager.lock(modifier);
+            syncModifierVisuals();
+        }
     }
 
     private boolean isButtonRepeatable(String buttonValue) {

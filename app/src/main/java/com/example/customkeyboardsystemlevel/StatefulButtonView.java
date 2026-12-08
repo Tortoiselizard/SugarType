@@ -71,6 +71,7 @@ public class StatefulButtonView extends FrameLayout {
     private boolean selectedForEditing = false;
     private ModifierKey assignedModifier = null;
     private ModifierVisualState modifierVisualState = ModifierVisualState.OFF;
+    private boolean modifierPressed = false;
     private boolean layerSwitchAction = false;
     private String baseLabel = "";
 
@@ -84,14 +85,25 @@ public class StatefulButtonView extends FrameLayout {
     private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
     private static final int WORKING_HINT_TEXT_COLOR = 0xD4FFFFFF;
     private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
+    private static final int MOD_PRESSED_BACKGROUND_COLOR = 0x4000ACC1;
+    private static final int MOD_PRESSED_BORDER_COLOR = 0xD14DD0E1;
+    private static final int MOD_PRESSED_GLOW_COLOR = 0x594DD0E1;
+    private static final float MOD_PRESSED_BORDER_WIDTH_DP = 2.5f;
     private static final int MOD_ACTIVE_BACKGROUND_COLOR = 0x5900ACC1;
     private static final int MOD_ACTIVE_BORDER_COLOR = 0xFF4DD0E1;
     private static final int MOD_ACTIVE_GLOW_COLOR = 0x8C4DD0E1;
+    private static final int MOD_ACTIVE_PRESSED_BACKGROUND_COLOR = 0x8500ACC1;
+    private static final int MOD_ACTIVE_PRESSED_BORDER_COLOR = 0xFF80DEEA;
+    private static final int MOD_ACTIVE_PRESSED_GLOW_COLOR = 0xA64DD0E1;
     private static final int MOD_LOCKED_BACKGROUND_COLOR = 0xEB0097A7;
     private static final int MOD_LOCKED_BORDER_COLOR = 0xFF80DEEA;
     private static final int MOD_LOCKED_GLOW_COLOR = 0xB300BCD4;
-    private static final int MOD_BORDER_WIDTH_DP = 3;
+    private static final int MOD_LOCKED_PRESSED_BACKGROUND_COLOR = 0xFA0097A7;
+    private static final int MOD_LOCKED_PRESSED_BORDER_COLOR = 0xFFB2EBF2;
+    private static final int MOD_LOCKED_PRESSED_GLOW_COLOR = 0xD900BCD4;
+    private static final float MOD_BORDER_WIDTH_DP = 3f;
     private static final int MOD_GLOW_INSET_DP = 3;
+    private static final int MOD_PRESSED_GLOW_INSET_DP = 4;
     private static final int LAYER_SWITCH_BACKGROUND_COLOR = 0xDBD97706;
     private static final int LAYER_SWITCH_BORDER_COLOR = 0xD9FEF3C7;
     private static final int LAYER_SWITCH_BORDER_WIDTH_DP = 2;
@@ -195,10 +207,22 @@ public class StatefulButtonView extends FrameLayout {
         }
     }
 
+    /**
+     * Fija en vivo el modificador asignado (LOCKED / FIJO) al mantenerlo presionado en WORKING.
+     */
+    public void performModifierLockAction() {
+        if (currentState == State.WORKING && assignedModifier != null) {
+            CustomKeyboardApp.dispatchModifierLock(buttonValue);
+        }
+    }
+
     public void setState(State state) {
         this.currentState = state;
         if (state != State.EDITING) {
             this.selectedForEditing = false;
+        }
+        if (state != State.WORKING) {
+            this.modifierPressed = false;
         }
         updateButtonState();
         updateButtonLabel();
@@ -242,6 +266,23 @@ public class StatefulButtonView extends FrameLayout {
 
     public ModifierVisualState getModifierVisualState() {
         return modifierVisualState;
+    }
+
+    /**
+     * Activa o desactiva el brillo de presión en vivo únicamente en teclas modificadoras
+     * en modo WORKING. En teclas normales o en EDITING se ignora por completo.
+     */
+    public void setModifierPressed(boolean pressed) {
+        boolean effective = pressed && assignedModifier != null && currentState == State.WORKING;
+        if (this.modifierPressed == effective) {
+            return;
+        }
+        this.modifierPressed = effective;
+        updateButtonState();
+    }
+
+    public boolean isModifierPressed() {
+        return modifierPressed;
     }
 
     private void applySize() {
@@ -334,6 +375,7 @@ public class StatefulButtonView extends FrameLayout {
             this.assignedModifier = null;
             this.modifierVisualState = ModifierVisualState.OFF;
         }
+        this.modifierPressed = false;
         this.layerSwitchAction = action.getType() == ActionType.LAYER_SWITCH
                 && activeLayout != null
                 && activeLayout.findLayerById(action.getValue()) != null;
@@ -466,21 +508,61 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(EDITING_TEXT_COLOR);
             button.setShadowLayer(0f, 0f, 0f, Color.TRANSPARENT);
             button.setBackground(background);
-        } else if (modifierVisualState == ModifierVisualState.ACTIVE) {
+        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.LOCKED && modifierPressed) {
             button.setBackground(buildModifierDrawable(
-                    MOD_ACTIVE_BACKGROUND_COLOR,
-                    MOD_ACTIVE_BORDER_COLOR,
-                    MOD_ACTIVE_GLOW_COLOR,
+                    MOD_LOCKED_PRESSED_BACKGROUND_COLOR,
+                    MOD_LOCKED_PRESSED_BORDER_COLOR,
+                    MOD_LOCKED_PRESSED_GLOW_COLOR,
+                    MOD_BORDER_WIDTH_DP,
+                    MOD_PRESSED_GLOW_INSET_DP,
                     density
             ));
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
-        } else if (modifierVisualState == ModifierVisualState.LOCKED) {
+        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.LOCKED) {
             button.setBackground(buildModifierDrawable(
                     MOD_LOCKED_BACKGROUND_COLOR,
                     MOD_LOCKED_BORDER_COLOR,
                     MOD_LOCKED_GLOW_COLOR,
+                    MOD_BORDER_WIDTH_DP,
+                    MOD_GLOW_INSET_DP,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
+        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.ACTIVE && modifierPressed) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_ACTIVE_PRESSED_BACKGROUND_COLOR,
+                    MOD_ACTIVE_PRESSED_BORDER_COLOR,
+                    MOD_ACTIVE_PRESSED_GLOW_COLOR,
+                    MOD_BORDER_WIDTH_DP,
+                    MOD_PRESSED_GLOW_INSET_DP,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
+        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.ACTIVE) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_ACTIVE_BACKGROUND_COLOR,
+                    MOD_ACTIVE_BORDER_COLOR,
+                    MOD_ACTIVE_GLOW_COLOR,
+                    MOD_BORDER_WIDTH_DP,
+                    MOD_GLOW_INSET_DP,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
+        } else if (assignedModifier != null && modifierPressed) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_PRESSED_BACKGROUND_COLOR,
+                    MOD_PRESSED_BORDER_COLOR,
+                    MOD_PRESSED_GLOW_COLOR,
+                    MOD_PRESSED_BORDER_WIDTH_DP,
+                    MOD_GLOW_INSET_DP,
                     density
             ));
             button.setTextColor(WORKING_TEXT_COLOR);
@@ -521,7 +603,14 @@ public class StatefulButtonView extends FrameLayout {
         }
     }
 
-    private Drawable buildModifierDrawable(int fillColor, int borderColor, int glowColor, float density) {
+    private Drawable buildModifierDrawable(
+            int fillColor,
+            int borderColor,
+            int glowColor,
+            float borderWidthDp,
+            int glowInsetDp,
+            float density
+    ) {
         GradientDrawable glow = new GradientDrawable();
         glow.setShape(GradientDrawable.OVAL);
         glow.setColor(glowColor);
@@ -529,11 +618,11 @@ public class StatefulButtonView extends FrameLayout {
         GradientDrawable circle = new GradientDrawable();
         circle.setShape(GradientDrawable.OVAL);
         circle.setColor(fillColor);
-        int strokePx = Math.max(1, Math.round(MOD_BORDER_WIDTH_DP * density));
+        int strokePx = Math.max(1, Math.round(borderWidthDp * density));
         circle.setStroke(strokePx, borderColor);
 
         LayerDrawable layers = new LayerDrawable(new Drawable[]{glow, circle});
-        int insetPx = Math.max(1, Math.round(MOD_GLOW_INSET_DP * density));
+        int insetPx = Math.max(1, Math.round(glowInsetDp * density));
         layers.setLayerInset(1, insetPx, insetPx, insetPx, insetPx);
         return layers;
     }

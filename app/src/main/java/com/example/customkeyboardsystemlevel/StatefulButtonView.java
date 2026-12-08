@@ -14,7 +14,8 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.AccelerateInterpolator;
+import android.view.ViewTreeObserver;
+import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -437,11 +438,53 @@ public class StatefulButtonView extends FrameLayout {
         return this.buttonValue;
     }
 
+    public interface EnterCondition {
+        boolean shouldStart();
+    }
+
+    private Runnable pendingEnterRunnable = null;
+    private ViewTreeObserver.OnPreDrawListener pendingEnterPreDrawListener = null;
+    private View pendingEnterPreDrawTarget = null;
+
     private View animationTarget() {
         return contentContainer != null ? contentContainer : this;
     }
 
+    private void centerAnimationPivot(View target) {
+        if (target.getWidth() > 0) {
+            target.setPivotX(target.getWidth() / 2f);
+        }
+        if (target.getHeight() > 0) {
+            target.setPivotY(target.getHeight() / 2f);
+        }
+    }
+
+    private void cancelPendingEnterAnimation() {
+        if (pendingEnterRunnable != null) {
+            View target = animationTarget();
+            target.removeCallbacks(pendingEnterRunnable);
+            removeCallbacks(pendingEnterRunnable);
+            pendingEnterRunnable = null;
+        }
+        if (pendingEnterPreDrawListener != null) {
+            View observed = pendingEnterPreDrawTarget != null ? pendingEnterPreDrawTarget : animationTarget();
+            ViewTreeObserver observer = observed.getViewTreeObserver();
+            if (observer != null && observer.isAlive()) {
+                observer.removeOnPreDrawListener(pendingEnterPreDrawListener);
+            }
+            pendingEnterPreDrawListener = null;
+            pendingEnterPreDrawTarget = null;
+        }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        cancelPendingEnterAnimation();
+        super.onDetachedFromWindow();
+    }
+
     public void resetAnimationState() {
+        cancelPendingEnterAnimation();
         View target = animationTarget();
         target.animate().cancel();
         target.animate().setListener(null);
@@ -451,37 +494,99 @@ public class StatefulButtonView extends FrameLayout {
     }
 
     public void prepareForEnterAnimation() {
+        cancelPendingEnterAnimation();
         View target = animationTarget();
         target.animate().cancel();
         target.animate().setListener(null);
+        centerAnimationPivot(target);
         target.setAlpha(ButtonAnimationPolicy.ENTER_START_ALPHA);
         target.setScaleX(ButtonAnimationPolicy.ENTER_START_SCALE);
         target.setScaleY(ButtonAnimationPolicy.ENTER_START_SCALE);
     }
 
+    public void scheduleEnterAnimation(final EnterCondition shouldStart) {
+        cancelPendingEnterAnimation();
+        final View target = animationTarget();
+        if (target.isLaidOut() && target.getWidth() > 0 && target.getHeight() > 0) {
+            pendingEnterRunnable = () -> {
+                pendingEnterRunnable = null;
+                if (shouldStart != null && !shouldStart.shouldStart()) {
+                    return;
+                }
+                animateEnter();
+            };
+            target.postOnAnimation(pendingEnterRunnable);
+            return;
+        }
+
+        ViewTreeObserver observer = target.getViewTreeObserver();
+        if (observer != null && observer.isAlive()) {
+            pendingEnterPreDrawTarget = target;
+            pendingEnterPreDrawListener = new ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    ViewTreeObserver currentObserver = target.getViewTreeObserver();
+                    if (currentObserver != null && currentObserver.isAlive()) {
+                        currentObserver.removeOnPreDrawListener(this);
+                    }
+                    if (pendingEnterPreDrawListener == this) {
+                        pendingEnterPreDrawListener = null;
+                        pendingEnterPreDrawTarget = null;
+                    }
+                    if (shouldStart != null && !shouldStart.shouldStart()) {
+                        return true;
+                    }
+                    pendingEnterRunnable = () -> {
+                        pendingEnterRunnable = null;
+                        if (shouldStart != null && !shouldStart.shouldStart()) {
+                            return;
+                        }
+                        animateEnter();
+                    };
+                    target.postOnAnimation(pendingEnterRunnable);
+                    return true;
+                }
+            };
+            observer.addOnPreDrawListener(pendingEnterPreDrawListener);
+        } else {
+            pendingEnterRunnable = () -> {
+                pendingEnterRunnable = null;
+                if (shouldStart != null && !shouldStart.shouldStart()) {
+                    return;
+                }
+                animateEnter();
+            };
+            target.postOnAnimation(pendingEnterRunnable);
+        }
+    }
+
     public void animateEnter() {
+        cancelPendingEnterAnimation();
         View target = animationTarget();
         target.animate().cancel();
+        centerAnimationPivot(target);
         target.animate()
                 .setListener(null)
                 .alpha(ButtonAnimationPolicy.ENTER_END_ALPHA)
                 .scaleX(ButtonAnimationPolicy.ENTER_END_SCALE)
                 .scaleY(ButtonAnimationPolicy.ENTER_END_SCALE)
                 .setDuration(ButtonAnimationPolicy.ENTER_DURATION_MS)
-                .setInterpolator(new DecelerateInterpolator())
+                .setInterpolator(new DecelerateInterpolator(1.5f))
                 .start();
     }
 
     public void animateExit(Runnable onEnd) {
+        cancelPendingEnterAnimation();
         View target = animationTarget();
         target.animate().cancel();
+        centerAnimationPivot(target);
         target.animate()
                 .setListener(null)
                 .alpha(ButtonAnimationPolicy.EXIT_END_ALPHA)
                 .scaleX(ButtonAnimationPolicy.EXIT_END_SCALE)
                 .scaleY(ButtonAnimationPolicy.EXIT_END_SCALE)
                 .setDuration(ButtonAnimationPolicy.EXIT_DURATION_MS)
-                .setInterpolator(new AccelerateInterpolator())
+                .setInterpolator(new AccelerateDecelerateInterpolator())
                 .withEndAction(onEnd)
                 .start();
     }

@@ -11,14 +11,14 @@ public final class ButtonAnimationPolicy {
 
     public static final float ENTER_START_ALPHA = 0f;
     public static final float ENTER_END_ALPHA = 1f;
-    public static final float ENTER_START_SCALE = 0.85f;
+    public static final float ENTER_START_SCALE = 0.65f;
     public static final float ENTER_END_SCALE = 1f;
 
     public static final float EXIT_END_ALPHA = 0f;
-    public static final float EXIT_END_SCALE = 0.85f;
+    public static final float EXIT_END_SCALE = 0.65f;
 
-    public static final long ENTER_DURATION_MS = 140L;
-    public static final long EXIT_DURATION_MS = 120L;
+    public static final long ENTER_DURATION_MS = 250L;
+    public static final long EXIT_DURATION_MS = 200L;
 
     private ButtonAnimationPolicy() {
     }
@@ -51,6 +51,14 @@ public final class ButtonAnimationPolicy {
                 && animationsEnabled
                 && areSystemAnimationsEnabled(animatorDurationScale)
                 && wasVisible;
+    }
+
+    public static boolean shouldStartEnter(
+            int expectedGeneration,
+            int currentGeneration,
+            boolean buttonsVisible
+    ) {
+        return expectedGeneration == currentGeneration && buttonsVisible;
     }
 
     public static boolean shouldFinalizeExit(

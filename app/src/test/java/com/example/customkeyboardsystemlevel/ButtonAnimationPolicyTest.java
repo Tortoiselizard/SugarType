@@ -13,12 +13,12 @@ public class ButtonAnimationPolicyTest {
         assertTrue(ButtonAnimationPolicy.DEFAULT_ANIMATIONS_ENABLED);
         assertEquals(0f, ButtonAnimationPolicy.ENTER_START_ALPHA, 0.0001f);
         assertEquals(1f, ButtonAnimationPolicy.ENTER_END_ALPHA, 0.0001f);
-        assertEquals(0.85f, ButtonAnimationPolicy.ENTER_START_SCALE, 0.0001f);
+        assertEquals(0.65f, ButtonAnimationPolicy.ENTER_START_SCALE, 0.0001f);
         assertEquals(1f, ButtonAnimationPolicy.ENTER_END_SCALE, 0.0001f);
         assertEquals(0f, ButtonAnimationPolicy.EXIT_END_ALPHA, 0.0001f);
-        assertEquals(0.85f, ButtonAnimationPolicy.EXIT_END_SCALE, 0.0001f);
-        assertEquals(140L, ButtonAnimationPolicy.ENTER_DURATION_MS);
-        assertEquals(120L, ButtonAnimationPolicy.EXIT_DURATION_MS);
+        assertEquals(0.65f, ButtonAnimationPolicy.EXIT_END_SCALE, 0.0001f);
+        assertEquals(250L, ButtonAnimationPolicy.ENTER_DURATION_MS);
+        assertEquals(200L, ButtonAnimationPolicy.EXIT_DURATION_MS);
     }
 
     @Test
@@ -137,6 +137,14 @@ public class ButtonAnimationPolicyTest {
                 1.0f,
                 false
         ));
+    }
+
+    @Test
+    public void startsEnterOnlyWhenGenerationMatchesAndStillVisible() {
+        assertTrue(ButtonAnimationPolicy.shouldStartEnter(5, 5, true));
+        assertFalse(ButtonAnimationPolicy.shouldStartEnter(5, 6, true));
+        assertFalse(ButtonAnimationPolicy.shouldStartEnter(5, 5, false));
+        assertFalse(ButtonAnimationPolicy.shouldStartEnter(5, 6, false));
     }
 
     @Test

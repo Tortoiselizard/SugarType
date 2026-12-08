@@ -578,6 +578,7 @@ public class FloatingButtonService extends Service {
         }
         if (showAction == OrientationLayoutResolver.ShowAction.REUSE_MOUNTED_VIEWS) {
             visibilityTransitionGeneration++;
+            final int enterGeneration = visibilityTransitionGeneration;
             mountedLayerId = activeLayerId;
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
@@ -597,7 +598,11 @@ public class FloatingButtonService extends Service {
                     windowManager.updateViewLayout(entry.view, entry.params);
                 }
                 if (animateEnter) {
-                    entry.view.animateEnter();
+                    entry.view.scheduleEnterAnimation(() -> ButtonAnimationPolicy.shouldStartEnter(
+                            enterGeneration,
+                            visibilityTransitionGeneration,
+                            buttonsVisible
+                    ));
                 }
             }
             buttonsVisible = true;
@@ -761,6 +766,7 @@ public class FloatingButtonService extends Service {
         final String viewLayoutId = mountedLayoutId;
 
         StatefulButtonView.State initialState = this.currentButtonState;
+        final int enterGeneration = visibilityTransitionGeneration;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
         final int OFFSET_INCREMENT = 150; // Espaciado vertical entre botones
 
@@ -840,7 +846,11 @@ public class FloatingButtonService extends Service {
             floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams, viewOrientation, viewLayoutId));
 
             if (animateEnter) {
-                statefulButton.animateEnter();
+                statefulButton.scheduleEnterAnimation(() -> ButtonAnimationPolicy.shouldStartEnter(
+                        enterGeneration,
+                        visibilityTransitionGeneration,
+                        buttonsVisible
+                ));
             }
         }
 

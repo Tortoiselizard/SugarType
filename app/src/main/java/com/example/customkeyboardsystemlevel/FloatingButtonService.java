@@ -13,6 +13,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
 import android.view.View;
@@ -105,6 +106,7 @@ public class FloatingButtonService extends Service {
     private String activeLayerId = null;
     private KeyboardConfigRepository configRepository;
     private boolean floatingButtonAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
+    private boolean hapticFeedbackEnabled = ButtonHapticPolicy.DEFAULT_HAPTIC_FEEDBACK_ENABLED;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -871,6 +873,14 @@ public class FloatingButtonService extends Service {
                         touchGeneration = mountGeneration;
                         dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
+                        if (ButtonHapticPolicy.shouldTriggerKeyTap(
+                                state,
+                                buttonsVisible,
+                                hapticFeedbackEnabled,
+                                event.getAction()
+                        )) {
+                            viewToDrag.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        }
                         EstadoPrueba.abajo(FloatingButtonService.this, itemNumber, state.name()); // señal de pruebas (SUG-37)
                         return true;
                     case MotionEvent.ACTION_MOVE:

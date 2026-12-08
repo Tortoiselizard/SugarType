@@ -134,6 +134,7 @@ public class StatefulButtonView extends FrameLayout {
         hintsOverlay = findViewById(R.id.stateful_button_hints);
         button.setStateListAnimator(null);
         button.setBackgroundTintList(null);
+        setHapticFeedbackEnabled(true);
 
         if (attrs != null) {
             TypedArray a = context.getTheme().obtainStyledAttributes(

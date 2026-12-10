@@ -221,6 +221,16 @@ public class StatefulButtonView extends FrameLayout {
         }
     }
 
+    /**
+     * Fija en vivo el modificador asignado a una dirección (LOCKED / FIJO)
+     * al deslizar hacia esa dirección y mantener presionado en WORKING (SUG-76).
+     */
+    public void performSwipeModifierLockAction(Direction direction) {
+        if (currentState == State.WORKING && direction != null && direction != Direction.NONE) {
+            CustomKeyboardApp.dispatchSwipeModifierLock(buttonValue, direction);
+        }
+    }
+
     public void setState(State state) {
         this.currentState = state;
         if (state != State.EDITING) {

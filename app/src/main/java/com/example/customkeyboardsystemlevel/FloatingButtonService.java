@@ -116,6 +116,10 @@ public class FloatingButtonService extends Service {
     private Runnable modifierHoldRunnable = null;
     private StatefulButtonView modifierHoldTarget = null;
     private boolean modifierLockedOnHold = false;
+    private int swipeModifierHoldSession = 0;
+    private Runnable swipeModifierHoldRunnable = null;
+    private StatefulButtonView.Direction activeSwipeModifierDirection = StatefulButtonView.Direction.NONE;
+    private boolean swipeModifierLocked = false;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -192,6 +196,8 @@ public class FloatingButtonService extends Service {
         cancelKeyRepeat();
         cancelModifierHold();
         modifierLockedOnHold = false;
+        cancelSwipeModifierHold();
+        swipeModifierLocked = false;
         updateGestureThresholds();
 
         Orientation previousOrientation = currentDeviceOrientation;
@@ -473,6 +479,8 @@ public class FloatingButtonService extends Service {
 
     private void applyActiveLayer(String layerId) {
         cancelKeyRepeat();
+        cancelSwipeModifierHold();
+        swipeModifierLocked = false;
         this.activeLayerId = layerId;
         this.mountedLayerId = layerId;
         if (floatingButtons.isEmpty() || configRepository == null) {
@@ -613,6 +621,8 @@ public class FloatingButtonService extends Service {
         cancelKeyRepeat();
         cancelModifierHold();
         modifierLockedOnHold = false;
+        cancelSwipeModifierHold();
+        swipeModifierLocked = false;
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
@@ -684,6 +694,8 @@ public class FloatingButtonService extends Service {
         cancelKeyRepeat();
         cancelModifierHold();
         modifierLockedOnHold = false;
+        cancelSwipeModifierHold();
+        swipeModifierLocked = false;
         cancelPendingMount();
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
@@ -882,6 +894,8 @@ public class FloatingButtonService extends Service {
                     cancelKeyRepeat();
                     cancelModifierHold();
                     modifierLockedOnHold = false;
+                    cancelSwipeModifierHold();
+                    swipeModifierLocked = false;
                     lastSwipeDirection = StatefulButtonView.Direction.NONE;
                     return false;
                 }
@@ -904,6 +918,8 @@ public class FloatingButtonService extends Service {
                         isMoving = false; // Reiniciar la bandera
                         repeatEligibleOnDown = false;
                         lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                        cancelSwipeModifierHold();
+                        swipeModifierLocked = false;
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
                             StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
@@ -963,12 +979,13 @@ public class FloatingButtonService extends Service {
                             }
                             return true;
                         } else {
-                            // En modo WORKING, rastreamos el deslizamiento y la repetición direccional (SUG-74).
+                            // En modo WORKING, rastreamos el deslizamiento, la repetición direccional (SUG-74)
+                            // y el fijado de modificadores direccionales (SUG-76).
                             float moveDeltaX = event.getRawX() - initialTouchX;
                             float moveDeltaY = event.getRawY() - initialTouchY;
                             boolean exceedsTouchSlop = Math.abs(moveDeltaX) > touchSlopPx
                                     || Math.abs(moveDeltaY) > touchSlopPx;
-                            if (exceedsTouchSlop || isMoving) {
+                            if (exceedsTouchSlop || isMoving || swipeModifierHoldRunnable != null) {
                                 if (!isMoving) {
                                     isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
                                     cancelKeyRepeat();
@@ -977,18 +994,45 @@ public class FloatingButtonService extends Service {
                                 StatefulButtonView.Direction currentDirection =
                                         calculateSwipeDirection(moveDeltaX, moveDeltaY);
                                 EstadoPrueba.mueve(currentDirection.name()); // señal de pruebas (SUG-37)
-                                if (viewToDrag instanceof StatefulButtonView) {
-                                    KeyRepeatPolicy.DirectionTransition transition =
+                                if (viewToDrag instanceof StatefulButtonView && !swipeModifierLocked) {
+                                    StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
+                                    StatefulButtonView.Direction previousDirection = lastSwipeDirection;
+                                    boolean currentIsModifier = currentDirection != StatefulButtonView.Direction.NONE
+                                            && CustomKeyboardApp.isDirectionModifier(
+                                                    statefulView.getButtonValue(),
+                                                    currentDirection
+                                            );
+                                    SwipeModifierLockPolicy.DirectionTransition modTransition =
+                                            SwipeModifierLockPolicy.evaluateDirectionTransition(
+                                                    previousDirection,
+                                                    currentDirection,
+                                                    currentIsModifier
+                                            );
+                                    KeyRepeatPolicy.DirectionTransition repeatTransition =
                                             KeyRepeatPolicy.evaluateDirectionTransition(
-                                                    lastSwipeDirection,
+                                                    previousDirection,
                                                     currentDirection
                                             );
                                     lastSwipeDirection = currentDirection;
-                                    if (transition == KeyRepeatPolicy.DirectionTransition.CANCEL) {
+
+                                    if (modTransition == SwipeModifierLockPolicy.DirectionTransition.CANCEL) {
+                                        cancelSwipeModifierHold();
+                                    } else if (modTransition == SwipeModifierLockPolicy.DirectionTransition.START) {
                                         cancelKeyRepeat();
-                                    } else if (transition == KeyRepeatPolicy.DirectionTransition.START) {
+                                        startSwipeModifierHoldIfEligible(
+                                                statefulView,
+                                                currentDirection,
+                                                touchGeneration
+                                        );
+                                    }
+
+                                    if (currentIsModifier
+                                            || repeatTransition == KeyRepeatPolicy.DirectionTransition.CANCEL) {
+                                        cancelKeyRepeat();
+                                    } else if (repeatTransition == KeyRepeatPolicy.DirectionTransition.START) {
+                                        cancelSwipeModifierHold();
                                         startDirectionRepeatIfEligible(
-                                                (StatefulButtonView) viewToDrag,
+                                                statefulView,
                                                 currentDirection,
                                                 touchGeneration
                                         );
@@ -1017,7 +1061,11 @@ public class FloatingButtonService extends Service {
                             modifierLockedOnHold = false;
                             cancelModifierHold();
 
-                            if (wasModifierLocked) {
+                            final boolean wasSwipeModifierLocked = swipeModifierLocked;
+                            swipeModifierLocked = false;
+                            cancelSwipeModifierHold();
+
+                            if (wasModifierLocked || wasSwipeModifierLocked) {
                                 EstadoPrueba.suelta("sostener");
                                 return true;
                             }
@@ -1070,6 +1118,11 @@ public class FloatingButtonService extends Service {
                                             true,
                                             buttonsVisible,
                                             wasRepeatStarted
+                                    )
+                                    && SwipeModifierLockPolicy.shouldTriggerSwipeOnRelease(
+                                            true,
+                                            buttonsVisible,
+                                            wasSwipeModifierLocked
                                     )) {
                                 
                                 // Asegurarse de que el botón no se movió del lugar accidentalmente
@@ -1141,6 +1194,8 @@ public class FloatingButtonService extends Service {
                         cancelKeyRepeat();
                         cancelModifierHold();
                         modifierLockedOnHold = false;
+                        cancelSwipeModifierHold();
+                        swipeModifierLocked = false;
                         repeatEligibleOnDown = false;
                         lastSwipeDirection = StatefulButtonView.Direction.NONE;
                         isMoving = false;
@@ -1283,6 +1338,55 @@ public class FloatingButtonService extends Service {
         if (modifierHoldTarget != null) {
             modifierHoldTarget.setModifierPressed(false);
             modifierHoldTarget = null;
+        }
+    }
+
+    private boolean startSwipeModifierHoldIfEligible(
+            final StatefulButtonView buttonView,
+            final StatefulButtonView.Direction direction,
+            final int expectedGeneration
+    ) {
+        cancelSwipeModifierHold();
+        if (buttonView == null
+                || direction == null
+                || direction == StatefulButtonView.Direction.NONE
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || !buttonsVisible) {
+            return false;
+        }
+        final String buttonValue = buttonView.getButtonValue();
+        if (!CustomKeyboardApp.isDirectionModifier(buttonValue, direction)) {
+            return false;
+        }
+        final int session = ++swipeModifierHoldSession;
+        activeSwipeModifierDirection = direction;
+        swipeModifierHoldRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (session != swipeModifierHoldSession
+                        || expectedGeneration != mountGeneration
+                        || !buttonsVisible
+                        || currentButtonState != StatefulButtonView.State.WORKING
+                        || activeSwipeModifierDirection != direction
+                        || !CustomKeyboardApp.isDirectionModifier(buttonValue, direction)) {
+                    cancelSwipeModifierHold();
+                    return;
+                }
+                swipeModifierHoldRunnable = null;
+                swipeModifierLocked = true;
+                buttonView.performSwipeModifierLockAction(direction);
+            }
+        };
+        mainHandler.postDelayed(swipeModifierHoldRunnable, holdTimeoutMs);
+        return true;
+    }
+
+    private void cancelSwipeModifierHold() {
+        swipeModifierHoldSession++;
+        activeSwipeModifierDirection = StatefulButtonView.Direction.NONE;
+        if (swipeModifierHoldRunnable != null) {
+            mainHandler.removeCallbacks(swipeModifierHoldRunnable);
+            swipeModifierHoldRunnable = null;
         }
     }
 
@@ -1810,6 +1914,10 @@ public class FloatingButtonService extends Service {
     public void onDestroy() {
         super.onDestroy();
         cancelKeyRepeat();
+        cancelModifierHold();
+        modifierLockedOnHold = false;
+        cancelSwipeModifierHold();
+        swipeModifierLocked = false;
         if (activeInstanceRef != null && activeInstanceRef.get() == this) {
             activeInstanceRef.clear();
             activeInstanceRef = null;

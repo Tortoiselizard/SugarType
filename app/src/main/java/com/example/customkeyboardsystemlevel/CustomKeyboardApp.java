@@ -44,8 +44,10 @@ public class CustomKeyboardApp extends InputMethodService {
         void onKeyHold(String buttonValue);
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
         void onModifierLock(String buttonValue);
+        void onSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction);
         boolean canRepeatPrimary(String buttonValue);
         boolean canRepeatDirection(String buttonValue, StatefulButtonView.Direction direction);
+        boolean isDirectionModifier(String buttonValue, StatefulButtonView.Direction direction);
     }
 
     private static final long ROTATION_REOPEN_WINDOW_MS = 2500L;
@@ -113,6 +115,17 @@ public class CustomKeyboardApp extends InputMethodService {
         }
     }
 
+    static void dispatchSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction) {
+        if (buttonValue == null || direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onSwipeModifierLock(buttonValue, direction);
+        }
+    }
+
     static boolean canRepeatPrimary(String buttonValue) {
         if (buttonValue == null) {
             return false;
@@ -129,6 +142,15 @@ public class CustomKeyboardApp extends InputMethodService {
         WeakReference<KeyActionListener> ref = activeListenerRef;
         KeyActionListener listener = (ref != null) ? ref.get() : null;
         return listener != null && listener.canRepeatDirection(buttonValue, direction);
+    }
+
+    static boolean isDirectionModifier(String buttonValue, StatefulButtonView.Direction direction) {
+        if (buttonValue == null || direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return false;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        return listener != null && listener.isDirectionModifier(buttonValue, direction);
     }
 
     @Override
@@ -168,6 +190,11 @@ public class CustomKeyboardApp extends InputMethodService {
             }
 
             @Override
+            public void onSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction) {
+                handleSwipeModifierLock(buttonValue, direction);
+            }
+
+            @Override
             public boolean canRepeatPrimary(String buttonValue) {
                 return isButtonRepeatable(buttonValue);
             }
@@ -175,6 +202,11 @@ public class CustomKeyboardApp extends InputMethodService {
             @Override
             public boolean canRepeatDirection(String buttonValue, StatefulButtonView.Direction direction) {
                 return isDirectionRepeatable(buttonValue, direction);
+            }
+
+            @Override
+            public boolean isDirectionModifier(String buttonValue, StatefulButtonView.Direction direction) {
+                return isDirectionModifierAction(buttonValue, direction);
             }
         };
         activeListenerRef = new WeakReference<>(keyActionListener);
@@ -531,6 +563,42 @@ public class CustomKeyboardApp extends InputMethodService {
             modifierStateManager.lock(modifier);
             syncModifierVisuals();
         }
+    }
+
+    private void handleSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction) {
+        if (direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return;
+        }
+        GestureType gesture = GestureType.fromName(direction.name());
+        if (gesture == null) {
+            return;
+        }
+        KeyAction action = activeLayerController.resolveAction(buttonValue, gesture);
+        if (!SwipeModifierLockPolicy.isModifierDirectionAction(action)) {
+            return;
+        }
+        ModifierKey modifier = ModifierKey.findByName(action.getValue());
+        if (modifier != null) {
+            modifierStateManager.lock(modifier);
+            syncModifierVisuals();
+        }
+    }
+
+    private boolean isDirectionModifierAction(String buttonValue, StatefulButtonView.Direction direction) {
+        if (direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return false;
+        }
+        GestureType gesture = GestureType.fromName(direction.name());
+        if (gesture == null) {
+            return false;
+        }
+        KeyAction directionAction = activeLayerController.resolveAction(buttonValue, gesture);
+        return SwipeModifierLockPolicy.canLockDirectionModifier(
+                true,
+                floatingButtonsVisible,
+                direction,
+                directionAction
+        );
     }
 
     private boolean isButtonRepeatable(String buttonValue) {

@@ -41,6 +41,7 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public class FloatingButtonService extends Service {
 
@@ -520,21 +521,13 @@ public class FloatingButtonService extends Service {
         if (view == null) {
             return;
         }
-        ModifierKey assigned = view.getAssignedModifier();
-        if (assigned == null) {
-            view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
-            return;
-        }
-        ModifierStateManager.ModifierState state = currentModifierStates.get(assigned);
-        StatefulButtonView.ModifierVisualState visualState;
-        if (state == ModifierStateManager.ModifierState.ACTIVE) {
-            visualState = StatefulButtonView.ModifierVisualState.ACTIVE;
-        } else if (state == ModifierStateManager.ModifierState.LOCKED) {
-            visualState = StatefulButtonView.ModifierVisualState.LOCKED;
-        } else {
-            visualState = StatefulButtonView.ModifierVisualState.OFF;
-        }
-        view.setModifierVisualState(visualState);
+        ModifierKey primary = view.getAssignedModifier();
+        Set<ModifierKey> secondary = view.getSecondaryModifiers();
+        StatefulButtonView.ModifierVisualState overallState =
+                ModifierVisualPolicy.resolveOverallVisualState(primary, secondary, currentModifierStates);
+        StatefulButtonView.ModifierVisualState primaryState =
+                ModifierVisualPolicy.resolvePrimaryVisualState(primary, currentModifierStates);
+        view.setModifierVisualStates(overallState, primaryState);
     }
 
     private void showButtons(ArrayList<Integer> items) {

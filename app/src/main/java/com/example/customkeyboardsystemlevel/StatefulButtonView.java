@@ -33,8 +33,10 @@ import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.Map;
+import java.util.Set;
 
 public class StatefulButtonView extends FrameLayout {
 
@@ -71,7 +73,9 @@ public class StatefulButtonView extends FrameLayout {
     private int sizeDp = ButtonConfig.DEFAULT_SIZE_DP;
     private boolean selectedForEditing = false;
     private ModifierKey assignedModifier = null;
+    private Set<ModifierKey> secondaryModifiers = Collections.emptySet();
     private ModifierVisualState modifierVisualState = ModifierVisualState.OFF;
+    private ModifierVisualState primaryModifierVisualState = ModifierVisualState.OFF;
     private boolean modifierPressed = false;
     private boolean layerSwitchAction = false;
     private String baseLabel = "";
@@ -255,18 +259,44 @@ public class StatefulButtonView extends FrameLayout {
         return assignedModifier;
     }
 
+    public Set<ModifierKey> getSecondaryModifiers() {
+        return secondaryModifiers;
+    }
+
+    public boolean hasAnyModifier() {
+        return assignedModifier != null || !secondaryModifiers.isEmpty();
+    }
+
     public void setModifierVisualState(ModifierVisualState state) {
         ModifierVisualState next = state != null ? state : ModifierVisualState.OFF;
-        if (this.modifierVisualState == next) {
+        ModifierVisualState nextPrimary = assignedModifier != null ? next : ModifierVisualState.OFF;
+        setModifierVisualStates(next, nextPrimary);
+    }
+
+    public void setModifierVisualStates(
+            ModifierVisualState overallState,
+            ModifierVisualState primaryState
+    ) {
+        ModifierVisualState nextOverall = overallState != null ? overallState : ModifierVisualState.OFF;
+        ModifierVisualState nextPrimary = (assignedModifier != null && primaryState != null)
+                ? primaryState
+                : ModifierVisualState.OFF;
+        if (this.modifierVisualState == nextOverall
+                && this.primaryModifierVisualState == nextPrimary) {
             return;
         }
-        this.modifierVisualState = next;
+        this.modifierVisualState = nextOverall;
+        this.primaryModifierVisualState = nextPrimary;
         updateButtonState();
         updateButtonLabel();
     }
 
     public ModifierVisualState getModifierVisualState() {
         return modifierVisualState;
+    }
+
+    public ModifierVisualState getPrimaryModifierVisualState() {
+        return primaryModifierVisualState;
     }
 
     /**
@@ -374,7 +404,12 @@ public class StatefulButtonView extends FrameLayout {
             this.assignedModifier = ModifierKey.findByName(action.getValue());
         } else {
             this.assignedModifier = null;
+            this.primaryModifierVisualState = ModifierVisualState.OFF;
+        }
+        this.secondaryModifiers = ModifierVisualPolicy.extractSecondaryModifiers(layer, this.buttonValue);
+        if (!hasAnyModifier()) {
             this.modifierVisualState = ModifierVisualState.OFF;
+            this.primaryModifierVisualState = ModifierVisualState.OFF;
         }
         this.modifierPressed = false;
         this.layerSwitchAction = action.getType() == ActionType.LAYER_SWITCH
@@ -412,9 +447,9 @@ public class StatefulButtonView extends FrameLayout {
         if (assignedModifier != null && currentState == State.WORKING) {
             String badge = null;
             float badgeScale = 0.62f;
-            if (modifierVisualState == ModifierVisualState.ACTIVE) {
+            if (primaryModifierVisualState == ModifierVisualState.ACTIVE) {
                 badge = "1x";
-            } else if (modifierVisualState == ModifierVisualState.LOCKED) {
+            } else if (primaryModifierVisualState == ModifierVisualState.LOCKED) {
                 badge = "FIJO";
                 badgeScale = 0.56f;
             }
@@ -599,6 +634,8 @@ public class StatefulButtonView extends FrameLayout {
         GradientDrawable background = new GradientDrawable();
         background.setShape(GradientDrawable.OVAL);
 
+        boolean hasModifier = hasAnyModifier();
+
         if (currentState == State.EDITING) {
             background.setColor(EDITING_BACKGROUND_COLOR);
             if (selectedForEditing) {
@@ -625,7 +662,7 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
-        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.LOCKED) {
+        } else if (hasModifier && modifierVisualState == ModifierVisualState.LOCKED) {
             button.setBackground(buildModifierDrawable(
                     MOD_LOCKED_BACKGROUND_COLOR,
                     MOD_LOCKED_BORDER_COLOR,
@@ -649,7 +686,7 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
-        } else if (assignedModifier != null && modifierVisualState == ModifierVisualState.ACTIVE) {
+        } else if (hasModifier && modifierVisualState == ModifierVisualState.ACTIVE) {
             button.setBackground(buildModifierDrawable(
                     MOD_ACTIVE_BACKGROUND_COLOR,
                     MOD_ACTIVE_BORDER_COLOR,

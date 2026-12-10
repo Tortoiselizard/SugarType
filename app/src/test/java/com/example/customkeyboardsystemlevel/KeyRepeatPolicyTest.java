@@ -82,4 +82,103 @@ public class KeyRepeatPolicyTest {
         assertFalse(KeyRepeatPolicy.shouldTriggerTapOnRelease(false, true, false));
         assertFalse(KeyRepeatPolicy.shouldTriggerTapOnRelease(true, false, false));
     }
+
+    @Test
+    public void authorizesDirectionRepeatWithRepeatableActionsAndRepeatHold() {
+        KeyAction repeatHold = KeyAction.repeatPrimary();
+
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.text("m")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.text(" ")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_DEL")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_SPACE")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_ENTER")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_DPAD_LEFT")));
+        assertTrue(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_PAGE_DOWN")));
+    }
+
+    @Test
+    public void blocksDirectionRepeatWhenModeHoldOrActionIsNotEligible() {
+        KeyAction repeatHold = KeyAction.repeatPrimary();
+        KeyAction repeatableDir = KeyAction.text("m");
+
+        // Fuera de WORKING o botones ocultos
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(false, true, repeatHold, repeatableDir));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, false, repeatHold, repeatableDir));
+
+        // Sin HOLD = REPEAT_PRIMARY
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, null, repeatableDir));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.none(), repeatableDir));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.text("O"), repeatableDir));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.layerSwitch("symbols"), repeatableDir));
+
+        // Acciones direccionales no repetibles
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, null));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.none()));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.text("")));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.layerSwitch("symbols")));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.hideKeyboard()));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.modifier("SHIFT")));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_ESCAPE")));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_F1")));
+    }
+
+    @Test
+    public void shouldTriggerSwipeOnReleaseOnlyIfRepeatDidNotStart() {
+        assertTrue(KeyRepeatPolicy.shouldTriggerSwipeOnRelease(true, true, false));
+        assertFalse(KeyRepeatPolicy.shouldTriggerSwipeOnRelease(true, true, true));
+        assertFalse(KeyRepeatPolicy.shouldTriggerSwipeOnRelease(false, true, false));
+        assertFalse(KeyRepeatPolicy.shouldTriggerSwipeOnRelease(true, false, false));
+    }
+
+    @Test
+    public void evaluatesDirectionTransitionsWithoutResettingOnSameDirection() {
+        // Entrar desde NONE a una dirección -> START
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.START,
+                KeyRepeatPolicy.evaluateDirectionTransition(
+                        StatefulButtonView.Direction.NONE,
+                        StatefulButtonView.Direction.LEFT
+                )
+        );
+        // Micro-movimientos dentro de la misma dirección -> KEEP
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.KEEP,
+                KeyRepeatPolicy.evaluateDirectionTransition(
+                        StatefulButtonView.Direction.LEFT,
+                        StatefulButtonView.Direction.LEFT
+                )
+        );
+        // Cambiar de una dirección a otra -> START (cancela anterior e inicia nueva)
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.START,
+                KeyRepeatPolicy.evaluateDirectionTransition(
+                        StatefulButtonView.Direction.LEFT,
+                        StatefulButtonView.Direction.UP
+                )
+        );
+        // Volver al centro (NONE) -> CANCEL
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.CANCEL,
+                KeyRepeatPolicy.evaluateDirectionTransition(
+                        StatefulButtonView.Direction.UP,
+                        StatefulButtonView.Direction.NONE
+                )
+        );
+        // Permanecer en NONE (o null) -> KEEP
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.KEEP,
+                KeyRepeatPolicy.evaluateDirectionTransition(
+                        StatefulButtonView.Direction.NONE,
+                        StatefulButtonView.Direction.NONE
+                )
+        );
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.KEEP,
+                KeyRepeatPolicy.evaluateDirectionTransition(null, null)
+        );
+        assertEquals(
+                KeyRepeatPolicy.DirectionTransition.START,
+                KeyRepeatPolicy.evaluateDirectionTransition(null, StatefulButtonView.Direction.RIGHT)
+        );
+    }
 }

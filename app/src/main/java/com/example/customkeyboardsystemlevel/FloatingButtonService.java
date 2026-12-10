@@ -110,6 +110,7 @@ public class FloatingButtonService extends Service {
     private int keyRepeatSession = 0;
     private Runnable keyRepeatRunnable = null;
     private boolean keyRepeatStarted = false;
+    private StatefulButtonView.Direction activeRepeatDirection = StatefulButtonView.Direction.NONE;
     private int modifierHoldSession = 0;
     private Runnable modifierHoldRunnable = null;
     private StatefulButtonView modifierHoldTarget = null;
@@ -879,6 +880,7 @@ public class FloatingButtonService extends Service {
             private boolean dragCancelledByRotation = false;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
             private boolean repeatEligibleOnDown = false;
+            private StatefulButtonView.Direction lastSwipeDirection = StatefulButtonView.Direction.NONE;
             private static final int MAX_CLICK_DURATION = 200;
 
             @Override
@@ -887,6 +889,7 @@ public class FloatingButtonService extends Service {
                     cancelKeyRepeat();
                     cancelModifierHold();
                     modifierLockedOnHold = false;
+                    lastSwipeDirection = StatefulButtonView.Direction.NONE;
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
@@ -907,6 +910,7 @@ public class FloatingButtonService extends Service {
                         dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
                         repeatEligibleOnDown = false;
+                        lastSwipeDirection = StatefulButtonView.Direction.NONE;
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
                             StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
@@ -966,17 +970,40 @@ public class FloatingButtonService extends Service {
                             }
                             return true;
                         } else {
-                            // En modo WORKING, solo necesitamos rastrear si hubo un movimiento significativo 
-                            // que califique como deslizamieto (swipe).
-                            if (Math.abs(event.getRawX() - initialTouchX) > touchSlopPx || 
-                                Math.abs(event.getRawY() - initialTouchY) > touchSlopPx) {
-                                isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
-                                cancelKeyRepeat();
-                                cancelModifierHold();
-                                EstadoPrueba.mueve(calculateSwipeDirection(event.getRawX() - initialTouchX, event.getRawY() - initialTouchY).name()); // señal de pruebas (SUG-37)
+                            // En modo WORKING, rastreamos el deslizamiento y la repetición direccional (SUG-74).
+                            float moveDeltaX = event.getRawX() - initialTouchX;
+                            float moveDeltaY = event.getRawY() - initialTouchY;
+                            boolean exceedsTouchSlop = Math.abs(moveDeltaX) > touchSlopPx
+                                    || Math.abs(moveDeltaY) > touchSlopPx;
+                            if (exceedsTouchSlop || isMoving) {
+                                if (!isMoving) {
+                                    isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
+                                    cancelKeyRepeat();
+                                    cancelModifierHold();
+                                }
+                                StatefulButtonView.Direction currentDirection =
+                                        calculateSwipeDirection(moveDeltaX, moveDeltaY);
+                                EstadoPrueba.mueve(currentDirection.name()); // señal de pruebas (SUG-37)
+                                if (viewToDrag instanceof StatefulButtonView) {
+                                    KeyRepeatPolicy.DirectionTransition transition =
+                                            KeyRepeatPolicy.evaluateDirectionTransition(
+                                                    lastSwipeDirection,
+                                                    currentDirection
+                                            );
+                                    lastSwipeDirection = currentDirection;
+                                    if (transition == KeyRepeatPolicy.DirectionTransition.CANCEL) {
+                                        cancelKeyRepeat();
+                                    } else if (transition == KeyRepeatPolicy.DirectionTransition.START) {
+                                        startDirectionRepeatIfEligible(
+                                                (StatefulButtonView) viewToDrag,
+                                                currentDirection,
+                                                touchGeneration
+                                        );
+                                    }
+                                }
                             }
                             // No se actualiza la posición de la vista en modo WORKING para impedir el arrastre.
-                            return true; 
+                            return true;
                         }
                     case MotionEvent.ACTION_UP:
                         long endTime = System.currentTimeMillis();
@@ -990,6 +1017,7 @@ public class FloatingButtonService extends Service {
                             final boolean wasRepeatStarted = keyRepeatStarted;
                             final boolean wasRepeatEligible = repeatEligibleOnDown;
                             repeatEligibleOnDown = false;
+                            lastSwipeDirection = StatefulButtonView.Direction.NONE;
                             cancelKeyRepeat();
 
                             final boolean wasModifierLocked = modifierLockedOnHold;
@@ -1043,7 +1071,13 @@ public class FloatingButtonService extends Service {
                             }
                             
                             // 3. Detección de Swipe (Deslizamiento)
-                            if (isMoving && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)) {
+                            if (isMoving
+                                    && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)
+                                    && KeyRepeatPolicy.shouldTriggerSwipeOnRelease(
+                                            true,
+                                            buttonsVisible,
+                                            wasRepeatStarted
+                                    )) {
                                 
                                 // Asegurarse de que el botón no se movió del lugar accidentalmente
                                 if (Math.abs(viewParams.x - initialX) < dragMaxDistancePx &&
@@ -1115,6 +1149,7 @@ public class FloatingButtonService extends Service {
                         cancelModifierHold();
                         modifierLockedOnHold = false;
                         repeatEligibleOnDown = false;
+                        lastSwipeDirection = StatefulButtonView.Direction.NONE;
                         isMoving = false;
                         dragCancelledByRotation = false;
                         EstadoPrueba.cancela();
@@ -1161,9 +1196,51 @@ public class FloatingButtonService extends Service {
         return true;
     }
 
+    private boolean startDirectionRepeatIfEligible(
+            final StatefulButtonView buttonView,
+            final StatefulButtonView.Direction direction,
+            final int expectedGeneration
+    ) {
+        cancelKeyRepeat();
+        if (buttonView == null
+                || direction == null
+                || direction == StatefulButtonView.Direction.NONE
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || !buttonsVisible) {
+            return false;
+        }
+        final String buttonValue = buttonView.getButtonValue();
+        if (!CustomKeyboardApp.canRepeatDirection(buttonValue, direction)) {
+            return false;
+        }
+        final int session = ++keyRepeatSession;
+        keyRepeatStarted = false;
+        activeRepeatDirection = direction;
+        keyRepeatRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (session != keyRepeatSession
+                        || expectedGeneration != mountGeneration
+                        || !buttonsVisible
+                        || currentButtonState != StatefulButtonView.State.WORKING
+                        || activeRepeatDirection != direction
+                        || !CustomKeyboardApp.canRepeatDirection(buttonValue, direction)) {
+                    cancelKeyRepeat();
+                    return;
+                }
+                keyRepeatStarted = true;
+                buttonView.performSwipeAction(direction);
+                mainHandler.postDelayed(this, KeyRepeatPolicy.REPEAT_INTERVAL_MS);
+            }
+        };
+        mainHandler.postDelayed(keyRepeatRunnable, KeyRepeatPolicy.INITIAL_DELAY_MS);
+        return true;
+    }
+
     private void cancelKeyRepeat() {
         keyRepeatSession++;
         keyRepeatStarted = false;
+        activeRepeatDirection = StatefulButtonView.Direction.NONE;
         if (keyRepeatRunnable != null) {
             mainHandler.removeCallbacks(keyRepeatRunnable);
             keyRepeatRunnable = null;

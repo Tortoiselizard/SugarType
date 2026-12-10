@@ -11,12 +11,19 @@ import java.util.Set;
 
 /**
  * Reglas puras (sin dependencias de Android) para la repetición continua
- * de la tecla principal al mantener presionado un botón con HOLD = REPEAT_PRIMARY (SUG-71).
+ * de la tecla principal (SUG-71) y de acciones direccionales al deslizar y mantener
+ * en botones con HOLD = REPEAT_PRIMARY (SUG-74).
  */
 public final class KeyRepeatPolicy {
 
     public static final long INITIAL_DELAY_MS = 400L;
     public static final long REPEAT_INTERVAL_MS = 50L;
+
+    public enum DirectionTransition {
+        KEEP,
+        CANCEL,
+        START
+    }
 
     private static final String KEYCODE_PREFIX = "KEYCODE_";
 
@@ -43,12 +50,12 @@ public final class KeyRepeatPolicy {
         return holdAction != null && holdAction.getType() == ActionType.REPEAT_PRIMARY;
     }
 
-    public static boolean isRepeatablePrimaryAction(KeyAction primaryAction) {
-        if (primaryAction == null || primaryAction.isNone()) {
+    public static boolean isRepeatableAction(KeyAction action) {
+        if (action == null || action.isNone()) {
             return false;
         }
-        ActionType type = primaryAction.getType();
-        String value = primaryAction.getValue();
+        ActionType type = action.getType();
+        String value = action.getValue();
         if (type == ActionType.TEXT) {
             return value != null && !value.isEmpty();
         }
@@ -56,6 +63,10 @@ public final class KeyRepeatPolicy {
             return isRepeatableKeyCodeName(value);
         }
         return false;
+    }
+
+    public static boolean isRepeatablePrimaryAction(KeyAction primaryAction) {
+        return isRepeatableAction(primaryAction);
     }
 
     public static boolean canRepeat(
@@ -67,7 +78,19 @@ public final class KeyRepeatPolicy {
         return isWorkingMode
                 && buttonsVisible
                 && isRepeatHoldAction(holdAction)
-                && isRepeatablePrimaryAction(primaryAction);
+                && isRepeatableAction(primaryAction);
+    }
+
+    public static boolean canRepeatDirection(
+            boolean isWorkingMode,
+            boolean buttonsVisible,
+            KeyAction holdAction,
+            KeyAction directionAction
+    ) {
+        return isWorkingMode
+                && buttonsVisible
+                && isRepeatHoldAction(holdAction)
+                && isRepeatableAction(directionAction);
     }
 
     public static boolean shouldTriggerTapOnRelease(
@@ -76,6 +99,33 @@ public final class KeyRepeatPolicy {
             boolean repeatStarted
     ) {
         return isWorkingMode && buttonsVisible && !repeatStarted;
+    }
+
+    public static boolean shouldTriggerSwipeOnRelease(
+            boolean isWorkingMode,
+            boolean buttonsVisible,
+            boolean repeatStarted
+    ) {
+        return isWorkingMode && buttonsVisible && !repeatStarted;
+    }
+
+    public static DirectionTransition evaluateDirectionTransition(
+            StatefulButtonView.Direction previousDirection,
+            StatefulButtonView.Direction currentDirection
+    ) {
+        StatefulButtonView.Direction prev = previousDirection != null
+                ? previousDirection
+                : StatefulButtonView.Direction.NONE;
+        StatefulButtonView.Direction curr = currentDirection != null
+                ? currentDirection
+                : StatefulButtonView.Direction.NONE;
+        if (prev == curr) {
+            return DirectionTransition.KEEP;
+        }
+        if (curr == StatefulButtonView.Direction.NONE) {
+            return DirectionTransition.CANCEL;
+        }
+        return DirectionTransition.START;
     }
 
     private static boolean isRepeatableKeyCodeName(String codeName) {

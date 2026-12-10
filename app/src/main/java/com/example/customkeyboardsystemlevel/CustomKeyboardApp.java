@@ -45,6 +45,7 @@ public class CustomKeyboardApp extends InputMethodService {
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
         void onModifierLock(String buttonValue);
         boolean canRepeatPrimary(String buttonValue);
+        boolean canRepeatDirection(String buttonValue, StatefulButtonView.Direction direction);
     }
 
     private static final long ROTATION_REOPEN_WINDOW_MS = 2500L;
@@ -121,6 +122,15 @@ public class CustomKeyboardApp extends InputMethodService {
         return listener != null && listener.canRepeatPrimary(buttonValue);
     }
 
+    static boolean canRepeatDirection(String buttonValue, StatefulButtonView.Direction direction) {
+        if (buttonValue == null || direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return false;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        return listener != null && listener.canRepeatDirection(buttonValue, direction);
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
@@ -160,6 +170,11 @@ public class CustomKeyboardApp extends InputMethodService {
             @Override
             public boolean canRepeatPrimary(String buttonValue) {
                 return isButtonRepeatable(buttonValue);
+            }
+
+            @Override
+            public boolean canRepeatDirection(String buttonValue, StatefulButtonView.Direction direction) {
+                return isDirectionRepeatable(buttonValue, direction);
             }
         };
         activeListenerRef = new WeakReference<>(keyActionListener);
@@ -522,6 +537,19 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyAction holdAction = activeLayerController.resolveAction(buttonValue, GestureType.HOLD);
         KeyAction primaryAction = activeLayerController.resolveAction(buttonValue, GestureType.CLICK);
         return KeyRepeatPolicy.canRepeat(true, floatingButtonsVisible, holdAction, primaryAction);
+    }
+
+    private boolean isDirectionRepeatable(String buttonValue, StatefulButtonView.Direction direction) {
+        if (direction == null || direction == StatefulButtonView.Direction.NONE) {
+            return false;
+        }
+        GestureType gesture = GestureType.fromName(direction.name());
+        if (gesture == null) {
+            return false;
+        }
+        KeyAction holdAction = activeLayerController.resolveAction(buttonValue, GestureType.HOLD);
+        KeyAction directionAction = activeLayerController.resolveAction(buttonValue, gesture);
+        return KeyRepeatPolicy.canRepeatDirection(true, floatingButtonsVisible, holdAction, directionAction);
     }
 
     private void executeAction(KeyAction action) {

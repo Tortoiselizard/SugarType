@@ -81,4 +81,45 @@ public class ButtonHapticPolicyTest {
                 MotionEvent.ACTION_CANCEL
         ));
     }
+
+    @Test
+    public void repeatTriggersInWorkingModeWhenVisibleAndEnabled() {
+        assertTrue(ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                StatefulButtonView.State.WORKING,
+                true,
+                true
+        ));
+    }
+
+    @Test
+    public void repeatSkipsInEditingModeOrNullState() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                StatefulButtonView.State.EDITING,
+                true,
+                true
+        ));
+        assertFalse(ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                null,
+                true,
+                true
+        ));
+    }
+
+    @Test
+    public void repeatSkipsWhenButtonsHidden() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                StatefulButtonView.State.WORKING,
+                false,
+                true
+        ));
+    }
+
+    @Test
+    public void repeatSkipsWhenFlagDisabled() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                StatefulButtonView.State.WORKING,
+                true,
+                false
+        ));
+    }
 }

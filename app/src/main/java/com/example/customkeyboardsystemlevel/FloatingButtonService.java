@@ -1237,6 +1237,7 @@ public class FloatingButtonService extends Service {
                 }
                 keyRepeatStarted = true;
                 buttonView.performClickAction();
+                triggerRepeatHapticFeedback(buttonView);
                 mainHandler.postDelayed(this, KeyRepeatPolicy.REPEAT_INTERVAL_MS);
             }
         };
@@ -1278,11 +1279,23 @@ public class FloatingButtonService extends Service {
                 }
                 keyRepeatStarted = true;
                 buttonView.performSwipeAction(direction);
+                triggerRepeatHapticFeedback(buttonView);
                 mainHandler.postDelayed(this, KeyRepeatPolicy.REPEAT_INTERVAL_MS);
             }
         };
         mainHandler.postDelayed(keyRepeatRunnable, KeyRepeatPolicy.INITIAL_DELAY_MS);
         return true;
+    }
+
+    private void triggerRepeatHapticFeedback(View targetView) {
+        if (targetView != null
+                && ButtonHapticPolicy.shouldTriggerKeyRepeat(
+                        currentButtonState,
+                        buttonsVisible,
+                        hapticFeedbackEnabled
+                )) {
+            targetView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+        }
     }
 
     private void cancelKeyRepeat() {

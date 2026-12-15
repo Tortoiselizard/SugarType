@@ -34,6 +34,9 @@ final class EstadoPrueba {
     private static String ultimo = "-";
     private static int seq = 0;
     private static int escritos = 0;
+    private static boolean sugerir = false;
+    private static int palabraLen = 0;
+    private static int palabraSeq = 0;
 
     private EstadoPrueba() {
     }
@@ -107,6 +110,21 @@ final class EstadoPrueba {
         }
     }
 
+    /** La palabra en curso cambió (solo si se permite sugerir y su largo; nunca el texto). */
+    static void palabra(Context contexto, boolean permitirSugerir, int largoPalabra) {
+        boolean encendido = interruptorEncendido(contexto);
+        synchronized (CERROJO) {
+            if (!encendido) {
+                vaciar();
+                return;
+            }
+            activo = true;
+            sugerir = permitirSugerir;
+            palabraLen = Math.max(0, largoPalabra);
+            palabraSeq++;
+        }
+    }
+
     /** Olvida todo (al ocultarse el teclado o al apagarse el interruptor). */
     static void limpiar() {
         synchronized (CERROJO) {
@@ -123,6 +141,9 @@ final class EstadoPrueba {
         ultimo = "-";
         seq = 0;
         escritos = 0;
+        sugerir = false;
+        palabraLen = 0;
+        palabraSeq = 0;
     }
 
     /** La línea que lee la herramienta. Si el interruptor está apagado, no dice nada de ninguna tecla. */
@@ -140,7 +161,10 @@ final class EstadoPrueba {
                     + " modo=" + modo
                     + " ultimo=" + ultimo
                     + " seq=" + seq
-                    + " escritos=" + escritos;
+                    + " escritos=" + escritos
+                    + " sugerir=" + (sugerir ? "si" : "no")
+                    + " palabra_len=" + palabraLen
+                    + " palabra_seq=" + palabraSeq;
         }
     }
 }

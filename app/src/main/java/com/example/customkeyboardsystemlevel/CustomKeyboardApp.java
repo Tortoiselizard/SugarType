@@ -33,6 +33,8 @@ import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
 
+import java.io.FileDescriptor;
+import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Locale;
@@ -70,6 +72,8 @@ public class CustomKeyboardApp extends InputMethodService {
     private String lastVisiblePackageName = null;
     private Orientation currentOrientation = Orientation.PORTRAIT;
     private String currentLayoutId = null;
+    private boolean suggestionsAllowed = false;
+    private String currentWord = "";
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -256,6 +260,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        refreshSuggestionState(attribute, false);
         boolean hasConnection = getCurrentInputConnection() != null;
         int inputType = attribute != null ? attribute.inputType : InputType.TYPE_NULL;
         String packageName = attribute != null ? attribute.packageName : null;
@@ -289,8 +294,29 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     @Override
+    public void onStartInputView(EditorInfo info, boolean restarting) {
+        super.onStartInputView(info, restarting);
+        refreshSuggestionState(info, false);
+    }
+
+    @Override
+    public void onUpdateSelection(
+            int oldSelStart,
+            int oldSelEnd,
+            int newSelStart,
+            int newSelEnd,
+            int candidatesStart,
+            int candidatesEnd
+    ) {
+        super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
+        boolean hasSelection = newSelStart != newSelEnd;
+        refreshSuggestionState(getCurrentInputEditorInfo(), hasSelection);
+    }
+
+    @Override
     public void onFinishInput() {
         super.onFinishInput();
+        clearSuggestionState(false);
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -500,6 +526,7 @@ public class CustomKeyboardApp extends InputMethodService {
         sharedPreferences = null;
         configRepository = null;
         currentLayoutId = null;
+        clearSuggestionState(true);
         activeLayerController.clear();
         dataList.clear();
     }
@@ -719,6 +746,47 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void syncModifierVisuals() {
         FloatingButtonService.updateModifierStates(modifierStateManager.snapshotStates());
+    }
+
+    boolean isSuggestionsAllowed() {
+        return suggestionsAllowed;
+    }
+
+    String getCurrentWord() {
+        return currentWord;
+    }
+
+    private void refreshSuggestionState(EditorInfo info, boolean hasSelection) {
+        InputConnection ic = getCurrentInputConnection();
+        boolean hasConnection = ic != null;
+        int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        suggestionsAllowed = SuggestionPolicy.shouldSuggest(info != null, hasConnection, inputType);
+        if (!suggestionsAllowed || hasSelection) {
+            currentWord = "";
+        } else {
+            CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
+            currentWord = CurrentWordExtractor.extract(beforeCursor);
+        }
+        EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
+    }
+
+    private void clearSuggestionState(boolean clearProbeAll) {
+        suggestionsAllowed = false;
+        currentWord = "";
+        if (clearProbeAll) {
+            EstadoPrueba.limpiar();
+        } else {
+            EstadoPrueba.palabra(this, false, 0);
+        }
+    }
+
+    @Override
+    protected void dump(FileDescriptor fd, PrintWriter writer, String[] args) {
+        super.dump(fd, writer, args);
+        String lineaEstado = EstadoPrueba.linea(this);
+        if (writer != null) {
+            writer.println(lineaEstado);
+        }
     }
 
     private void commitKeyText(String textToWrite) {

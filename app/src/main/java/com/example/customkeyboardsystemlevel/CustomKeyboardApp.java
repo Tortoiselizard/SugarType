@@ -156,6 +156,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onCreate() {
         super.onCreate();
+        SpanishDictionaryLoader.preloadAsync(getApplicationContext());
 
         configRepository = new KeyboardConfigRepository(this);
         sharedPreferences = getSharedPreferences(SharedPrefsConfigStorage.CONFIG_PREFS_NAME, MODE_PRIVATE);

@@ -74,6 +74,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private String currentLayoutId = null;
     private boolean suggestionsAllowed = false;
     private String currentWord = "";
+    private boolean hasActiveSelection = false;
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -253,6 +254,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (InputVisibilityPolicy.shouldShowOnRequest(info != null, inputType, hasConnection)) {
             updateLastVisiblePackage(info);
             showFloatingButtons();
+            refreshSuggestionState(info, hasActiveSelection);
         }
         return false;
     }
@@ -260,7 +262,8 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
-        refreshSuggestionState(attribute, false);
+        hasActiveSelection = hasInitialSelection(attribute);
+        refreshSuggestionState(attribute, hasActiveSelection);
         boolean hasConnection = getCurrentInputConnection() != null;
         int inputType = attribute != null ? attribute.inputType : InputType.TYPE_NULL;
         String packageName = attribute != null ? attribute.packageName : null;
@@ -296,7 +299,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        refreshSuggestionState(info, false);
+        refreshSuggestionState(info, hasActiveSelection);
     }
 
     @Override
@@ -309,14 +312,14 @@ public class CustomKeyboardApp extends InputMethodService {
             int candidatesEnd
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
-        boolean hasSelection = newSelStart != newSelEnd;
-        refreshSuggestionState(getCurrentInputEditorInfo(), hasSelection);
+        hasActiveSelection = newSelStart != newSelEnd;
+        refreshSuggestionState(getCurrentInputEditorInfo(), hasActiveSelection);
     }
 
     @Override
     public void onFinishInput() {
         super.onFinishInput();
-        clearSuggestionState(false);
+        clearSuggestionState();
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -381,8 +384,10 @@ public class CustomKeyboardApp extends InputMethodService {
         if (dialog != null) {
             configureTransparentImeWindow(dialog.getWindow());
         }
-        updateLastVisiblePackage(getCurrentInputEditorInfo());
+        EditorInfo info = getCurrentInputEditorInfo();
+        updateLastVisiblePackage(info);
         showFloatingButtons();
+        refreshSuggestionState(info, hasActiveSelection);
     }
 
     @Override
@@ -526,7 +531,7 @@ public class CustomKeyboardApp extends InputMethodService {
         sharedPreferences = null;
         configRepository = null;
         currentLayoutId = null;
-        clearSuggestionState(true);
+        clearSuggestionState();
         activeLayerController.clear();
         dataList.clear();
     }
@@ -756,6 +761,13 @@ public class CustomKeyboardApp extends InputMethodService {
         return currentWord;
     }
 
+    private static boolean hasInitialSelection(EditorInfo info) {
+        return info != null
+                && info.initialSelStart >= 0
+                && info.initialSelEnd >= 0
+                && info.initialSelStart != info.initialSelEnd;
+    }
+
     private void refreshSuggestionState(EditorInfo info, boolean hasSelection) {
         InputConnection ic = getCurrentInputConnection();
         boolean hasConnection = ic != null;
@@ -770,14 +782,11 @@ public class CustomKeyboardApp extends InputMethodService {
         EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
     }
 
-    private void clearSuggestionState(boolean clearProbeAll) {
+    private void clearSuggestionState() {
         suggestionsAllowed = false;
         currentWord = "";
-        if (clearProbeAll) {
-            EstadoPrueba.limpiar();
-        } else {
-            EstadoPrueba.palabra(this, false, 0);
-        }
+        hasActiveSelection = false;
+        EstadoPrueba.limpiarPalabra();
     }
 
     @Override

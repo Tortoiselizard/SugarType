@@ -56,7 +56,7 @@ final class EstadoPrueba {
         boolean encendido = interruptorEncendido(contexto);
         synchronized (CERROJO) {
             if (!encendido) {
-                vaciar();
+                vaciarTodo();
                 return;
             }
             activo = true;
@@ -115,7 +115,7 @@ final class EstadoPrueba {
         boolean encendido = interruptorEncendido(contexto);
         synchronized (CERROJO) {
             if (!encendido) {
-                vaciar();
+                vaciarTodo();
                 return;
             }
             activo = true;
@@ -125,14 +125,21 @@ final class EstadoPrueba {
         }
     }
 
-    /** Olvida todo (al ocultarse el teclado o al apagarse el interruptor). */
+    /** Olvida el estado de toques del servicio flotante sin pisar el estado de palabra del IME. */
     static void limpiar() {
         synchronized (CERROJO) {
-            vaciar();
+            vaciarToques();
         }
     }
 
-    private static void vaciar() {
+    /** Olvida el estado de palabra del IME (al salir del campo o destruirse el servicio). */
+    static void limpiarPalabra() {
+        synchronized (CERROJO) {
+            vaciarPalabra();
+        }
+    }
+
+    private static void vaciarToques() {
         activo = false;
         presionada = false;
         tecla = "-";
@@ -141,9 +148,17 @@ final class EstadoPrueba {
         ultimo = "-";
         seq = 0;
         escritos = 0;
+    }
+
+    private static void vaciarPalabra() {
         sugerir = false;
         palabraLen = 0;
         palabraSeq = 0;
+    }
+
+    private static void vaciarTodo() {
+        vaciarToques();
+        vaciarPalabra();
     }
 
     /** La línea que lee la herramienta. Si el interruptor está apagado, no dice nada de ninguna tecla. */
@@ -151,7 +166,7 @@ final class EstadoPrueba {
         boolean encendido = interruptorEncendido(contexto);
         synchronized (CERROJO) {
             if (!encendido) {
-                vaciar();
+                vaciarTodo();
                 return "SugarType-verificacion: activo=no";
             }
             return "SugarType-verificacion: activo=si"

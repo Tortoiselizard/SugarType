@@ -1,16 +1,19 @@
 package com.example.customkeyboardsystemlevel;
 
+import android.annotation.SuppressLint;
 import android.app.Service;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
+import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -134,6 +137,10 @@ public class FloatingButtonService extends Service {
     private Orientation editSizeBarOrientation = null;
     private String editSizeBarLayoutId = null;
     private boolean updatingSizeControls = false;
+
+    // Sonda temporal Camino B (SUG-87): ventana transparente sobre la zona de botones, solo bajo interruptor de pruebas.
+    private View traceOverlayBView = null;
+    private WindowManager.LayoutParams traceOverlayBParams = null;
 
     // Posición inicial por defecto si no se encuentra ninguna guardada.
     private static final int DEFAULT_INITIAL_X = 0;
@@ -648,6 +655,7 @@ public class FloatingButtonService extends Service {
                 }
             }
             buttonsVisible = true;
+            syncTraceOverlayB();
             return;
         }
         updateButtons(items, animateEnter);
@@ -658,6 +666,7 @@ public class FloatingButtonService extends Service {
         buttonsVisible = false;
         visibilityTransitionGeneration++;
         final int exitGeneration = visibilityTransitionGeneration;
+        removeTraceOverlayB();
         cancelKeyRepeat();
         cancelModifierHold();
         modifierLockedOnHold = false;
@@ -738,6 +747,7 @@ public class FloatingButtonService extends Service {
         swipeModifierLocked = false;
         cancelPendingMount();
         hideEditSizeBar();
+        removeTraceOverlayB();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setModifierPressed(false);
@@ -903,6 +913,114 @@ public class FloatingButtonService extends Service {
 
         currentItems = new ArrayList<>(items);
         buttonsVisible = !floatingButtons.isEmpty();
+        syncTraceOverlayB();
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private void syncTraceOverlayB() {
+        if (!buttonsVisible
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || floatingButtons.isEmpty()
+                || !EstadoPrueba.caminoBActivo(this)) {
+            removeTraceOverlayB();
+            return;
+        }
+        if (traceOverlayBView != null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int minX = Integer.MAX_VALUE;
+        int minY = Integer.MAX_VALUE;
+        int maxX = Integer.MIN_VALUE;
+        int maxY = Integer.MIN_VALUE;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            int w = entry.view.getWidth() > 0
+                    ? entry.view.getWidth()
+                    : Math.round(entry.view.getSizeDp() * density);
+            int h = entry.view.getHeight() > 0
+                    ? entry.view.getHeight()
+                    : Math.round(entry.view.getSizeDp() * density);
+            minX = Math.min(minX, entry.params.x);
+            minY = Math.min(minY, entry.params.y);
+            maxX = Math.max(maxX, entry.params.x + w);
+            maxY = Math.max(maxY, entry.params.y + h);
+        }
+        int width = Math.max(1, maxX - minX);
+        int height = Math.max(1, maxY - minY);
+        int layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        View overlay = new View(this);
+        overlay.setBackgroundColor(Color.TRANSPARENT);
+        overlay.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    EstadoPrueba.trazoInicio(
+                            FloatingButtonService.this,
+                            "overlayB",
+                            event.getRawX(),
+                            event.getRawY(),
+                            event.getEventTime(),
+                            SystemClock.uptimeMillis()
+                    );
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    EstadoPrueba.trazoMueve(
+                            "overlayB",
+                            event.getRawX(),
+                            event.getRawY(),
+                            event.getEventTime(),
+                            SystemClock.uptimeMillis(),
+                            event.getHistorySize()
+                    );
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    EstadoPrueba.trazoFin(
+                            "overlayB",
+                            false,
+                            event.getRawX(),
+                            event.getRawY(),
+                            event.getEventTime(),
+                            SystemClock.uptimeMillis()
+                    );
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    EstadoPrueba.trazoFin(
+                            "overlayB",
+                            true,
+                            event.getRawX(),
+                            event.getRawY(),
+                            event.getEventTime(),
+                            SystemClock.uptimeMillis()
+                    );
+                    return true;
+                default:
+                    return false;
+            }
+        });
+        WindowManager.LayoutParams params = new WindowManager.LayoutParams(
+                width,
+                height,
+                layoutType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+        );
+        params.gravity = Gravity.TOP | Gravity.START;
+        params.x = minX;
+        params.y = minY;
+        params.windowAnimations = 0;
+        windowManager.addView(overlay, params);
+        traceOverlayBView = overlay;
+        traceOverlayBParams = params;
+    }
+
+    private void removeTraceOverlayB() {
+        if (traceOverlayBView != null) {
+            removeViewSafelyImmediate(traceOverlayBView);
+            traceOverlayBView = null;
+            traceOverlayBParams = null;
+        }
     }
     
     /**
@@ -989,6 +1107,16 @@ public class FloatingButtonService extends Service {
                             viewToDrag.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                         }
                         EstadoPrueba.abajo(FloatingButtonService.this, itemNumber, state.name()); // señal de pruebas (SUG-37)
+                        if (state == StatefulButtonView.State.WORKING) {
+                            EstadoPrueba.trazoInicio(
+                                    FloatingButtonService.this,
+                                    "btn:" + itemNumber,
+                                    event.getRawX(),
+                                    event.getRawY(),
+                                    event.getEventTime(),
+                                    SystemClock.uptimeMillis()
+                            );
+                        }
                         return true;
                     case MotionEvent.ACTION_MOVE:
                         // Solo permitimos el *arrastre de la vista* si el estado es EDITING.
@@ -1022,6 +1150,14 @@ public class FloatingButtonService extends Service {
                         } else {
                             // En modo WORKING, rastreamos el deslizamiento, la repetición direccional (SUG-74)
                             // y el fijado de modificadores direccionales (SUG-76).
+                            EstadoPrueba.trazoMueve(
+                                    "btn:" + itemNumber,
+                                    event.getRawX(),
+                                    event.getRawY(),
+                                    event.getEventTime(),
+                                    SystemClock.uptimeMillis(),
+                                    event.getHistorySize()
+                            );
                             float moveDeltaX = event.getRawX() - initialTouchX;
                             float moveDeltaY = event.getRawY() - initialTouchY;
                             boolean exceedsTouchSlop = Math.abs(moveDeltaX) > touchSlopPx
@@ -1091,6 +1227,14 @@ public class FloatingButtonService extends Service {
                         // Lógica de "click" vs "drag/swipe"
 
                         if (state == StatefulButtonView.State.WORKING) {
+                            EstadoPrueba.trazoFin(
+                                    "btn:" + itemNumber,
+                                    false,
+                                    event.getRawX(),
+                                    event.getRawY(),
+                                    event.getEventTime(),
+                                    SystemClock.uptimeMillis()
+                            );
                             // --- Lógica para WORKING: Click vs Hold vs Swipe vs Repetición ---
                             final boolean wasRepeatStarted = keyRepeatStarted;
                             final boolean wasRepeatEligible = repeatEligibleOnDown;
@@ -1242,6 +1386,16 @@ public class FloatingButtonService extends Service {
                         isMoving = false;
                         dragCancelledByRotation = false;
                         EstadoPrueba.cancela();
+                        if (state == StatefulButtonView.State.WORKING) {
+                            EstadoPrueba.trazoFin(
+                                    "btn:" + itemNumber,
+                                    true,
+                                    event.getRawX(),
+                                    event.getRawY(),
+                                    event.getEventTime(),
+                                    SystemClock.uptimeMillis()
+                            );
+                        }
                         return false; // igual que antes: no se pide consumir el evento
                 }
                 return false;
@@ -2015,6 +2169,38 @@ public class FloatingButtonService extends Service {
         if (lineaEstado.startsWith("SugarType-verificacion: activo=si")) {
             writer.println("SugarType-vistas: creadas=" + viewCreationCount
                     + " visibles=" + (buttonsVisible ? "si" : "no"));
+            String lineaTrazo = EstadoPrueba.lineaTrazo(this);
+            if (lineaTrazo != null) {
+                writer.println(lineaTrazo);
+            }
+            String lineaPuntos = EstadoPrueba.lineaTrazoPuntos(this);
+            if (lineaPuntos != null) {
+                writer.println(lineaPuntos);
+            }
+            if (traceOverlayBView != null && traceOverlayBParams != null) {
+                int[] ovLoc = new int[2];
+                traceOverlayBView.getLocationOnScreen(ovLoc);
+                writer.println("SugarType-overlayB: activo=si params="
+                        + traceOverlayBParams.x + "," + traceOverlayBParams.y
+                        + " screen=" + ovLoc[0] + "," + ovLoc[1]
+                        + " size=" + traceOverlayBParams.width + "x" + traceOverlayBParams.height);
+            } else {
+                writer.println("SugarType-overlayB: activo=no");
+            }
+            StringBuilder sbBotones = new StringBuilder("SugarType-botones:");
+            int[] loc = new int[2];
+            for (FloatingButtonEntry entry : floatingButtons) {
+                entry.view.getLocationOnScreen(loc);
+                int dx = loc[0] - entry.params.x;
+                int dy = loc[1] - entry.params.y;
+                sbBotones.append(" id=").append(entry.view.getButtonValue())
+                        .append("[p=").append(entry.params.x).append(",").append(entry.params.y)
+                        .append(" s=").append(loc[0]).append(",").append(loc[1])
+                        .append(" sz=").append(entry.view.getWidth()).append("x").append(entry.view.getHeight())
+                        .append(" d=").append(dx).append(",").append(dy)
+                        .append("]");
+            }
+            writer.println(sbBotones.toString());
         }
     }
 }

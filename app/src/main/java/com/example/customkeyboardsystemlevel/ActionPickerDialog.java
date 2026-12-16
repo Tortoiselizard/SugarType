@@ -66,7 +66,7 @@ public final class ActionPickerDialog {
     private TextView buttonTypeModifier;
     private TextView buttonTypeLayerSwitch;
     private TextView buttonTypeHideKeyboard;
-    private View typeGridRow4;
+    private TextView buttonTypeSuggestion;
     private TextView buttonTypeRepeatPrimary;
 
     private View panelNone;
@@ -76,6 +76,7 @@ public final class ActionPickerDialog {
     private View panelLayerSwitch;
     private View panelHideKeyboard;
     private View panelRepeatPrimary;
+    private View panelSuggestion;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -236,7 +237,7 @@ public final class ActionPickerDialog {
         buttonTypeModifier = root.findViewById(R.id.buttonTypeModifier);
         buttonTypeLayerSwitch = root.findViewById(R.id.buttonTypeLayerSwitch);
         buttonTypeHideKeyboard = root.findViewById(R.id.buttonTypeHideKeyboard);
-        typeGridRow4 = root.findViewById(R.id.typeGridRow4);
+        buttonTypeSuggestion = root.findViewById(R.id.buttonTypeSuggestion);
         buttonTypeRepeatPrimary = root.findViewById(R.id.buttonTypeRepeatPrimary);
 
         buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
@@ -245,8 +246,9 @@ public final class ActionPickerDialog {
         buttonTypeModifier.setOnClickListener(v -> selectType(ActionType.MODIFIER));
         buttonTypeLayerSwitch.setOnClickListener(v -> selectType(ActionType.LAYER_SWITCH));
         buttonTypeHideKeyboard.setOnClickListener(v -> selectType(ActionType.HIDE_KEYBOARD));
+        buttonTypeSuggestion.setOnClickListener(v -> selectType(ActionType.SUGGESTION));
         buttonTypeRepeatPrimary.setOnClickListener(v -> selectType(ActionType.REPEAT_PRIMARY));
-        typeGridRow4.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
+        buttonTypeRepeatPrimary.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
         panelConfig.setBackground(makeRoundedDrawable(
@@ -263,6 +265,7 @@ public final class ActionPickerDialog {
         panelLayerSwitch = root.findViewById(R.id.panelLayerSwitch);
         panelHideKeyboard = root.findViewById(R.id.panelHideKeyboard);
         panelRepeatPrimary = root.findViewById(R.id.panelRepeatPrimary);
+        panelSuggestion = root.findViewById(R.id.panelSuggestion);
 
         View panelHideHighlight = root.findViewById(R.id.panelHideKeyboardHighlight);
         panelHideHighlight.setBackground(makeRoundedDrawable(
@@ -290,6 +293,21 @@ public final class ActionPickerDialog {
         panelRepeatIcon.setBackground(makeRoundedDrawable(
                 ContextCompat.getColor(context, R.color.style_sheet_bg),
                 ContextCompat.getColor(context, R.color.action_chip_repeat_border),
+                1,
+                999
+        ));
+
+        View panelSuggestionHighlight = root.findViewById(R.id.panelSuggestionHighlight);
+        panelSuggestionHighlight.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.action_chip_suggestion_bg),
+                ContextCompat.getColor(context, R.color.action_chip_suggestion_border),
+                1,
+                10
+        ));
+        View panelSuggestionIcon = root.findViewById(R.id.panelSuggestionIcon);
+        panelSuggestionIcon.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.action_chip_suggestion_border),
                 1,
                 999
         ));
@@ -382,6 +400,8 @@ public final class ActionPickerDialog {
                 return KeyAction.hideKeyboard();
             case REPEAT_PRIMARY:
                 return gesture == GestureType.HOLD ? KeyAction.repeatPrimary() : KeyAction.none();
+            case SUGGESTION:
+                return KeyAction.suggestion();
             case NONE:
             default:
                 return KeyAction.none();
@@ -395,6 +415,7 @@ public final class ActionPickerDialog {
         styleTypeOption(buttonTypeModifier, draftType == ActionType.MODIFIER);
         styleLayerTypeOption(buttonTypeLayerSwitch, draftType == ActionType.LAYER_SWITCH);
         styleHideKeyboardTypeOption(buttonTypeHideKeyboard, draftType == ActionType.HIDE_KEYBOARD);
+        styleSuggestionTypeOption(buttonTypeSuggestion, draftType == ActionType.SUGGESTION);
         styleRepeatPrimaryTypeOption(buttonTypeRepeatPrimary, draftType == ActionType.REPEAT_PRIMARY);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
@@ -404,6 +425,7 @@ public final class ActionPickerDialog {
         panelLayerSwitch.setVisibility(draftType == ActionType.LAYER_SWITCH ? View.VISIBLE : View.GONE);
         panelHideKeyboard.setVisibility(draftType == ActionType.HIDE_KEYBOARD ? View.VISIBLE : View.GONE);
         panelRepeatPrimary.setVisibility(draftType == ActionType.REPEAT_PRIMARY ? View.VISIBLE : View.GONE);
+        panelSuggestion.setVisibility(draftType == ActionType.SUGGESTION ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
@@ -451,6 +473,20 @@ public final class ActionPickerDialog {
                     10
             ));
             button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_repeat_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void styleSuggestionTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_suggestion_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_suggestion_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_suggestion_text));
         } else {
             styleTypeOption(button, false);
         }

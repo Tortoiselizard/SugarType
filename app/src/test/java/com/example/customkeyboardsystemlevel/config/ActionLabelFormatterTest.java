@@ -190,4 +190,17 @@ public class ActionLabelFormatterTest {
         assertEquals("", ActionLabelFormatter.formatDirectionalHintLabel(repeatAction));
         assertEquals("Repetir tecla", ActionLabelFormatter.formatListSummary(repeatAction));
     }
+
+    @Test
+    public void formatSuggestionActionReturnsCompactSymbolAndReadableSummary() {
+        KeyAction suggestionAction = KeyAction.suggestion();
+        assertEquals(ActionType.SUGGESTION, suggestionAction.getType());
+        assertEquals("", suggestionAction.getValue());
+        assertEquals(ActionType.SUGGESTION, ActionLabelFormatter.effectiveType(suggestionAction));
+        assertEquals(suggestionAction, new KeyAction(ActionType.SUGGESTION, "ignored"));
+
+        assertEquals("✦", ActionLabelFormatter.formatButtonLabel(suggestionAction, "3"));
+        assertEquals("✦", ActionLabelFormatter.formatDirectionalHintLabel(suggestionAction));
+        assertEquals("Sugerencia", ActionLabelFormatter.formatListSummary(suggestionAction));
+    }
 }

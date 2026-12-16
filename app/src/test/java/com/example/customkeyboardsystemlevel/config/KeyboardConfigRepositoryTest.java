@@ -354,4 +354,73 @@ public class KeyboardConfigRepositoryTest {
         assertTrue(reloadedLegacy.isFloatingButtonAnimationEnabled());
         assertEquals(reloadedEnabled.getLayouts(), reloadedLegacy.getLayouts());
     }
+
+    @Test
+    public void roundTripSaveAndLoadPreservesSuggestionActionAndLegacyConfigs() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+
+        baseLayer.setAction("1", GestureType.CLICK, KeyAction.suggestion());
+        baseLayer.setAction("1", GestureType.HOLD, KeyAction.suggestion());
+        baseLayer.setAction("1", GestureType.UP, KeyAction.suggestion());
+        baseLayer.setAction("2", GestureType.CLICK, KeyAction.text("a"));
+        baseLayer.setAction("2", GestureType.DOWN, KeyAction.hideKeyboard());
+
+        repository.save(config);
+        String savedJson = storage.getConfigJson();
+        assertNotNull(savedJson);
+        assertTrue(savedJson.contains("\"SUGGESTION\""));
+
+        KeyboardConfig reloaded = repository.load();
+        assertEquals(config, reloaded);
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("1", GestureType.UP));
+        assertEquals(KeyAction.text("a"), reloadedBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.hideKeyboard(), reloadedBase.getAction("2", GestureType.DOWN));
+
+        // Configuración vieja sin SUGGESTION se lee sin cambios.
+        String legacyJson = "{"
+                + "\"schemaVersion\":1,"
+                + "\"activeLayoutIds\":{\"PORTRAIT\":\"p1\",\"LANDSCAPE\":\"l1\"},"
+                + "\"layouts\":["
+                + "  {"
+                + "    \"id\":\"p1\",\"name\":\"Vertical\",\"orientation\":\"PORTRAIT\",\"baseLayerId\":\"base\","
+                + "    \"buttons\":[{\"id\":\"1\",\"x\":10,\"y\":20},{\"id\":\"2\",\"x\":90,\"y\":20}],"
+                + "    \"layers\":[{\"id\":\"base\",\"name\":\"Base\",\"buttonActions\":{"
+                + "      \"1\":{\"CLICK\":{\"type\":\"TEXT\",\"value\":\"hola\"},\"HOLD\":{\"type\":\"REPEAT_PRIMARY\",\"value\":\"\"}},"
+                + "      \"2\":{\"CLICK\":{\"type\":\"HIDE_KEYBOARD\",\"value\":\"\"}}"
+                + "    }}]"
+                + "  },"
+                + "  {"
+                + "    \"id\":\"l1\",\"name\":\"Horizontal\",\"orientation\":\"LANDSCAPE\",\"baseLayerId\":\"base\","
+                + "    \"buttons\":[{\"id\":\"1\",\"x\":15,\"y\":25}],"
+                + "    \"layers\":[{\"id\":\"base\",\"name\":\"Base\"}]"
+                + "  }"
+                + "]}";
+        storage.saveConfigJson(legacyJson);
+        KeyboardConfig legacyLoaded = repository.load();
+        LayerConfig legacyBase = legacyLoaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.text("hola"), legacyBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.repeatPrimary(), legacyBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.hideKeyboard(), legacyBase.getAction("2", GestureType.CLICK));
+
+        // Tipo desconocido (compatibilidad hacia atrás/adelante) cae en NONE sin romper nada.
+        String unknownTypeJson = savedJson.replace("\"SUGGESTION\"", "\"FUTURE_UNKNOWN_ACTION\"");
+        storage.saveConfigJson(unknownTypeJson);
+        KeyboardConfig fallbackLoaded = repository.load();
+        LayerConfig fallbackBase = fallbackLoaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.none(), fallbackBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.none(), fallbackBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.none(), fallbackBase.getAction("1", GestureType.UP));
+        assertEquals(KeyAction.text("a"), fallbackBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.hideKeyboard(), fallbackBase.getAction("2", GestureType.DOWN));
+    }
 }

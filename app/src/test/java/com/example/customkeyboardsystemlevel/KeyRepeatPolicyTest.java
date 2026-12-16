@@ -57,6 +57,7 @@ public class KeyRepeatPolicyTest {
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, KeyAction.modifier("SHIFT"), primary));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, KeyAction.layerSwitch("symbols"), primary));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, KeyAction.hideKeyboard(), primary));
+        assertFalse(KeyRepeatPolicy.canRepeat(true, true, KeyAction.suggestion(), primary));
     }
 
     @Test
@@ -69,6 +70,7 @@ public class KeyRepeatPolicyTest {
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.modifier("CTRL")));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.layerSwitch("symbols")));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.hideKeyboard()));
+        assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.suggestion()));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.repeatPrimary()));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.key("KEYCODE_ESCAPE")));
         assertFalse(KeyRepeatPolicy.canRepeat(true, true, repeatHold, KeyAction.key("KEYCODE_CAPS_LOCK")));
@@ -110,6 +112,7 @@ public class KeyRepeatPolicyTest {
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.none(), repeatableDir));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.text("O"), repeatableDir));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.layerSwitch("symbols"), repeatableDir));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, KeyAction.suggestion(), repeatableDir));
 
         // Acciones direccionales no repetibles
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, null));
@@ -117,6 +120,7 @@ public class KeyRepeatPolicyTest {
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.text("")));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.layerSwitch("symbols")));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.hideKeyboard()));
+        assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.suggestion()));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.modifier("SHIFT")));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_ESCAPE")));
         assertFalse(KeyRepeatPolicy.canRepeatDirection(true, true, repeatHold, KeyAction.key("KEYCODE_F1")));

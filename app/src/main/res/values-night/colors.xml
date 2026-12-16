@@ -32,6 +32,9 @@
     <color name="action_chip_repeat_bg">#3E1D2C</color>
     <color name="action_chip_repeat_text">#F48FB1</color>
     <color name="action_chip_repeat_border">#EC407A</color>
+    <color name="action_chip_suggestion_bg">#1E2240</color>
+    <color name="action_chip_suggestion_text">#9FA8DA</color>
+    <color name="action_chip_suggestion_border">#7986CB</color>
 
     <color name="layer_danger_btn_bg">#F2B8B5</color>
     <color name="layer_danger_btn_text">#601410</color>

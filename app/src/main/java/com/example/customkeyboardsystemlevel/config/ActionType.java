@@ -7,7 +7,8 @@ public enum ActionType {
     MODIFIER,
     LAYER_SWITCH,
     HIDE_KEYBOARD,
-    REPEAT_PRIMARY;
+    REPEAT_PRIMARY,
+    SUGGESTION;
 
     public static ActionType fromName(String name, ActionType fallback) {
         if (name == null || name.isEmpty()) {

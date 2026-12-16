@@ -6,6 +6,7 @@ public final class KeyAction {
     private static final KeyAction NONE_INSTANCE = new KeyAction(ActionType.NONE, "");
     private static final KeyAction HIDE_KEYBOARD_INSTANCE = new KeyAction(ActionType.HIDE_KEYBOARD, "");
     private static final KeyAction REPEAT_PRIMARY_INSTANCE = new KeyAction(ActionType.REPEAT_PRIMARY, "");
+    private static final KeyAction SUGGESTION_INSTANCE = new KeyAction(ActionType.SUGGESTION, "");
 
     private final ActionType type;
     private final String value;
@@ -15,6 +16,7 @@ public final class KeyAction {
         this.value = (this.type == ActionType.NONE
                 || this.type == ActionType.HIDE_KEYBOARD
                 || this.type == ActionType.REPEAT_PRIMARY
+                || this.type == ActionType.SUGGESTION
                 || value == null)
                 ? ""
                 : value;
@@ -58,6 +60,10 @@ public final class KeyAction {
 
     public static KeyAction repeatPrimary() {
         return REPEAT_PRIMARY_INSTANCE;
+    }
+
+    public static KeyAction suggestion() {
+        return SUGGESTION_INSTANCE;
     }
 
     public ActionType getType() {

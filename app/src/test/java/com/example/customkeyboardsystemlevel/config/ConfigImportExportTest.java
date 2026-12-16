@@ -598,6 +598,56 @@ public class ConfigImportExportTest {
         assertEquals(KeyAction.repeatPrimary(), normalizedBase.getAction("1", GestureType.HOLD));
     }
 
+    @Test
+    public void roundTripExportAndImportPreservesSuggestionActionAndHandlesUnknownType() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.DOWN, KeyAction.suggestion());
+        baseLayer.setAction("2", GestureType.CLICK, KeyAction.suggestion());
+        baseLayer.setAction("2", GestureType.HOLD, KeyAction.suggestion());
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"SUGGESTION\""));
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("1", GestureType.DOWN));
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.suggestion(), reloadedBase.getAction("2", GestureType.HOLD));
+        // Acciones previas en la misma tecla se conservan intactas.
+        assertEquals(KeyAction.text("hola"), reloadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.layerSwitch("symbols"), reloadedBase.getAction("1", GestureType.RIGHT));
+
+        // Un tipo desconocido en JSON importado cae a NONE sin fallar ni alterar el resto.
+        String unknownTypeJson = exportedJson.replace("\"SUGGESTION\"", "\"UNKNOWN_FUTURE_ACTION\"");
+        ConfigImportExport.ImportResult fallbackResult = targetRepo.importConfigJson(unknownTypeJson);
+        assertTrue(fallbackResult.isSuccess());
+        LayerConfig fallbackBase = fallbackResult.getConfig()
+                .getActiveLayout(Orientation.PORTRAIT)
+                .getBaseLayer();
+        assertEquals(KeyAction.none(), fallbackBase.getAction("1", GestureType.DOWN));
+        assertEquals(KeyAction.none(), fallbackBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.none(), fallbackBase.getAction("2", GestureType.HOLD));
+        assertEquals(KeyAction.text("hola"), fallbackBase.getAction("1", GestureType.CLICK));
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

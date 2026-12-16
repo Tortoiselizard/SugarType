@@ -37,6 +37,9 @@ final class EstadoPrueba {
     private static boolean sugerir = false;
     private static int palabraLen = 0;
     private static int palabraSeq = 0;
+    private static int sugLen = 0;
+    private static long sugUs = 0L;
+    private static int sugSeq = 0;
 
     private EstadoPrueba() {
     }
@@ -125,6 +128,21 @@ final class EstadoPrueba {
         }
     }
 
+    /** Resultado de búsqueda de sugerencia (solo largo y microsegundos; nunca el texto). */
+    static void sugerencia(Context contexto, int largoSugerencia, long duracionMicros) {
+        boolean encendido = interruptorEncendido(contexto);
+        synchronized (CERROJO) {
+            if (!encendido) {
+                vaciarTodo();
+                return;
+            }
+            activo = true;
+            sugLen = Math.max(0, largoSugerencia);
+            sugUs = Math.max(0L, duracionMicros);
+            sugSeq++;
+        }
+    }
+
     /** Olvida el estado de toques del servicio flotante sin pisar el estado de palabra del IME. */
     static void limpiar() {
         synchronized (CERROJO) {
@@ -154,6 +172,9 @@ final class EstadoPrueba {
         sugerir = false;
         palabraLen = 0;
         palabraSeq = 0;
+        sugLen = 0;
+        sugUs = 0L;
+        sugSeq = 0;
     }
 
     private static void vaciarTodo() {
@@ -179,7 +200,10 @@ final class EstadoPrueba {
                     + " escritos=" + escritos
                     + " sugerir=" + (sugerir ? "si" : "no")
                     + " palabra_len=" + palabraLen
-                    + " palabra_seq=" + palabraSeq;
+                    + " palabra_seq=" + palabraSeq
+                    + " sug_len=" + sugLen
+                    + " sug_us=" + sugUs
+                    + " sug_seq=" + sugSeq;
         }
     }
 }

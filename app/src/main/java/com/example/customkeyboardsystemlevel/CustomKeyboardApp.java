@@ -8,6 +8,8 @@ import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.text.InputType;
@@ -54,7 +56,14 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private static final long ROTATION_REOPEN_WINDOW_MS = 2500L;
     private static final long ROTATION_IGNORE_HIDE_MS = 1500L;
+    private static final long PREDICTOR_WAIT_STEP_MS = 25L;
+    private static final long PREDICTOR_MAX_WAIT_MS = 15_000L;
 
+    private static final Object PREDICTOR_BUILD_LOCK = new Object();
+    private static volatile WordPrefixPredictor sharedWordPrefixPredictor = null;
+    private static volatile WordDictionary sharedPredictorDictionary = null;
+    private static boolean predictorBuildInProgress = false;
+    private static WeakReference<CustomKeyboardApp> activeAppRef;
     private static WeakReference<KeyActionListener> activeListenerRef;
 
     private final ArrayList<Integer> dataList = new ArrayList<>();
@@ -74,6 +83,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private String currentLayoutId = null;
     private boolean suggestionsAllowed = false;
     private String currentWord = "";
+    private String currentSuggestion = "";
     private boolean hasActiveSelection = false;
 
     static void dispatchClick(String buttonValue) {
@@ -161,7 +171,9 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeAppRef = new WeakReference<>(this);
         SpanishDictionaryLoader.preloadAsync(getApplicationContext());
+        schedulePredictorBuildAsync();
 
         configRepository = new KeyboardConfigRepository(this);
         sharedPreferences = getSharedPreferences(SharedPrefsConfigStorage.CONFIG_PREFS_NAME, MODE_PRIVATE);
@@ -254,7 +266,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (InputVisibilityPolicy.shouldShowOnRequest(info != null, inputType, hasConnection)) {
             updateLastVisiblePackage(info);
             showFloatingButtons();
-            refreshSuggestionState(info, hasActiveSelection);
+            refreshSuggestionState(info, hasActiveSelection, true);
         }
         return false;
     }
@@ -299,7 +311,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        refreshSuggestionState(info, hasActiveSelection);
+        refreshSuggestionState(info, hasActiveSelection, true);
     }
 
     @Override
@@ -387,7 +399,7 @@ public class CustomKeyboardApp extends InputMethodService {
         EditorInfo info = getCurrentInputEditorInfo();
         updateLastVisiblePackage(info);
         showFloatingButtons();
-        refreshSuggestionState(info, hasActiveSelection);
+        refreshSuggestionState(info, hasActiveSelection, true);
     }
 
     @Override
@@ -489,6 +501,7 @@ public class CustomKeyboardApp extends InputMethodService {
             floatingButtonsVisible = true;
             FloatingButtonService.updateActiveLayer(baseLayerId);
             syncModifierVisuals();
+            FloatingButtonService.updateSuggestion(currentSuggestion);
         }
     }
 
@@ -519,6 +532,10 @@ public class CustomKeyboardApp extends InputMethodService {
         lastVisibleFinishUptimeMs = 0L;
         rotationIgnoreHideUntilMs = 0L;
         lastVisiblePackageName = null;
+        if (activeAppRef != null && activeAppRef.get() == this) {
+            activeAppRef.clear();
+            activeAppRef = null;
+        }
         if (activeListenerRef != null && activeListenerRef.get() == keyActionListener) {
             activeListenerRef.clear();
             activeListenerRef = null;
@@ -761,6 +778,96 @@ public class CustomKeyboardApp extends InputMethodService {
         return currentWord;
     }
 
+    String getCurrentSuggestion() {
+        return currentSuggestion;
+    }
+
+    private WordPrefixPredictor resolveWordPrefixPredictor() {
+        if (!SpanishDictionaryLoader.isLoaded()) {
+            schedulePredictorBuildAsync();
+            return null;
+        }
+        WordDictionary loaded = SpanishDictionaryLoader.getLoaded();
+        if (loaded == null || loaded.isEmpty()) {
+            return null;
+        }
+        WordPrefixPredictor predictor = sharedWordPrefixPredictor;
+        if (predictor != null && sharedPredictorDictionary == loaded) {
+            return predictor;
+        }
+        schedulePredictorBuildAsync();
+        return null;
+    }
+
+    private void schedulePredictorBuildAsync() {
+        if (SpanishDictionaryLoader.isLoaded()) {
+            WordDictionary loadedNow = SpanishDictionaryLoader.getLoaded();
+            if (loadedNow != null && !loadedNow.isEmpty()
+                    && sharedWordPrefixPredictor != null
+                    && sharedPredictorDictionary == loadedNow) {
+                return;
+            }
+        }
+        synchronized (PREDICTOR_BUILD_LOCK) {
+            if (predictorBuildInProgress) {
+                return;
+            }
+            predictorBuildInProgress = true;
+        }
+        Thread builderThread = new Thread(() -> {
+            try {
+                long deadlineMs = SystemClock.uptimeMillis() + PREDICTOR_MAX_WAIT_MS;
+                while (!SpanishDictionaryLoader.isLoaded()
+                        && SpanishDictionaryLoader.isLoading()
+                        && SystemClock.uptimeMillis() < deadlineMs) {
+                    try {
+                        Thread.sleep(PREDICTOR_WAIT_STEP_MS);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                }
+                if (!SpanishDictionaryLoader.isLoaded()) {
+                    return;
+                }
+                WordDictionary loaded = SpanishDictionaryLoader.getLoaded();
+                if (loaded == null || loaded.isEmpty()) {
+                    return;
+                }
+                if (sharedWordPrefixPredictor != null && sharedPredictorDictionary == loaded) {
+                    return;
+                }
+                WordPrefixPredictor built = new WordPrefixPredictor(loaded);
+                sharedPredictorDictionary = loaded;
+                sharedWordPrefixPredictor = built;
+                notifyPredictorReadyOnMainThread();
+            } finally {
+                synchronized (PREDICTOR_BUILD_LOCK) {
+                    predictorBuildInProgress = false;
+                }
+            }
+        }, "SugarType-PredictorBuilder");
+        builderThread.setDaemon(true);
+        builderThread.start();
+    }
+
+    private static void notifyPredictorReadyOnMainThread() {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            WeakReference<CustomKeyboardApp> ref = activeAppRef;
+            CustomKeyboardApp app = ref != null ? ref.get() : null;
+            if (app != null) {
+                app.onPredictorReady();
+            }
+        });
+    }
+
+    private void onPredictorReady() {
+        if (!suggestionsAllowed || hasActiveSelection || currentWord.isEmpty()) {
+            return;
+        }
+        updateCurrentSuggestion(hasActiveSelection, true);
+    }
+
     private static boolean hasInitialSelection(EditorInfo info) {
         return info != null
                 && info.initialSelStart >= 0
@@ -769,6 +876,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void refreshSuggestionState(EditorInfo info, boolean hasSelection) {
+        refreshSuggestionState(info, hasSelection, false);
+    }
+
+    private void refreshSuggestionState(EditorInfo info, boolean hasSelection, boolean forceSync) {
         InputConnection ic = getCurrentInputConnection();
         boolean hasConnection = ic != null;
         int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
@@ -780,13 +891,38 @@ public class CustomKeyboardApp extends InputMethodService {
             currentWord = CurrentWordExtractor.extract(beforeCursor);
         }
         EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
+        updateCurrentSuggestion(hasSelection, forceSync);
+    }
+
+    private void updateCurrentSuggestion(boolean hasSelection, boolean forceSync) {
+        long startNs = System.nanoTime();
+        String nextSuggestion;
+        if (!suggestionsAllowed || hasSelection || currentWord.isEmpty()) {
+            nextSuggestion = "";
+        } else {
+            WordPrefixPredictor predictor = resolveWordPrefixPredictor();
+            nextSuggestion = SuggestionDisplayPolicy.resolveBestSuggestion(
+                    predictor,
+                    suggestionsAllowed,
+                    hasSelection,
+                    currentWord
+            );
+        }
+        long durationUs = Math.max(0L, (System.nanoTime() - startNs) / 1_000L);
+        EstadoPrueba.sugerencia(this, nextSuggestion.length(), durationUs);
+        if (forceSync || !nextSuggestion.equals(currentSuggestion)) {
+            currentSuggestion = nextSuggestion;
+            FloatingButtonService.updateSuggestion(currentSuggestion);
+        }
     }
 
     private void clearSuggestionState() {
         suggestionsAllowed = false;
         currentWord = "";
+        currentSuggestion = "";
         hasActiveSelection = false;
         EstadoPrueba.limpiarPalabra();
+        FloatingButtonService.updateSuggestion("");
     }
 
     @Override

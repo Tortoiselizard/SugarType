@@ -69,6 +69,7 @@ public class FloatingButtonService extends Service {
     }
 
     private static WeakReference<FloatingButtonService> activeInstanceRef;
+    private static volatile String latestSuggestion = "";
 
     private WindowManager windowManager;
 
@@ -491,6 +492,7 @@ public class FloatingButtonService extends Service {
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(entry.view);
+            applySuggestionToView(entry.view);
         }
     }
 
@@ -536,6 +538,43 @@ public class FloatingButtonService extends Service {
         StatefulButtonView.ModifierVisualState primaryState =
                 ModifierVisualPolicy.resolvePrimaryVisualState(primary, currentModifierStates);
         view.setModifierVisualStates(overallState, primaryState);
+    }
+
+    /**
+     * Actualiza al instante la palabra sugerida en memoria dentro del proceso y en todos los
+     * botones con acción «Sugerencia» sin usar extras de Intent ni reconstruir vistas.
+     */
+    static void updateSuggestion(String suggestion) {
+        final String safeSuggestion = suggestion != null ? suggestion : "";
+        latestSuggestion = safeSuggestion;
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.applySuggestion(safeSuggestion);
+        } else {
+            service.mainHandler.post(() -> service.applySuggestion(latestSuggestion));
+        }
+    }
+
+    private void applySuggestion(String suggestion) {
+        String safe = suggestion != null ? suggestion : "";
+        for (FloatingButtonEntry entry : floatingButtons) {
+            applySuggestionToView(entry.view, safe);
+        }
+    }
+
+    private void applySuggestionToView(StatefulButtonView view) {
+        applySuggestionToView(view, latestSuggestion);
+    }
+
+    private void applySuggestionToView(StatefulButtonView view, String suggestion) {
+        if (view == null) {
+            return;
+        }
+        view.setSuggestionText(suggestion != null ? suggestion : "");
     }
 
     private void showButtons(ArrayList<Integer> items) {
@@ -589,6 +628,7 @@ public class FloatingButtonService extends Service {
                 entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
                 entry.view.refreshForLayer(activeLayout, activeLayerId);
                 applyModifierStateToView(entry.view);
+                applySuggestionToView(entry.view);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 if (animateEnter) {
                     entry.view.prepareForEnterAnimation();
@@ -798,6 +838,7 @@ public class FloatingButtonService extends Service {
             // Cargar y establecer la etiqueta del botón para la capa activa
             statefulButton.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(statefulButton);
+            applySuggestionToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
             // Esto asegura que el FrameLayout (padre) reciba los eventos táctiles
@@ -1884,6 +1925,7 @@ public class FloatingButtonService extends Service {
                         if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
                             statefulButton.refreshForLayer(activeLayout, activeLayerId);
                             applyModifierStateToView(statefulButton);
+                            applySuggestionToView(statefulButton);
                             break;
                         }
                     }

@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.LayerDrawable;
 import android.text.SpannableString;
 import android.text.Spanned;
+import android.text.TextUtils;
 import android.text.style.RelativeSizeSpan;
 import android.util.AttributeSet;
 import android.util.TypedValue;
@@ -78,6 +79,8 @@ public class StatefulButtonView extends FrameLayout {
     private ModifierVisualState primaryModifierVisualState = ModifierVisualState.OFF;
     private boolean modifierPressed = false;
     private boolean layerSwitchAction = false;
+    private boolean suggestionAction = false;
+    private String currentSuggestion = "";
     private String baseLabel = "";
 
     private static final int EDITING_BACKGROUND_COLOR = 0xFFF0F0F0;
@@ -240,6 +243,8 @@ public class StatefulButtonView extends FrameLayout {
             this.modifierPressed = false;
         }
         updateButtonState();
+        applyTextPresentation();
+        applyTextSize();
         updateButtonLabel();
     }
 
@@ -326,6 +331,29 @@ public class StatefulButtonView extends FrameLayout {
         return modifierPressed;
     }
 
+    public boolean isSuggestionAction() {
+        return suggestionAction;
+    }
+
+    /**
+     * Actualiza la palabra sugerida en memoria y repinta solo si este botón es de tipo
+     * «Sugerencia» en modo WORKING y el texto cambió (sin recrear vistas ni tocar WindowManager).
+     */
+    public void setSuggestionText(String suggestion) {
+        String next = suggestion != null ? suggestion : "";
+        if (next.equals(this.currentSuggestion)) {
+            return;
+        }
+        this.currentSuggestion = next;
+        if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                suggestionAction,
+                currentState == State.EDITING
+        )) {
+            applyTextSize();
+            updateButtonLabel();
+        }
+    }
+
     private void applySize() {
         if (button == null) {
             return;
@@ -349,8 +377,42 @@ public class StatefulButtonView extends FrameLayout {
         requestLayout();
     }
 
+    private void applyTextPresentation() {
+        if (button == null) {
+            return;
+        }
+        if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                suggestionAction,
+                currentState == State.EDITING
+        )) {
+            int horizontalPaddingPx = Math.round(
+                    dpToPx(getContext(), SuggestionDisplayPolicy.SUGGESTION_HORIZONTAL_PADDING_DP)
+            );
+            button.setSingleLine(true);
+            button.setMaxLines(1);
+            button.setEllipsize(TextUtils.TruncateAt.END);
+            button.setPadding(horizontalPaddingPx, 0, horizontalPaddingPx, 0);
+        } else {
+            button.setSingleLine(false);
+            button.setMaxLines(Integer.MAX_VALUE);
+            button.setEllipsize(null);
+            button.setPadding(0, 0, 0, 0);
+        }
+    }
+
     private void applyTextSize() {
         if (button == null) {
+            return;
+        }
+        if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                suggestionAction,
+                currentState == State.EDITING
+        )) {
+            float textSizeSp = SuggestionDisplayPolicy.calculateSuggestionTextSizeSp(
+                    sizeDp,
+                    currentSuggestion
+            );
+            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
             return;
         }
         boolean useCompactSize = assignedModifier != null
@@ -425,6 +487,7 @@ public class StatefulButtonView extends FrameLayout {
         this.layerSwitchAction = action.getType() == ActionType.LAYER_SWITCH
                 && activeLayout != null
                 && activeLayout.findLayerById(action.getValue()) != null;
+        this.suggestionAction = action.getType() == ActionType.SUGGESTION;
         this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue, activeLayout);
         if (hintsOverlay != null) {
             Map<GestureType, String> directionalHints = new EnumMap<>(GestureType.class);
@@ -439,6 +502,7 @@ public class StatefulButtonView extends FrameLayout {
             }
             hintsOverlay.setHints(directionalHints);
         }
+        applyTextPresentation();
         applyTextSize();
         updateButtonLabel();
         updateButtonState();
@@ -451,6 +515,18 @@ public class StatefulButtonView extends FrameLayout {
 
     private void updateButtonLabel() {
         if (button == null) {
+            return;
+        }
+        if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                suggestionAction,
+                currentState == State.EDITING
+        )) {
+            button.setText(SuggestionDisplayPolicy.resolveDisplayText(
+                    true,
+                    false,
+                    baseLabel,
+                    currentSuggestion
+            ));
             return;
         }
         String label = baseLabel != null ? baseLabel : "";

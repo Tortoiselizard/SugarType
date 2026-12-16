@@ -87,11 +87,13 @@ public class CustomKeyboardApp extends InputMethodService {
     private boolean suggestionsAllowed = false;
     private boolean learningAllowed = false;
     private boolean userWordLearningEnabled = KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED;
+    private CurrentWordExtractor.WordContext currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
     private String currentWord = "";
     private String currentSuggestion = "";
     private boolean hasActiveSelection = false;
     private boolean swipeTypingModeEnabled = false;
     private UserWordStore userWordStore;
+    private UserBigramStore userBigramStore;
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -194,6 +196,8 @@ public class CustomKeyboardApp extends InputMethodService {
         schedulePredictorBuildAsync();
         userWordStore = UserWordStore.getInstance(getApplicationContext());
         userWordStore.loadAsync();
+        userBigramStore = UserBigramStore.getInstance(getApplicationContext());
+        userBigramStore.loadAsync();
 
         configRepository = new KeyboardConfigRepository(this);
         sharedPreferences = getSharedPreferences(SharedPrefsConfigStorage.CONFIG_PREFS_NAME, MODE_PRIVATE);
@@ -362,6 +366,9 @@ public class CustomKeyboardApp extends InputMethodService {
         clearSuggestionState();
         if (userWordStore != null) {
             userWordStore.flushAsync();
+        }
+        if (userBigramStore != null) {
+            userBigramStore.flushAsync();
         }
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
@@ -588,6 +595,10 @@ public class CustomKeyboardApp extends InputMethodService {
         if (userWordStore != null) {
             userWordStore.flushAsync();
             userWordStore = null;
+        }
+        if (userBigramStore != null) {
+            userBigramStore.flushAsync();
+            userBigramStore = null;
         }
         activeLayerController.clear();
         dataList.clear();
@@ -850,11 +861,16 @@ public class CustomKeyboardApp extends InputMethodService {
         if (hasActiveSelection || (selectedText != null && selectedText.length() > 0)) {
             return;
         }
-        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
-        String freshWord = CurrentWordExtractor.extract(beforeCursor);
-        SuggestionCommitPlanner.CommitPlan plan = SuggestionCommitPlanner.plan(freshWord, currentSuggestion);
+        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_CONTEXT_LOOKBACK_CHARS, 0);
+        CurrentWordExtractor.WordContext freshContext = CurrentWordExtractor.extractWordContext(beforeCursor);
+        boolean staleNextWordContext = freshContext.getCurrentWord().isEmpty()
+                && !freshContext.getPreviousWord().equals(currentWordContext.getPreviousWord());
+        SuggestionCommitPlanner.CommitPlan plan = staleNextWordContext
+                ? null
+                : SuggestionCommitPlanner.planForContext(freshContext, currentSuggestion);
         if (plan == null) {
-            currentWord = freshWord;
+            currentWordContext = freshContext;
+            currentWord = freshContext.getCurrentWord();
             EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
             updateCurrentSuggestion(false, false);
             return;
@@ -869,8 +885,13 @@ public class CustomKeyboardApp extends InputMethodService {
             ic.endBatchEdit();
         }
         EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
-        recordLearnedWord(plan.getTextToCommit().trim());
+        String committedWord = plan.getTextToCommit().trim();
+        recordLearnedWord(committedWord);
+        if (!freshContext.getPreviousWord().isEmpty()) {
+            recordLearnedBigram(freshContext.getPreviousWord(), committedWord);
+        }
         consumeOneShotModifiers();
+        currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
         currentWord = "";
         currentSuggestion = "";
         EstadoPrueba.palabra(this, suggestionsAllowed, 0);
@@ -1021,7 +1042,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void onPredictorReady() {
-        if (!suggestionsAllowed || hasActiveSelection || currentWord.isEmpty()) {
+        if (!suggestionsAllowed || hasActiveSelection) {
+            return;
+        }
+        if (currentWord.isEmpty() && !currentWordContext.endsWithSpace()) {
             return;
         }
         updateCurrentSuggestion(hasActiveSelection, true);
@@ -1052,10 +1076,12 @@ public class CustomKeyboardApp extends InputMethodService {
                 userWordLearningEnabled
         );
         if (!suggestionsAllowed || hasSelection) {
+            currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
             currentWord = "";
         } else {
-            CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
-            currentWord = CurrentWordExtractor.extract(beforeCursor);
+            CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_CONTEXT_LOOKBACK_CHARS, 0);
+            currentWordContext = CurrentWordExtractor.extractWordContext(beforeCursor);
+            currentWord = currentWordContext.getCurrentWord();
         }
         EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
         updateCurrentSuggestion(hasSelection, forceSync);
@@ -1064,19 +1090,23 @@ public class CustomKeyboardApp extends InputMethodService {
     private void updateCurrentSuggestion(boolean hasSelection, boolean forceSync) {
         long startNs = System.nanoTime();
         String nextSuggestion;
-        if (!suggestionsAllowed || hasSelection || currentWord.isEmpty()) {
+        if (!suggestionsAllowed || hasSelection || (currentWord.isEmpty() && !currentWordContext.endsWithSpace())) {
             nextSuggestion = "";
         } else {
             WordPrefixPredictor predictor = resolveWordPrefixPredictor();
             UserWordDictionary userDictionary = (userWordLearningEnabled && userWordStore != null)
                     ? userWordStore.getDictionary()
                     : null;
-            nextSuggestion = SuggestionDisplayPolicy.resolveBestSuggestion(
+            UserBigramDictionary userBigramDictionary = (userWordLearningEnabled && userBigramStore != null)
+                    ? userBigramStore.getDictionary()
+                    : null;
+            nextSuggestion = NextWordPredictor.resolveBestSuggestion(
                     predictor,
                     userDictionary,
+                    userBigramDictionary,
                     suggestionsAllowed,
                     hasSelection,
-                    currentWord
+                    currentWordContext
             );
         }
         long durationUs = Math.max(0L, (System.nanoTime() - startNs) / 1_000L);
@@ -1090,6 +1120,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private void clearSuggestionState() {
         suggestionsAllowed = false;
         learningAllowed = false;
+        currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
         currentWord = "";
         currentSuggestion = "";
         hasActiveSelection = false;
@@ -1098,17 +1129,23 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void learnCompletedWordBeforeCursor() {
-        if (!learningAllowed || hasActiveSelection || userWordStore == null) {
+        if (!learningAllowed || hasActiveSelection || (userWordStore == null && userBigramStore == null)) {
             return;
         }
         InputConnection ic = getCurrentInputConnection();
         if (ic == null) {
             return;
         }
-        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
+        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_CONTEXT_LOOKBACK_CHARS, 0);
         String completedWord = UserWordLearningPolicy.extractCompletedWordBeforeTerminator(beforeCursor);
         if (!completedWord.isEmpty()) {
-            userWordStore.recordWord(completedWord);
+            if (userWordStore != null) {
+                userWordStore.recordWord(completedWord);
+            }
+            CurrentWordExtractor.WordContext context = CurrentWordExtractor.extractWordContext(beforeCursor);
+            if (!context.getPreviousWord().isEmpty() && completedWord.equals(context.getCurrentWord())) {
+                recordLearnedBigram(context.getPreviousWord(), completedWord);
+            }
         }
     }
 
@@ -1117,6 +1154,18 @@ public class CustomKeyboardApp extends InputMethodService {
             return;
         }
         userWordStore.recordWord(word);
+    }
+
+    private void recordLearnedBigram(String previousWord, String completedWord) {
+        if (!learningAllowed
+                || userBigramStore == null
+                || previousWord == null
+                || previousWord.isEmpty()
+                || completedWord == null
+                || completedWord.isEmpty()) {
+            return;
+        }
+        userBigramStore.recordBigram(previousWord, completedWord);
     }
 
     @Override

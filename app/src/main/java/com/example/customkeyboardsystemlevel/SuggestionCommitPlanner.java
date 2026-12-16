@@ -64,6 +64,34 @@ public final class SuggestionCommitPlanner {
         return new CommitPlan(currentWord.length(), casedWord + " ");
     }
 
+    /**
+     * Calcula el plan de inserción a partir del contexto completo del cursor (SUG-86):
+     * - Si hay palabra a medio escribir: reemplaza ese prefijo (comportamiento de SUG-83).
+     * - Si no hay palabra a medias pero el texto termina en espacio: borra 0 caracteres
+     *   e inserta la siguiente palabra seguida de un espacio.
+     * - En cualquier otro caso (por ejemplo si el cursor se movió tras un punto): devuelve {@code null}.
+     */
+    public static CommitPlan planForContext(CurrentWordExtractor.WordContext context, String suggestion) {
+        if (context == null || suggestion == null) {
+            return null;
+        }
+        if (!context.getCurrentWord().isEmpty()) {
+            return plan(context.getCurrentWord(), suggestion);
+        }
+        if (!context.endsWithSpace() || context.getPreviousWord().isEmpty()) {
+            return null;
+        }
+        String trimmedSuggestion = suggestion.trim();
+        if (trimmedSuggestion.isEmpty()) {
+            return null;
+        }
+        String normalizedSuggestion = WordPrefixPredictor.normalize(trimmedSuggestion);
+        if (normalizedSuggestion.isEmpty()) {
+            return null;
+        }
+        return new CommitPlan(0, trimmedSuggestion + " ");
+    }
+
     private static CaseStyle detectCaseStyle(String rawPrefix) {
         int letterCount = 0;
         boolean allUpper = true;

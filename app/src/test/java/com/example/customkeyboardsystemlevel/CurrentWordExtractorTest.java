@@ -3,6 +3,8 @@ package com.example.customkeyboardsystemlevel;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 
 public class CurrentWordExtractorTest {
 
@@ -41,5 +43,49 @@ public class CurrentWordExtractorTest {
         assertEquals("hola", CurrentWordExtractor.extract("--hola"));
         assertEquals("", CurrentWordExtractor.extract("hola -"));
         assertEquals("", CurrentWordExtractor.extract("hola '"));
+    }
+
+    @Test
+    public void extractsPreviousWordAfterSpaceAndWhileTypingPrefix() {
+        CurrentWordExtractor.WordContext afterSpace = CurrentWordExtractor.extractWordContext("buenos ");
+        assertEquals("buenos", afterSpace.getPreviousWord());
+        assertEquals("", afterSpace.getCurrentWord());
+        assertTrue(afterSpace.endsWithSpace());
+
+        CurrentWordExtractor.WordContext withPrefix = CurrentWordExtractor.extractWordContext("Hola, buenos d");
+        assertEquals("buenos", withPrefix.getPreviousWord());
+        assertEquals("d", withPrefix.getCurrentWord());
+        assertFalse(withPrefix.endsWithSpace());
+
+        CurrentWordExtractor.WordContext afterOpening = CurrentWordExtractor.extractWordContext("¿buenos ");
+        assertEquals("buenos", afterOpening.getPreviousWord());
+        assertEquals("", afterOpening.getCurrentWord());
+        assertTrue(afterOpening.endsWithSpace());
+    }
+
+    @Test
+    public void clearsPreviousWordAcrossSentenceBoundariesOrNonWordTokens() {
+        CurrentWordExtractor.WordContext afterComma = CurrentWordExtractor.extractWordContext("Hola, ");
+        assertEquals("", afterComma.getPreviousWord());
+        assertEquals("", afterComma.getCurrentWord());
+        assertTrue(afterComma.endsWithSpace());
+
+        CurrentWordExtractor.WordContext afterPeriod = CurrentWordExtractor.extractWordContext("Hola. ");
+        assertEquals("", afterPeriod.getPreviousWord());
+        assertTrue(afterPeriod.endsWithSpace());
+
+        CurrentWordExtractor.WordContext afterNewline = CurrentWordExtractor.extractWordContext("buenos\nd");
+        assertEquals("", afterNewline.getPreviousWord());
+        assertEquals("d", afterNewline.getCurrentWord());
+        assertFalse(afterNewline.endsWithSpace());
+
+        CurrentWordExtractor.WordContext afterEmail = CurrentWordExtractor.extractWordContext("user@mail.com ");
+        assertEquals("", afterEmail.getPreviousWord());
+
+        CurrentWordExtractor.WordContext afterDigits = CurrentWordExtractor.extractWordContext("hola123 ");
+        assertEquals("", afterDigits.getPreviousWord());
+
+        CurrentWordExtractor.WordContext afterLeadingDigits = CurrentWordExtractor.extractWordContext("123hola ");
+        assertEquals("", afterLeadingDigits.getPreviousWord());
     }
 }

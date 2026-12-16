@@ -81,4 +81,36 @@ public class SuggestionCommitPlannerTest {
         modifiers.consumeOneShot();
         assertEquals(ModifierStateManager.ModifierState.LOCKED, modifiers.getState(ModifierKey.SHIFT));
     }
+
+    @Test
+    public void insertsNextWordAfterSpaceWithoutDeletingPreviousText() {
+        CurrentWordExtractor.WordContext ctx = CurrentWordExtractor.extractWordContext("buenos ");
+        SuggestionCommitPlanner.CommitPlan plan = SuggestionCommitPlanner.planForContext(ctx, "días");
+
+        assertNotNull(plan);
+        assertEquals(0, plan.getDeleteBeforeCount());
+        assertEquals("días ", plan.getTextToCommit());
+    }
+
+    @Test
+    public void returnsNullForNextWordWhenContextHasNoPreviousWordOrNoTrailingSpace() {
+        CurrentWordExtractor.WordContext afterPeriod = CurrentWordExtractor.extractWordContext("Hola. ");
+        assertNull(SuggestionCommitPlanner.planForContext(afterPeriod, "días"));
+
+        CurrentWordExtractor.WordContext noSpace = CurrentWordExtractor.extractWordContext("Hola.");
+        assertNull(SuggestionCommitPlanner.planForContext(noSpace, "días"));
+
+        CurrentWordExtractor.WordContext empty = CurrentWordExtractor.extractWordContext("");
+        assertNull(SuggestionCommitPlanner.planForContext(empty, "días"));
+    }
+
+    @Test
+    public void delegatesToPrefixReplacementWhenContextHasPartialCurrentWord() {
+        CurrentWordExtractor.WordContext ctx = CurrentWordExtractor.extractWordContext("buenos d");
+        SuggestionCommitPlanner.CommitPlan plan = SuggestionCommitPlanner.planForContext(ctx, "días");
+
+        assertNotNull(plan);
+        assertEquals(1, plan.getDeleteBeforeCount());
+        assertEquals("días ", plan.getTextToCommit());
+    }
 }

@@ -35,4 +35,21 @@ public final class ButtonHapticPolicy {
                 && buttonsVisible
                 && hapticFeedbackEnabled;
     }
+
+    /**
+     * Decide si disparar la vibración ligera del toque al escribir una palabra por trazo (SUG-91).
+     * Si el trazo no encajó con ninguna palabra o el campo fue ignorado ({@code wordCommitted == false}),
+     * no vibra nada (decisión de Troy, 2026-12-14).
+     */
+    public static boolean shouldTriggerSwipeWordCommit(
+            StatefulButtonView.State state,
+            boolean buttonsVisible,
+            boolean hapticFeedbackEnabled,
+            boolean wordCommitted
+    ) {
+        return state == StatefulButtonView.State.WORKING
+                && buttonsVisible
+                && hapticFeedbackEnabled
+                && wordCommitted;
+    }
 }

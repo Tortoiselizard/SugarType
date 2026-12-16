@@ -42,6 +42,24 @@ public final class GlideWordDecoder {
         return a.word.compareTo(b.word);
     };
 
+    private static final Comparator<ScoredCandidate> SCORED_ORDER = (a, b) -> {
+        int covCmp = Integer.compare(b.coveredButtons, a.coveredButtons);
+        if (covCmp != 0) {
+            return covCmp;
+        }
+        return RANK_ORDER.compare(a.entry, b.entry);
+    };
+
+    private static final class ScoredCandidate {
+        final IndexedWord entry;
+        final int coveredButtons;
+
+        ScoredCandidate(IndexedWord entry, int coveredButtons) {
+            this.entry = entry;
+            this.coveredButtons = coveredButtons;
+        }
+    }
+
     private static final class IndexedWord {
         final String word;
         final int frequency;
@@ -213,6 +231,7 @@ public final class GlideWordDecoder {
         int[] pathMasks = new int[pathLen];
         Map<String, Integer> maskCache = new HashMap<>();
         int allPathMask = 0;
+        int maxPossibleCoverage = 0;
 
         for (int i = 0; i < pathLen; i++) {
             String buttonId = buttonPath.get(i);
@@ -227,7 +246,10 @@ public final class GlideWordDecoder {
                 }
             }
             pathMasks[i] = mask;
-            allPathMask |= mask;
+            if (mask != 0) {
+                allPathMask |= mask;
+                maxPossibleCoverage++;
+            }
         }
 
         int firstMask = pathMasks[0];
@@ -236,7 +258,7 @@ public final class GlideWordDecoder {
             return Collections.emptyList();
         }
 
-        List<IndexedWord> top = new ArrayList<>(Math.min(limit, 16));
+        List<ScoredCandidate> top = new ArrayList<>(Math.min(limit, 16));
 
         // Palabras de 1 sola letra solo encajan en recorridos de 1 solo boton.
         if (pathLen == 1) {
@@ -248,7 +270,7 @@ public final class GlideWordDecoder {
 
                 IndexedWord[] singleBucket = singleLetterBuckets[letterIdx];
                 if (singleBucket != null) {
-                    scanBucket(singleBucket, pathMasks, allPathMask, top, limit);
+                    scanBucket(singleBucket, pathMasks, allPathMask, maxPossibleCoverage, top, limit);
                 }
             }
         }
@@ -268,7 +290,7 @@ public final class GlideWordDecoder {
 
                 IndexedWord[] bucket = multiLetterBuckets[baseOffset + lastIdx];
                 if (bucket != null) {
-                    scanBucket(bucket, pathMasks, allPathMask, top, limit);
+                    scanBucket(bucket, pathMasks, allPathMask, maxPossibleCoverage, top, limit);
                 }
             }
         }
@@ -278,8 +300,8 @@ public final class GlideWordDecoder {
         }
 
         List<String> words = new ArrayList<>(top.size());
-        for (IndexedWord entry : top) {
-            words.add(entry.word);
+        for (ScoredCandidate scored : top) {
+            words.add(scored.entry.word);
         }
         return words;
     }
@@ -288,35 +310,44 @@ public final class GlideWordDecoder {
             IndexedWord[] bucket,
             int[] pathMasks,
             int allPathMask,
-            List<IndexedWord> top,
+            int maxPossibleCoverage,
+            List<ScoredCandidate> top,
             int limit
     ) {
         for (int i = 0; i < bucket.length; i++) {
             IndexedWord candidate = bucket[i];
-            if (top.size() == limit && RANK_ORDER.compare(candidate, top.get(limit - 1)) >= 0) {
-                // El cajon esta ordenado por rango: el resto tampoco mejorara el top.
-                break;
+            if (top.size() == limit) {
+                ScoredCandidate worst = top.get(limit - 1);
+                if (worst.coveredButtons >= maxPossibleCoverage
+                        && RANK_ORDER.compare(candidate, worst.entry) >= 0) {
+                    // El top ya esta lleno con cobertura maxima y el cajon esta ordenado por rango.
+                    break;
+                }
             }
             if ((candidate.requiredMask & allPathMask) != candidate.requiredMask) {
                 continue;
             }
-            if (matchesMiddle(candidate.letterBits, pathMasks)) {
-                insertCandidate(top, candidate, limit);
+            int coveredButtons = countCoveredButtons(candidate.letterBits, pathMasks);
+            if (coveredButtons > 0) {
+                insertCandidate(top, candidate, coveredButtons, limit);
             }
         }
     }
 
     /**
-     * Comprueba si las letras intermedias de la palabra aparecen en orden a lo largo del recorrido.
+     * Comprueba si las letras intermedias de la palabra aparecen en orden a lo largo del recorrido
+     * y devuelve cuantos botones distintos del recorrido cubre la palabra (o -1 si no encaja).
      * La primera letra ya coincide con pathMasks[0] y la ultima con pathMasks[pathMasks.length - 1].
      * Dos letras consecutivas pueden salir del mismo boton (por ejemplo "ll", "rr" o MessagEase).
      */
-    private static boolean matchesMiddle(int[] letterBits, int[] pathMasks) {
+    private static int countCoveredButtons(int[] letterBits, int[] pathMasks) {
         int wordLen = letterBits.length;
-        if (wordLen <= 2) {
-            return true;
-        }
         int pathLen = pathMasks.length;
+        if (wordLen == 1) {
+            return 1;
+        }
+        int covered = 1; // primera letra en pathMasks[0]
+        int lastCoveredPos = 0;
         int pathPos = 0;
         for (int i = 1; i < wordLen - 1; i++) {
             int neededBit = letterBits[i];
@@ -324,21 +355,35 @@ public final class GlideWordDecoder {
                 pathPos++;
             }
             if (pathPos >= pathLen) {
-                return false;
+                return -1;
+            }
+            if (pathPos > lastCoveredPos) {
+                covered++;
+                lastCoveredPos = pathPos;
             }
         }
-        return true;
+        int lastIndex = pathLen - 1;
+        if (lastIndex > lastCoveredPos) {
+            covered++;
+        }
+        return covered;
     }
 
-    private static void insertCandidate(List<IndexedWord> top, IndexedWord candidate, int limit) {
+    private static void insertCandidate(
+            List<ScoredCandidate> top,
+            IndexedWord candidate,
+            int coveredButtons,
+            int limit
+    ) {
+        ScoredCandidate scored = new ScoredCandidate(candidate, coveredButtons);
         int pos = top.size();
-        while (pos > 0 && RANK_ORDER.compare(candidate, top.get(pos - 1)) < 0) {
+        while (pos > 0 && SCORED_ORDER.compare(scored, top.get(pos - 1)) < 0) {
             pos--;
         }
         if (pos >= limit) {
             return;
         }
-        top.add(pos, candidate);
+        top.add(pos, scored);
         if (top.size() > limit) {
             top.remove(top.size() - 1);
         }

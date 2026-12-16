@@ -329,4 +329,34 @@ public class GlideWordDecoderTest {
         assertTrue("El recorrido de 8 botones debe resolverse en menos de 50 ms (fue " + elapsedMs + " ms)",
                 elapsedMs < 50.0);
     }
+
+    @Test
+    public void bundledDictionaryPrioritizesPathCoverageOverShortHighFrequencyWords() throws IOException {
+        WordDictionary fullDictionary = loadBundledDictionary();
+        GlideWordDecoder decoder = new GlideWordDecoder(fullDictionary);
+
+        Map<String, Set<Character>> layout = new LinkedHashMap<>();
+        layout.put("bH", chars("h"));
+        layout.put("bO", chars("o"));
+        layout.put("bL", chars("l"));
+        layout.put("bA", chars("a"));
+        layout.put("bC", chars("c"));
+        layout.put("bS", chars("s"));
+        layout.put("bX", chars("x"));
+
+        // Recorrido directo h->o->l->a: "hola" cubre 4 botones y debe ganar a "ha" (solo 2).
+        List<String> holaResults = decoder.decode(Arrays.asList("bH", "bO", "bL", "bA"), layout, 5);
+        assertFalse(holaResults.isEmpty());
+        assertEquals("hola", holaResults.get(0));
+
+        // Con boton de paso h->x->o->l->a: "hola" sigue ganando a "ha".
+        List<String> holaDetour = decoder.decode(Arrays.asList("bH", "bX", "bO", "bL", "bA"), layout, 5);
+        assertFalse(holaDetour.isEmpty());
+        assertEquals("hola", holaDetour.get(0));
+
+        // Recorrido c->a->s->a: "casa" cubre 4 botones y debe ganar a palabras de 2 letras como "ca".
+        List<String> casaResults = decoder.decode(Arrays.asList("bC", "bA", "bS", "bA"), layout, 5);
+        assertFalse(casaResults.isEmpty());
+        assertEquals("casa", casaResults.get(0));
+    }
 }

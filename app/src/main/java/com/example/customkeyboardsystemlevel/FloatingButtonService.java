@@ -1306,7 +1306,16 @@ public class FloatingButtonService extends Service {
                                     );
                                     EstadoPrueba.trazo(FloatingButtonService.this, resolvedPath);
                                     EstadoPrueba.suelta("trazo");
-                                    CustomKeyboardApp.dispatchSwipeTrace(resolvedPath, swipeTraceLayerId);
+                                    CustomKeyboardApp.SwipeTraceResult traceResult =
+                                            CustomKeyboardApp.dispatchSwipeTrace(resolvedPath, swipeTraceLayerId);
+                                    if (ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                                            state,
+                                            buttonsVisible,
+                                            hapticFeedbackEnabled,
+                                            traceResult == CustomKeyboardApp.SwipeTraceResult.COMMITTED
+                                    )) {
+                                        viewToDrag.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                                    }
                                 } else {
                                     EstadoPrueba.cancela();
                                 }

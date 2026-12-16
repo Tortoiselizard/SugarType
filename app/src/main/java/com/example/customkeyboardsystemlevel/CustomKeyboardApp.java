@@ -31,6 +31,7 @@ import com.example.customkeyboardsystemlevel.config.KeyCatalog;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.config.SharedPrefsConfigStorage;
@@ -45,11 +46,17 @@ import java.util.Locale;
 
 public class CustomKeyboardApp extends InputMethodService {
 
+    enum SwipeTraceResult {
+        COMMITTED,
+        NO_MATCH,
+        IGNORED_FIELD
+    }
+
     private interface KeyActionListener {
         void onKeyClick(String buttonValue);
         void onKeyHold(String buttonValue);
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
-        void onSwipeTrace(List<String> buttonIds, String layerId);
+        SwipeTraceResult onSwipeTrace(List<String> buttonIds, String layerId);
         void onModifierLock(String buttonValue);
         void onSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction);
         boolean canRepeatPrimary(String buttonValue);
@@ -63,8 +70,11 @@ public class CustomKeyboardApp extends InputMethodService {
     private static final long PREDICTOR_MAX_WAIT_MS = 15_000L;
 
     private static final Object PREDICTOR_BUILD_LOCK = new Object();
+    private static final Object GLIDE_DECODER_LOCK = new Object();
     private static volatile WordPrefixPredictor sharedWordPrefixPredictor = null;
     private static volatile WordDictionary sharedPredictorDictionary = null;
+    private static volatile GlideWordDecoder sharedGlideWordDecoder = null;
+    private static volatile WordDictionary sharedGlideDictionary = null;
     private static boolean predictorBuildInProgress = false;
     private static WeakReference<CustomKeyboardApp> activeAppRef;
     private static WeakReference<KeyActionListener> activeListenerRef;
@@ -128,15 +138,16 @@ public class CustomKeyboardApp extends InputMethodService {
         }
     }
 
-    static void dispatchSwipeTrace(List<String> buttonIds, String layerId) {
+    static SwipeTraceResult dispatchSwipeTrace(List<String> buttonIds, String layerId) {
         if (buttonIds == null || buttonIds.isEmpty()) {
-            return;
+            return SwipeTraceResult.NO_MATCH;
         }
         WeakReference<KeyActionListener> ref = activeListenerRef;
         KeyActionListener listener = (ref != null) ? ref.get() : null;
-        if (listener != null) {
-            listener.onSwipeTrace(Collections.unmodifiableList(new ArrayList<>(buttonIds)), layerId);
+        if (listener == null) {
+            return SwipeTraceResult.IGNORED_FIELD;
         }
+        return listener.onSwipeTrace(Collections.unmodifiableList(new ArrayList<>(buttonIds)), layerId);
     }
 
     static void dispatchModifierLock(String buttonValue) {
@@ -227,8 +238,8 @@ public class CustomKeyboardApp extends InputMethodService {
             }
 
             @Override
-            public void onSwipeTrace(List<String> buttonIds, String layerId) {
-                handleSwipeTrace(buttonValueListOrEmpty(buttonIds), layerId);
+            public SwipeTraceResult onSwipeTrace(List<String> buttonIds, String layerId) {
+                return handleSwipeTrace(buttonValueListOrEmpty(buttonIds), layerId);
             }
 
             @Override
@@ -675,14 +686,86 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     /**
-     * Punto de conexión interno para la secuencia capturada en modo trazo (SUG-89).
-     * SUG-90 / SUG-91 conectarán aquí la búsqueda de palabra y su escritura.
+     * Decodifica y escribe en el campo la palabra mas probable del trazo capturado en modo trazo (SUG-91).
+     * Respeta la politica de sugerencias (SUG-80), Shift en 1x/FIJO, y aprendizaje local (SUG-84/85/86).
+     * Nunca registra con Log lo que se escribe.
      */
-    private void handleSwipeTrace(List<String> buttonIds, String layerId) {
-        if (!swipeTypingModeEnabled || buttonIds == null || buttonIds.isEmpty()) {
+    private SwipeTraceResult handleSwipeTrace(List<String> buttonIds, String layerId) {
+        if (!swipeTypingModeEnabled) {
+            return SwipeTraceResult.IGNORED_FIELD;
+        }
+        if (buttonIds == null || buttonIds.isEmpty()) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        EditorInfo info = getCurrentInputEditorInfo();
+        int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        if (!isSuggestionsAllowed()
+                || ic == null
+                || !SuggestionPolicy.shouldSuggest(info != null, true, inputType)) {
+            return SwipeTraceResult.IGNORED_FIELD;
+        }
+        GlideWordDecoder decoder = resolveGlideWordDecoder();
+        if (decoder == null || decoder.isEmpty()) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+        LayerConfig activeLayer = activeLayerController.getActiveLayer();
+        if (activeLayer == null) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+        List<String> candidates = decoder.decode(buttonIds, activeLayer, 1);
+        if (candidates == null || candidates.isEmpty()) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+        String bestWord = candidates.get(0);
+        if (bestWord == null || bestWord.trim().isEmpty()) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+
+        CharSequence charBeforeCursor = ic.getTextBeforeCursor(1, 0);
+        String previousWordForBigram = "";
+        if (learningAllowed && !hasActiveSelection && userBigramStore != null) {
+            CharSequence beforeCursorForLearning = ic.getTextBeforeCursor(
+                    CurrentWordExtractor.MAX_CONTEXT_LOOKBACK_CHARS,
+                    0
+            );
+            CurrentWordExtractor.WordContext learningCtx =
+                    CurrentWordExtractor.extractWordContext(beforeCursorForLearning);
+            if (!learningCtx.getCurrentWord().isEmpty()) {
+                previousWordForBigram = learningCtx.getCurrentWord();
+            } else {
+                previousWordForBigram = learningCtx.getPreviousWord();
+            }
+        }
+
+        ModifierStateManager.ModifierState shiftState = modifierStateManager.getState(ModifierKey.SHIFT);
+        String textToCommit = SwipeWordCommitFormatter.format(bestWord, charBeforeCursor, shiftState);
+        if (textToCommit.isEmpty()) {
+            return SwipeTraceResult.NO_MATCH;
+        }
+
+        ic.beginBatchEdit();
+        try {
+            ic.commitText(textToCommit, 1);
+        } finally {
+            ic.endBatchEdit();
+        }
+        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        consumeOneShotModifiers();
+        onSwipeWordCommitted(textToCommit.trim(), previousWordForBigram);
+        hasActiveSelection = false;
+        refreshSuggestionState(info, false, true);
+        return SwipeTraceResult.COMMITTED;
+    }
+
+    private void onSwipeWordCommitted(String committedWord, String previousWord) {
+        if (!learningAllowed || hasActiveSelection || committedWord == null || committedWord.isEmpty()) {
             return;
         }
-        // Intencionalmente sin escritura en SUG-89.
+        recordLearnedWord(committedWord);
+        if (previousWord != null && !previousWord.isEmpty()) {
+            recordLearnedBigram(previousWord, committedWord);
+        }
     }
 
     private static List<String> buttonValueListOrEmpty(List<String> buttonIds) {
@@ -962,6 +1045,30 @@ public class CustomKeyboardApp extends InputMethodService {
         return currentSuggestion;
     }
 
+    private GlideWordDecoder resolveGlideWordDecoder() {
+        if (!SpanishDictionaryLoader.isLoaded()) {
+            return null;
+        }
+        WordDictionary loaded = SpanishDictionaryLoader.getLoaded();
+        if (loaded == null || loaded.isEmpty()) {
+            return null;
+        }
+        GlideWordDecoder decoder = sharedGlideWordDecoder;
+        if (decoder != null && sharedGlideDictionary == loaded) {
+            return decoder;
+        }
+        synchronized (GLIDE_DECODER_LOCK) {
+            decoder = sharedGlideWordDecoder;
+            if (decoder != null && sharedGlideDictionary == loaded) {
+                return decoder;
+            }
+            GlideWordDecoder built = new GlideWordDecoder(loaded);
+            sharedGlideDictionary = loaded;
+            sharedGlideWordDecoder = built;
+            return built;
+        }
+    }
+
     private WordPrefixPredictor resolveWordPrefixPredictor() {
         if (!SpanishDictionaryLoader.isLoaded()) {
             schedulePredictorBuildAsync();
@@ -1014,13 +1121,21 @@ public class CustomKeyboardApp extends InputMethodService {
                 if (loaded == null || loaded.isEmpty()) {
                     return;
                 }
-                if (sharedWordPrefixPredictor != null && sharedPredictorDictionary == loaded) {
-                    return;
+                if (sharedWordPrefixPredictor == null || sharedPredictorDictionary != loaded) {
+                    WordPrefixPredictor built = new WordPrefixPredictor(loaded);
+                    sharedPredictorDictionary = loaded;
+                    sharedWordPrefixPredictor = built;
+                    notifyPredictorReadyOnMainThread();
                 }
-                WordPrefixPredictor built = new WordPrefixPredictor(loaded);
-                sharedPredictorDictionary = loaded;
-                sharedWordPrefixPredictor = built;
-                notifyPredictorReadyOnMainThread();
+                if (sharedGlideWordDecoder == null || sharedGlideDictionary != loaded) {
+                    synchronized (GLIDE_DECODER_LOCK) {
+                        if (sharedGlideWordDecoder == null || sharedGlideDictionary != loaded) {
+                            GlideWordDecoder builtGlide = new GlideWordDecoder(loaded);
+                            sharedGlideDictionary = loaded;
+                            sharedGlideWordDecoder = builtGlide;
+                        }
+                    }
+                }
             } finally {
                 synchronized (PREDICTOR_BUILD_LOCK) {
                     predictorBuildInProgress = false;

@@ -122,4 +122,56 @@ public class ButtonHapticPolicyTest {
                 false
         ));
     }
+
+    @Test
+    public void swipeWordCommitTriggersInWorkingModeWhenVisibleEnabledAndCommitted() {
+        assertTrue(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                StatefulButtonView.State.WORKING,
+                true,
+                true,
+                true
+        ));
+    }
+
+    @Test
+    public void swipeWordCommitSkipsWhenNoWordCommitted() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                StatefulButtonView.State.WORKING,
+                true,
+                true,
+                false
+        ));
+    }
+
+    @Test
+    public void swipeWordCommitSkipsInEditingModeOrNullState() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                StatefulButtonView.State.EDITING,
+                true,
+                true,
+                true
+        ));
+        assertFalse(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                null,
+                true,
+                true,
+                true
+        ));
+    }
+
+    @Test
+    public void swipeWordCommitSkipsWhenButtonsHiddenOrFlagDisabled() {
+        assertFalse(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                StatefulButtonView.State.WORKING,
+                false,
+                true,
+                true
+        ));
+        assertFalse(ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                StatefulButtonView.State.WORKING,
+                true,
+                false,
+                true
+        ));
+    }
 }

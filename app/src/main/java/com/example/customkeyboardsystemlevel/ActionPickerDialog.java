@@ -67,6 +67,7 @@ public final class ActionPickerDialog {
     private TextView buttonTypeLayerSwitch;
     private TextView buttonTypeHideKeyboard;
     private TextView buttonTypeSuggestion;
+    private TextView buttonTypeSwipeTypingMode;
     private TextView buttonTypeRepeatPrimary;
 
     private View panelNone;
@@ -77,6 +78,7 @@ public final class ActionPickerDialog {
     private View panelHideKeyboard;
     private View panelRepeatPrimary;
     private View panelSuggestion;
+    private View panelSwipeTypingMode;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -238,7 +240,9 @@ public final class ActionPickerDialog {
         buttonTypeLayerSwitch = root.findViewById(R.id.buttonTypeLayerSwitch);
         buttonTypeHideKeyboard = root.findViewById(R.id.buttonTypeHideKeyboard);
         buttonTypeSuggestion = root.findViewById(R.id.buttonTypeSuggestion);
+        buttonTypeSwipeTypingMode = root.findViewById(R.id.buttonTypeSwipeTypingMode);
         buttonTypeRepeatPrimary = root.findViewById(R.id.buttonTypeRepeatPrimary);
+        View typeGridRow5 = root.findViewById(R.id.typeGridRow5);
 
         buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
         buttonTypeText.setOnClickListener(v -> selectType(ActionType.TEXT));
@@ -247,7 +251,11 @@ public final class ActionPickerDialog {
         buttonTypeLayerSwitch.setOnClickListener(v -> selectType(ActionType.LAYER_SWITCH));
         buttonTypeHideKeyboard.setOnClickListener(v -> selectType(ActionType.HIDE_KEYBOARD));
         buttonTypeSuggestion.setOnClickListener(v -> selectType(ActionType.SUGGESTION));
+        buttonTypeSwipeTypingMode.setOnClickListener(v -> selectType(ActionType.SWIPE_TYPING_MODE));
         buttonTypeRepeatPrimary.setOnClickListener(v -> selectType(ActionType.REPEAT_PRIMARY));
+        if (typeGridRow5 != null) {
+            typeGridRow5.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
+        }
         buttonTypeRepeatPrimary.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
@@ -266,6 +274,7 @@ public final class ActionPickerDialog {
         panelHideKeyboard = root.findViewById(R.id.panelHideKeyboard);
         panelRepeatPrimary = root.findViewById(R.id.panelRepeatPrimary);
         panelSuggestion = root.findViewById(R.id.panelSuggestion);
+        panelSwipeTypingMode = root.findViewById(R.id.panelSwipeTypingMode);
 
         View panelHideHighlight = root.findViewById(R.id.panelHideKeyboardHighlight);
         panelHideHighlight.setBackground(makeRoundedDrawable(
@@ -308,6 +317,21 @@ public final class ActionPickerDialog {
         panelSuggestionIcon.setBackground(makeRoundedDrawable(
                 ContextCompat.getColor(context, R.color.style_sheet_bg),
                 ContextCompat.getColor(context, R.color.action_chip_suggestion_border),
+                1,
+                999
+        ));
+
+        View panelSwipeHighlight = root.findViewById(R.id.panelSwipeTypingModeHighlight);
+        panelSwipeHighlight.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.action_chip_swipe_bg),
+                ContextCompat.getColor(context, R.color.action_chip_swipe_border),
+                1,
+                10
+        ));
+        View panelSwipeIcon = root.findViewById(R.id.panelSwipeTypingModeIcon);
+        panelSwipeIcon.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.action_chip_swipe_border),
                 1,
                 999
         ));
@@ -402,6 +426,8 @@ public final class ActionPickerDialog {
                 return gesture == GestureType.HOLD ? KeyAction.repeatPrimary() : KeyAction.none();
             case SUGGESTION:
                 return KeyAction.suggestion();
+            case SWIPE_TYPING_MODE:
+                return KeyAction.swipeTypingMode();
             case NONE:
             default:
                 return KeyAction.none();
@@ -416,6 +442,7 @@ public final class ActionPickerDialog {
         styleLayerTypeOption(buttonTypeLayerSwitch, draftType == ActionType.LAYER_SWITCH);
         styleHideKeyboardTypeOption(buttonTypeHideKeyboard, draftType == ActionType.HIDE_KEYBOARD);
         styleSuggestionTypeOption(buttonTypeSuggestion, draftType == ActionType.SUGGESTION);
+        styleSwipeTypingModeTypeOption(buttonTypeSwipeTypingMode, draftType == ActionType.SWIPE_TYPING_MODE);
         styleRepeatPrimaryTypeOption(buttonTypeRepeatPrimary, draftType == ActionType.REPEAT_PRIMARY);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
@@ -426,6 +453,7 @@ public final class ActionPickerDialog {
         panelHideKeyboard.setVisibility(draftType == ActionType.HIDE_KEYBOARD ? View.VISIBLE : View.GONE);
         panelRepeatPrimary.setVisibility(draftType == ActionType.REPEAT_PRIMARY ? View.VISIBLE : View.GONE);
         panelSuggestion.setVisibility(draftType == ActionType.SUGGESTION ? View.VISIBLE : View.GONE);
+        panelSwipeTypingMode.setVisibility(draftType == ActionType.SWIPE_TYPING_MODE ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
@@ -487,6 +515,20 @@ public final class ActionPickerDialog {
                     10
             ));
             button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_suggestion_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void styleSwipeTypingModeTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_swipe_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_swipe_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_swipe_text));
         } else {
             styleTypeOption(button, false);
         }

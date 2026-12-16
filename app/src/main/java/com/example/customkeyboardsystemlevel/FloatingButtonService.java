@@ -70,6 +70,7 @@ public class FloatingButtonService extends Service {
 
     private static WeakReference<FloatingButtonService> activeInstanceRef;
     private static volatile String latestSuggestion = "";
+    private static volatile boolean latestSwipeTypingModeActive = false;
 
     private WindowManager windowManager;
 
@@ -121,6 +122,7 @@ public class FloatingButtonService extends Service {
     private Runnable swipeModifierHoldRunnable = null;
     private StatefulButtonView.Direction activeSwipeModifierDirection = StatefulButtonView.Direction.NONE;
     private boolean swipeModifierLocked = false;
+    private boolean swipeTypingModeActive = false;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -232,6 +234,8 @@ public class FloatingButtonService extends Service {
         workingOrientation = orientation;
         workingLayoutId = null;
         currentModifierStates.clear();
+        swipeTypingModeActive = false;
+        latestSwipeTypingModeActive = false;
         if (configRepository == null) {
             removeAllFloatingViews();
             buttonsVisible = false;
@@ -492,6 +496,7 @@ public class FloatingButtonService extends Service {
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(entry.view);
+            applySwipeTypingModeToView(entry.view);
             applySuggestionToView(entry.view);
         }
     }
@@ -577,6 +582,49 @@ public class FloatingButtonService extends Service {
         view.setSuggestionText(suggestion != null ? suggestion : "");
     }
 
+    /**
+     * Sincroniza al instante el estado del modo trazo en todos los botones montados
+     * y cancela cualquier repetición o fijado direccional activo al encenderlo (SUG-88).
+     */
+    static void updateSwipeTypingMode(boolean active) {
+        latestSwipeTypingModeActive = active;
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.applySwipeTypingMode(active);
+        } else {
+            service.mainHandler.post(() -> service.applySwipeTypingMode(latestSwipeTypingModeActive));
+        }
+    }
+
+    private void applySwipeTypingMode(boolean active) {
+        this.swipeTypingModeActive = active;
+        if (active) {
+            if (activeRepeatDirection != StatefulButtonView.Direction.NONE) {
+                cancelKeyRepeat();
+            }
+            cancelSwipeModifierHold();
+            swipeModifierLocked = false;
+        }
+        for (FloatingButtonEntry entry : floatingButtons) {
+            applySwipeTypingModeToView(entry.view, active);
+        }
+    }
+
+    private void applySwipeTypingModeToView(StatefulButtonView view) {
+        applySwipeTypingModeToView(view, swipeTypingModeActive);
+    }
+
+    private void applySwipeTypingModeToView(StatefulButtonView view, boolean active) {
+        if (view == null) {
+            return;
+        }
+        view.setSwipeTypingModeActive(active);
+    }
+
     private void showButtons(ArrayList<Integer> items) {
         showButtons(items, false);
     }
@@ -628,6 +676,7 @@ public class FloatingButtonService extends Service {
                 entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
                 entry.view.refreshForLayer(activeLayout, activeLayerId);
                 applyModifierStateToView(entry.view);
+                applySwipeTypingModeToView(entry.view);
                 applySuggestionToView(entry.view);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 if (animateEnter) {
@@ -666,6 +715,8 @@ public class FloatingButtonService extends Service {
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
+        swipeTypingModeActive = false;
+        latestSwipeTypingModeActive = false;
         activeLayerId = null;
         EstadoPrueba.limpiar();
         if (floatingButtons.isEmpty()) {
@@ -681,6 +732,7 @@ public class FloatingButtonService extends Service {
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.setModifierPressed(false);
             entry.view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
+            entry.view.setSwipeTypingModeActive(false);
             entry.params.flags = flagsForState(currentButtonState, false);
             if (entry.view.getParent() != null) {
                 windowManager.updateViewLayout(entry.view, entry.params);
@@ -736,11 +788,14 @@ public class FloatingButtonService extends Service {
         modifierLockedOnHold = false;
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        swipeTypingModeActive = false;
+        latestSwipeTypingModeActive = false;
         cancelPendingMount();
         hideEditSizeBar();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setModifierPressed(false);
+                entry.view.setSwipeTypingModeActive(false);
                 entry.view.resetAnimationState();
             }
             removeViewSafelyImmediate(entry.view);
@@ -838,6 +893,7 @@ public class FloatingButtonService extends Service {
             // Cargar y establecer la etiqueta del botón para la capa activa
             statefulButton.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(statefulButton);
+            applySwipeTypingModeToView(statefulButton);
             applySuggestionToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
@@ -1032,6 +1088,12 @@ public class FloatingButtonService extends Service {
                                     cancelKeyRepeat();
                                     cancelModifierHold();
                                 }
+                                if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeActive)) {
+                                    cancelSwipeModifierHold();
+                                    swipeModifierLocked = false;
+                                    lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                                    return true;
+                                }
                                 StatefulButtonView.Direction currentDirection =
                                         calculateSwipeDirection(moveDeltaX, moveDeltaY);
                                 EstadoPrueba.mueve(currentDirection.name()); // señal de pruebas (SUG-37)
@@ -1154,6 +1216,7 @@ public class FloatingButtonService extends Service {
                             
                             // 3. Detección de Swipe (Deslizamiento)
                             if (isMoving
+                                    && SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeActive)
                                     && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)
                                     && KeyRepeatPolicy.shouldTriggerSwipeOnRelease(
                                             true,
@@ -1296,7 +1359,8 @@ public class FloatingButtonService extends Service {
                 || direction == null
                 || direction == StatefulButtonView.Direction.NONE
                 || currentButtonState != StatefulButtonView.State.WORKING
-                || !buttonsVisible) {
+                || !buttonsVisible
+                || !SwipeTypingPolicy.shouldAllowDirectionalRepeat(swipeTypingModeActive)) {
             return false;
         }
         final String buttonValue = buttonView.getButtonValue();
@@ -1405,7 +1469,8 @@ public class FloatingButtonService extends Service {
                 || direction == null
                 || direction == StatefulButtonView.Direction.NONE
                 || currentButtonState != StatefulButtonView.State.WORKING
-                || !buttonsVisible) {
+                || !buttonsVisible
+                || !SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeActive)) {
             return false;
         }
         final String buttonValue = buttonView.getButtonValue();
@@ -1872,6 +1937,8 @@ public class FloatingButtonService extends Service {
                 syncAnimationPreference(configRepository.load());
             }
             currentModifierStates.clear();
+            swipeTypingModeActive = false;
+            latestSwipeTypingModeActive = false;
             hideEditSizeBar();
             boolean wasVisible = buttonsVisible;
             removeAllFloatingViews();
@@ -1925,6 +1992,7 @@ public class FloatingButtonService extends Service {
                         if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
                             statefulButton.refreshForLayer(activeLayout, activeLayerId);
                             applyModifierStateToView(statefulButton);
+                            applySwipeTypingModeToView(statefulButton);
                             applySuggestionToView(statefulButton);
                             break;
                         }
@@ -1978,6 +2046,8 @@ public class FloatingButtonService extends Service {
             activeInstanceRef = null;
         }
         currentModifierStates.clear();
+        swipeTypingModeActive = false;
+        latestSwipeTypingModeActive = false;
         activeLayerId = null;
         removeAllFloatingViews();
         buttonsVisible = false;
@@ -2014,7 +2084,8 @@ public class FloatingButtonService extends Service {
         writer.println(lineaEstado);
         if (lineaEstado.startsWith("SugarType-verificacion: activo=si")) {
             writer.println("SugarType-vistas: creadas=" + viewCreationCount
-                    + " visibles=" + (buttonsVisible ? "si" : "no"));
+                    + " visibles=" + (buttonsVisible ? "si" : "no")
+                    + " trazo=" + (swipeTypingModeActive ? "si" : "no"));
         }
     }
 }

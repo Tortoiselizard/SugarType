@@ -35,6 +35,9 @@
     <color name="action_chip_suggestion_bg">#E8EAF6</color>
     <color name="action_chip_suggestion_text">#283593</color>
     <color name="action_chip_suggestion_border">#5C6BC0</color>
+    <color name="action_chip_swipe_bg">#E0F2F1</color>
+    <color name="action_chip_swipe_text">#00695C</color>
+    <color name="action_chip_swipe_border">#26A69A</color>
 
     <color name="layer_danger_btn_bg">#B3261E</color>
     <color name="layer_danger_btn_text">#FFFFFF</color>

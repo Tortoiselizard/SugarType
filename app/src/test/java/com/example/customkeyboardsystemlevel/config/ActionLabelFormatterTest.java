@@ -203,4 +203,17 @@ public class ActionLabelFormatterTest {
         assertEquals("✦", ActionLabelFormatter.formatDirectionalHintLabel(suggestionAction));
         assertEquals("Sugerencia", ActionLabelFormatter.formatListSummary(suggestionAction));
     }
+
+    @Test
+    public void formatSwipeTypingModeActionReturnsCompactSymbolAndReadableSummary() {
+        KeyAction swipeAction = KeyAction.swipeTypingMode();
+        assertEquals(ActionType.SWIPE_TYPING_MODE, swipeAction.getType());
+        assertEquals("", swipeAction.getValue());
+        assertEquals(ActionType.SWIPE_TYPING_MODE, ActionLabelFormatter.effectiveType(swipeAction));
+        assertEquals(swipeAction, new KeyAction(ActionType.SWIPE_TYPING_MODE, "ignored"));
+
+        assertEquals("〰", ActionLabelFormatter.formatButtonLabel(swipeAction, "4"));
+        assertEquals("〰", ActionLabelFormatter.formatDirectionalHintLabel(swipeAction));
+        assertEquals("Modo trazo", ActionLabelFormatter.formatListSummary(swipeAction));
+    }
 }

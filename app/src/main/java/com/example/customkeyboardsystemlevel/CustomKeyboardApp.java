@@ -87,6 +87,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private String currentWord = "";
     private String currentSuggestion = "";
     private boolean hasActiveSelection = false;
+    private boolean swipeTypingModeEnabled = false;
     private UserWordStore userWordStore;
 
     static void dispatchClick(String buttonValue) {
@@ -284,6 +285,9 @@ public class CustomKeyboardApp extends InputMethodService {
         boolean hasConnection = getCurrentInputConnection() != null;
         int inputType = attribute != null ? attribute.inputType : InputType.TYPE_NULL;
         String packageName = attribute != null ? attribute.packageName : null;
+        if (SwipeTypingPolicy.shouldResetOnPackageChange(lastVisiblePackageName, packageName)) {
+            resetSwipeTypingMode();
+        }
         long now = SystemClock.uptimeMillis();
         boolean withinReopenWindow = reopenAfterConfigChangeUntilMs > 0L
                 && now <= reopenAfterConfigChangeUntilMs;
@@ -423,6 +427,7 @@ public class CustomKeyboardApp extends InputMethodService {
         loadConfigFromRepository(newOrientation);
         activeLayerController.resetToBase();
         clearAllModifiers();
+        resetSwipeTypingMode();
         if (wasOpenBeforeRotation) {
             reopenAfterConfigChangeUntilMs = now + ROTATION_REOPEN_WINDOW_MS;
             rotationIgnoreHideUntilMs = now + ROTATION_IGNORE_HIDE_MS;
@@ -494,6 +499,7 @@ public class CustomKeyboardApp extends InputMethodService {
         // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
         String baseLayerId = activeLayerController.resetToBase();
         clearAllModifiers();
+        resetSwipeTypingMode();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_SHOW);
@@ -509,11 +515,13 @@ public class CustomKeyboardApp extends InputMethodService {
             floatingButtonsVisible = true;
             FloatingButtonService.updateActiveLayer(baseLayerId);
             syncModifierVisuals();
+            syncSwipeTypingModeVisuals();
             FloatingButtonService.updateSuggestion(currentSuggestion);
         }
     }
 
     private void hideFloatingButtons() {
+        resetSwipeTypingMode();
         if (!floatingButtonsVisible) {
             return;
         }
@@ -532,6 +540,7 @@ public class CustomKeyboardApp extends InputMethodService {
     public void onDestroy() {
         super.onDestroy();
         clearAllModifiers();
+        resetSwipeTypingMode();
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
         stopService(new Intent(this, FloatingButtonService.class));
         floatingServiceRequested = false;
@@ -627,6 +636,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeEnabled)) {
+            return;
+        }
         GestureType gesture = GestureType.fromName(direction.name());
         KeyAction action = activeLayerController.resolveAction(buttonValue, gesture);
         executeAction(action);
@@ -645,6 +657,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void handleSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeEnabled)) {
+            return;
+        }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {
             return;
         }
@@ -664,6 +679,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionModifierAction(String buttonValue, StatefulButtonView.Direction direction) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeEnabled)) {
+            return false;
+        }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {
             return false;
         }
@@ -687,6 +705,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionRepeatable(String buttonValue, StatefulButtonView.Direction direction) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalRepeat(swipeTypingModeEnabled)) {
+            return false;
+        }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {
             return false;
         }
@@ -707,6 +728,10 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         if (type == ActionType.SUGGESTION) {
             handleSuggestionAction();
+            return;
+        }
+        if (type == ActionType.SWIPE_TYPING_MODE) {
+            setSwipeTypingModeEnabled(!swipeTypingModeEnabled);
             return;
         }
         if (type == ActionType.HIDE_KEYBOARD) {
@@ -850,6 +875,24 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void syncModifierVisuals() {
         FloatingButtonService.updateModifierStates(modifierStateManager.snapshotStates());
+    }
+
+    private void setSwipeTypingModeEnabled(boolean enabled) {
+        swipeTypingModeEnabled = enabled;
+        syncSwipeTypingModeVisuals();
+    }
+
+    private void resetSwipeTypingMode() {
+        swipeTypingModeEnabled = false;
+        syncSwipeTypingModeVisuals();
+    }
+
+    private void syncSwipeTypingModeVisuals() {
+        FloatingButtonService.updateSwipeTypingMode(swipeTypingModeEnabled);
+    }
+
+    boolean isSwipeTypingModeEnabled() {
+        return swipeTypingModeEnabled;
     }
 
     boolean isSuggestionsAllowed() {

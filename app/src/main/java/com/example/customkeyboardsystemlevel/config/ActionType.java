@@ -8,7 +8,8 @@ public enum ActionType {
     LAYER_SWITCH,
     HIDE_KEYBOARD,
     REPEAT_PRIMARY,
-    SUGGESTION;
+    SUGGESTION,
+    SWIPE_TYPING_MODE;
 
     public static ActionType fromName(String name, ActionType fallback) {
         if (name == null || name.isEmpty()) {

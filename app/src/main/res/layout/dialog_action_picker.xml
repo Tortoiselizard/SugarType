@@ -172,6 +172,7 @@
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
+                android:layout_marginEnd="6dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
@@ -185,11 +186,36 @@
                 android:textStyle="bold" />
 
             <TextView
+                android:id="@+id/buttonTypeSwipeTypingMode"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minHeight="40dp"
+                android:paddingStart="8dp"
+                android:paddingEnd="8dp"
+                android:paddingTop="9dp"
+                android:paddingBottom="9dp"
+                android:text="@string/action_type_swipe_typing_mode"
+                android:textSize="13sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/typeGridRow5"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
                 android:id="@+id/buttonTypeRepeatPrimary"
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:layout_marginStart="6dp"
                 android:clickable="true"
                 android:focusable="true"
                 android:gravity="center"
@@ -200,8 +226,7 @@
                 android:paddingBottom="9dp"
                 android:text="@string/action_type_repeat_primary"
                 android:textSize="13sp"
-                android:textStyle="bold"
-                android:visibility="gone" />
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
@@ -519,6 +544,55 @@
                         android:layout_weight="1"
                         android:text="@string/action_panel_suggestion_badge"
                         android:textColor="@color/action_chip_suggestion_text"
+                        android:textSize="12.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </LinearLayout>
+
+            <!-- Panel SWIPE_TYPING_MODE -->
+            <LinearLayout
+                android:id="@+id/panelSwipeTypingMode"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:visibility="gone">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/action_panel_swipe_hint"
+                    android:textColor="@color/style_text_muted"
+                    android:textSize="13sp" />
+
+                <LinearLayout
+                    android:id="@+id/panelSwipeTypingModeHighlight"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:paddingTop="9dp"
+                    android:paddingBottom="9dp">
+
+                    <TextView
+                        android:id="@+id/panelSwipeTypingModeIcon"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp"
+                        android:layout_marginEnd="10dp"
+                        android:gravity="center"
+                        android:text="@string/action_panel_swipe_icon"
+                        android:textColor="@color/action_chip_swipe_text"
+                        android:textSize="15sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/action_panel_swipe_badge"
+                        android:textColor="@color/action_chip_swipe_text"
                         android:textSize="12.5sp"
                         android:textStyle="bold" />
                 </LinearLayout>

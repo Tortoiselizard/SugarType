@@ -774,6 +774,51 @@ public class ConfigImportExportTest {
         assertEquals(KeyAction.text("hola"), fallbackBase.getAction("1", GestureType.CLICK));
     }
 
+    @Test
+    public void roundTripExportAndImportPreservesSwipeTypingModeActionAndLegacyConfigUnchanged() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.DOWN, KeyAction.swipeTypingMode());
+        baseLayer.setAction("2", GestureType.CLICK, KeyAction.swipeTypingMode());
+        baseLayer.setAction("2", GestureType.HOLD, KeyAction.swipeTypingMode());
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"SWIPE_TYPING_MODE\""));
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.swipeTypingMode(), reloadedBase.getAction("1", GestureType.DOWN));
+        assertEquals(KeyAction.swipeTypingMode(), reloadedBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.swipeTypingMode(), reloadedBase.getAction("2", GestureType.HOLD));
+        // Acciones previas en la misma tecla se conservan intactas.
+        assertEquals(KeyAction.text("hola"), reloadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.layerSwitch("symbols"), reloadedBase.getAction("1", GestureType.RIGHT));
+
+        // Configuración vieja (sin SWIPE_TYPING_MODE) se lee igual y sin cambios.
+        KeyboardConfig legacy = buildRichConfig();
+        String legacyJson = KeyboardConfigSerializer.toJson(legacy);
+        assertFalse(legacyJson.contains("SWIPE_TYPING_MODE"));
+        KeyboardConfig legacyReloaded = KeyboardConfigSerializer.fromJson(legacyJson);
+        assertEquals(legacy, legacyReloaded);
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

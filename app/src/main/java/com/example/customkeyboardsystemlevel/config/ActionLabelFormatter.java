@@ -12,8 +12,10 @@ public final class ActionLabelFormatter {
     public static final String SUMMARY_HIDE_KEYBOARD = "Ocultar teclado";
     public static final String SUMMARY_REPEAT_PRIMARY = "Repetir tecla";
     public static final String SUMMARY_SUGGESTION = "Sugerencia";
+    public static final String SUMMARY_SWIPE_TYPING_MODE = "Modo trazo";
     public static final String LABEL_HIDE_KEYBOARD = "▼";
     public static final String LABEL_SUGGESTION = "✦";
+    public static final String LABEL_SWIPE_TYPING_MODE = "〰";
     private static final int MAX_SHORT_LAYER_NAME_LEN = 5;
     private static final int MAX_HINT_LABEL_LEN = 4;
     private static final int MAX_HINT_LAYER_NAME_LEN = 4;
@@ -84,6 +86,8 @@ public final class ActionLabelFormatter {
                 return LABEL_HIDE_KEYBOARD;
             case SUGGESTION:
                 return LABEL_SUGGESTION;
+            case SWIPE_TYPING_MODE:
+                return LABEL_SWIPE_TYPING_MODE;
             case REPEAT_PRIMARY:
             case NONE:
             default:
@@ -144,6 +148,8 @@ public final class ActionLabelFormatter {
                 return LABEL_HIDE_KEYBOARD;
             case SUGGESTION:
                 return LABEL_SUGGESTION;
+            case SWIPE_TYPING_MODE:
+                return LABEL_SWIPE_TYPING_MODE;
             case REPEAT_PRIMARY:
             case NONE:
             default:
@@ -253,6 +259,8 @@ public final class ActionLabelFormatter {
                 return SUMMARY_REPEAT_PRIMARY;
             case SUGGESTION:
                 return SUMMARY_SUGGESTION;
+            case SWIPE_TYPING_MODE:
+                return SUMMARY_SWIPE_TYPING_MODE;
             case NONE:
             default:
                 return SUMMARY_NONE;

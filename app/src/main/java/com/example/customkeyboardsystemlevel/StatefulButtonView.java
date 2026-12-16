@@ -80,6 +80,8 @@ public class StatefulButtonView extends FrameLayout {
     private boolean modifierPressed = false;
     private boolean layerSwitchAction = false;
     private boolean suggestionAction = false;
+    private boolean swipeTypingModeAction = false;
+    private boolean swipeTypingModeActive = false;
     private String currentSuggestion = "";
     private String baseLabel = "";
 
@@ -93,6 +95,8 @@ public class StatefulButtonView extends FrameLayout {
     private static final int WORKING_TEXT_COLOR = 0xFFFFFFFF;
     private static final int WORKING_HINT_TEXT_COLOR = 0xD4FFFFFF;
     private static final int WORKING_TEXT_SHADOW_COLOR = 0x8C000000;
+    static final float WORKING_HINT_NORMAL_ALPHA = 1f;
+    static final float WORKING_HINT_SWIPE_TYPING_MUTED_ALPHA = 0.35f;
     private static final int MOD_PRESSED_BACKGROUND_COLOR = 0x4000ACC1;
     private static final int MOD_PRESSED_BORDER_COLOR = 0xD14DD0E1;
     private static final int MOD_PRESSED_GLOW_COLOR = 0x594DD0E1;
@@ -335,6 +339,33 @@ public class StatefulButtonView extends FrameLayout {
         return suggestionAction;
     }
 
+    public boolean hasSwipeTypingModeAction() {
+        return swipeTypingModeAction;
+    }
+
+    public boolean isSwipeTypingModeActive() {
+        return swipeTypingModeActive;
+    }
+
+    /**
+     * Activa o desactiva el modo trazo en este botón: ilumina estilo SUG-72 si tiene asignada
+     * la acción «Modo trazo» y atenúa las mini-etiquetas direccionales en todas las teclas
+     * únicamente en modo WORKING (nunca en EDITING).
+     */
+    public void setSwipeTypingModeActive(boolean active) {
+        if (this.swipeTypingModeActive == active) {
+            return;
+        }
+        this.swipeTypingModeActive = active;
+        updateButtonState();
+    }
+
+    static float resolveHintsAlpha(boolean swipeTypingModeActive, boolean isEditing) {
+        return (swipeTypingModeActive && !isEditing)
+                ? WORKING_HINT_SWIPE_TYPING_MUTED_ALPHA
+                : WORKING_HINT_NORMAL_ALPHA;
+    }
+
     /**
      * Actualiza la palabra sugerida en memoria y repinta solo si este botón es de tipo
      * «Sugerencia» en modo WORKING y el texto cambió (sin recrear vistas ni tocar WindowManager).
@@ -488,6 +519,7 @@ public class StatefulButtonView extends FrameLayout {
                 && activeLayout != null
                 && activeLayout.findLayerById(action.getValue()) != null;
         this.suggestionAction = action.getType() == ActionType.SUGGESTION;
+        this.swipeTypingModeAction = SwipeTypingPolicy.hasSwipeTypingModeAction(layer, this.buttonValue);
         this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue, activeLayout);
         if (hintsOverlay != null) {
             Map<GestureType, String> directionalHints = new EnumMap<>(GestureType.class);
@@ -796,6 +828,22 @@ public class StatefulButtonView extends FrameLayout {
             button.setTextColor(WORKING_TEXT_COLOR);
             button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
             button.setElevation(0f);
+        } else if (SwipeTypingPolicy.shouldHighlightButton(
+                swipeTypingModeAction,
+                swipeTypingModeActive,
+                currentState == State.EDITING
+        )) {
+            button.setBackground(buildModifierDrawable(
+                    MOD_LOCKED_BACKGROUND_COLOR,
+                    MOD_LOCKED_BORDER_COLOR,
+                    MOD_LOCKED_GLOW_COLOR,
+                    MOD_BORDER_WIDTH_DP,
+                    MOD_GLOW_INSET_DP,
+                    density
+            ));
+            button.setTextColor(WORKING_TEXT_COLOR);
+            button.setShadowLayer(2f * density, 0f, 1f * density, WORKING_TEXT_SHADOW_COLOR);
+            button.setElevation(0f);
         } else if (layerSwitchAction) {
             background.setColor(LAYER_SWITCH_BACKGROUND_COLOR);
             int strokePx = ButtonStyle.borderWidthToPx(LAYER_SWITCH_BORDER_WIDTH_DP, density);
@@ -822,11 +870,13 @@ public class StatefulButtonView extends FrameLayout {
         }
 
         if (hintsOverlay != null) {
-            if (currentState == State.EDITING) {
+            boolean isEditing = currentState == State.EDITING;
+            if (isEditing) {
                 hintsOverlay.setHintStyle(EDITING_HINT_TEXT_COLOR, false, Color.TRANSPARENT);
             } else {
                 hintsOverlay.setHintStyle(WORKING_HINT_TEXT_COLOR, true, WORKING_TEXT_SHADOW_COLOR);
             }
+            hintsOverlay.setAlpha(resolveHintsAlpha(swipeTypingModeActive, isEditing));
             hintsOverlay.setElevation(button.getElevation() + 1f);
         }
     }

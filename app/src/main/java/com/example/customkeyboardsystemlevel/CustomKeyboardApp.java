@@ -82,9 +82,11 @@ public class CustomKeyboardApp extends InputMethodService {
     private Orientation currentOrientation = Orientation.PORTRAIT;
     private String currentLayoutId = null;
     private boolean suggestionsAllowed = false;
+    private boolean learningAllowed = false;
     private String currentWord = "";
     private String currentSuggestion = "";
     private boolean hasActiveSelection = false;
+    private UserWordStore userWordStore;
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -174,6 +176,8 @@ public class CustomKeyboardApp extends InputMethodService {
         activeAppRef = new WeakReference<>(this);
         SpanishDictionaryLoader.preloadAsync(getApplicationContext());
         schedulePredictorBuildAsync();
+        userWordStore = UserWordStore.getInstance(getApplicationContext());
+        userWordStore.loadAsync();
 
         configRepository = new KeyboardConfigRepository(this);
         sharedPreferences = getSharedPreferences(SharedPrefsConfigStorage.CONFIG_PREFS_NAME, MODE_PRIVATE);
@@ -332,6 +336,9 @@ public class CustomKeyboardApp extends InputMethodService {
     public void onFinishInput() {
         super.onFinishInput();
         clearSuggestionState();
+        if (userWordStore != null) {
+            userWordStore.flushAsync();
+        }
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -549,6 +556,10 @@ public class CustomKeyboardApp extends InputMethodService {
         configRepository = null;
         currentLayoutId = null;
         clearSuggestionState();
+        if (userWordStore != null) {
+            userWordStore.flushAsync();
+            userWordStore = null;
+        }
         activeLayerController.clear();
         dataList.clear();
     }
@@ -733,11 +744,17 @@ public class CustomKeyboardApp extends InputMethodService {
                 return;
             }
         } else if (!hasCommandModifier && hasShift && textToWrite.length() == 1) {
+            if (UserWordLearningPolicy.startsWithWordTerminator(textToWrite)) {
+                learnCompletedWordBeforeCursor();
+            }
             commitKeyText(textToWrite.toUpperCase(Locale.getDefault()));
             consumeOneShotModifiers();
             return;
         }
 
+        if (!hasCommandModifier && UserWordLearningPolicy.startsWithWordTerminator(textToWrite)) {
+            learnCompletedWordBeforeCursor();
+        }
         commitKeyText(textToWrite);
         if (modifierStateManager.hasAnyActive()) {
             consumeOneShotModifiers();
@@ -775,6 +792,7 @@ public class CustomKeyboardApp extends InputMethodService {
             ic.endBatchEdit();
         }
         EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        recordLearnedWord(plan.getTextToCommit().trim());
         consumeOneShotModifiers();
         currentWord = "";
         currentSuggestion = "";
@@ -787,6 +805,9 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyCatalog.SpecialKey specialKey = KeyCatalog.findByName(keyCodeName);
         if (specialKey == null) {
             return;
+        }
+        if (metaState == 0 && UserWordLearningPolicy.isWordTerminatorKeyCode(specialKey.getKeyCode())) {
+            learnCompletedWordBeforeCursor();
         }
         dispatchKeyCode(specialKey.getKeyCode(), metaState);
     }
@@ -926,7 +947,9 @@ public class CustomKeyboardApp extends InputMethodService {
         InputConnection ic = getCurrentInputConnection();
         boolean hasConnection = ic != null;
         int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        int imeOptions = info != null ? info.imeOptions : 0;
         suggestionsAllowed = SuggestionPolicy.shouldSuggest(info != null, hasConnection, inputType);
+        learningAllowed = UserWordLearningPolicy.canLearn(info != null, hasConnection, inputType, imeOptions);
         if (!suggestionsAllowed || hasSelection) {
             currentWord = "";
         } else {
@@ -944,8 +967,10 @@ public class CustomKeyboardApp extends InputMethodService {
             nextSuggestion = "";
         } else {
             WordPrefixPredictor predictor = resolveWordPrefixPredictor();
+            UserWordDictionary userDictionary = userWordStore != null ? userWordStore.getDictionary() : null;
             nextSuggestion = SuggestionDisplayPolicy.resolveBestSuggestion(
                     predictor,
+                    userDictionary,
                     suggestionsAllowed,
                     hasSelection,
                     currentWord
@@ -961,11 +986,34 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void clearSuggestionState() {
         suggestionsAllowed = false;
+        learningAllowed = false;
         currentWord = "";
         currentSuggestion = "";
         hasActiveSelection = false;
         EstadoPrueba.limpiarPalabra();
         FloatingButtonService.updateSuggestion("");
+    }
+
+    private void learnCompletedWordBeforeCursor() {
+        if (!learningAllowed || hasActiveSelection || userWordStore == null) {
+            return;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) {
+            return;
+        }
+        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
+        String completedWord = UserWordLearningPolicy.extractCompletedWordBeforeTerminator(beforeCursor);
+        if (!completedWord.isEmpty()) {
+            userWordStore.recordWord(completedWord);
+        }
+    }
+
+    private void recordLearnedWord(String word) {
+        if (!learningAllowed || userWordStore == null || word == null || word.isEmpty()) {
+            return;
+        }
+        userWordStore.recordWord(word);
     }
 
     @Override

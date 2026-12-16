@@ -3,9 +3,11 @@ package com.example.customkeyboardsystemlevel;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.PriorityQueue;
+import java.util.Set;
 
 /**
  * Predictor rapido por prefijo sobre un {@link WordDictionary} (SUG-79).
@@ -32,6 +34,8 @@ public final class WordPrefixPredictor {
     }
 
     private final IndexedEntry[] entries;
+    private final int minFrequency;
+    private final int maxFrequency;
 
     public WordPrefixPredictor(WordDictionary dictionary) {
         if (dictionary == null) {
@@ -39,10 +43,19 @@ public final class WordPrefixPredictor {
         }
         List<WordDictionary.Entry> source = dictionary.getEntries();
         IndexedEntry[] indexed = new IndexedEntry[source.size()];
+        int minFreq = Integer.MAX_VALUE;
+        int maxFreq = 0;
         for (int i = 0; i < source.size(); i++) {
             WordDictionary.Entry entry = source.get(i);
             String word = entry.getWord();
-            indexed[i] = new IndexedEntry(normalize(word), word, entry.getFrequency());
+            int frequency = entry.getFrequency();
+            if (frequency < minFreq) {
+                minFreq = frequency;
+            }
+            if (frequency > maxFreq) {
+                maxFreq = frequency;
+            }
+            indexed[i] = new IndexedEntry(normalize(word), word, frequency);
         }
         Arrays.sort(indexed, (a, b) -> {
             int normCmp = a.normalized.compareTo(b.normalized);
@@ -52,6 +65,8 @@ public final class WordPrefixPredictor {
             return compareByRank(a, b);
         });
         this.entries = indexed;
+        this.minFrequency = source.isEmpty() ? 0 : minFreq;
+        this.maxFrequency = source.isEmpty() ? 0 : maxFreq;
     }
 
     /**
@@ -59,7 +74,16 @@ public final class WordPrefixPredictor {
      * ordenadas de mayor a menor frecuencia y con el estilo de mayusculas del prefijo.
      */
     public List<String> suggest(String prefix, int limit) {
-        if (entries.length == 0 || prefix == null || limit <= 0) {
+        return suggest(prefix, limit, null);
+    }
+
+    /**
+     * Devuelve hasta {@code limit} palabras que empiezan por {@code prefix},
+     * mezclando el diccionario base con las palabras aprendidas elegibles de
+     * {@code userDictionary} (si no es {@code null}).
+     */
+    public List<String> suggest(String prefix, int limit, UserWordDictionary userDictionary) {
+        if (prefix == null || limit <= 0) {
             return Collections.emptyList();
         }
         String trimmed = prefix.trim();
@@ -71,6 +95,16 @@ public final class WordPrefixPredictor {
             return Collections.emptyList();
         }
 
+        if (userDictionary == null || userDictionary.isEmpty()) {
+            return suggestFromBaseOnly(trimmed, cleanPrefix, limit);
+        }
+        return suggestWithUserDictionary(trimmed, cleanPrefix, limit, userDictionary);
+    }
+
+    private List<String> suggestFromBaseOnly(String trimmed, String cleanPrefix, int limit) {
+        if (entries.length == 0) {
+            return Collections.emptyList();
+        }
         int start = lowerBound(cleanPrefix);
         if (start >= entries.length || !entries[start].normalized.startsWith(cleanPrefix)) {
             return Collections.emptyList();
@@ -136,6 +170,137 @@ public final class WordPrefixPredictor {
             result.add(applyCaseStyle(entry.word, caseStyle));
         }
         return Collections.unmodifiableList(result);
+    }
+
+    private List<String> suggestWithUserDictionary(
+            String trimmed,
+            String cleanPrefix,
+            int limit,
+            UserWordDictionary userDictionary
+    ) {
+        int start = 0;
+        int end = 0;
+        if (entries.length > 0) {
+            int candidateStart = lowerBound(cleanPrefix);
+            if (candidateStart < entries.length
+                    && entries[candidateStart].normalized.startsWith(cleanPrefix)) {
+                start = candidateStart;
+                end = upperBoundPrefix(candidateStart, cleanPrefix);
+            }
+        }
+
+        List<UserWordDictionary.Entry> userMatches = userDictionary.findEligibleByPrefix(cleanPrefix);
+        int baseCount = end - start;
+        if (baseCount == 0 && userMatches.isEmpty()) {
+            return Collections.emptyList();
+        }
+
+        Set<String> seenBaseLower = !userMatches.isEmpty() && baseCount > 0
+                ? new HashSet<>(Math.max(16, baseCount * 2))
+                : null;
+        CaseStyle caseStyle = detectCaseStyle(trimmed);
+
+        if (limit == 1) {
+            IndexedEntry best = null;
+            for (int i = start; i < end; i++) {
+                IndexedEntry baseEntry = entries[i];
+                String lower = baseEntry.word.toLowerCase(Locale.ROOT);
+                if (seenBaseLower != null) {
+                    seenBaseLower.add(lower);
+                }
+                IndexedEntry scored = applyUserBoostIfPresent(baseEntry, lower, userDictionary);
+                if (best == null || (scored.frequency >= best.frequency && compareByRank(scored, best) < 0)) {
+                    best = scored;
+                }
+            }
+            for (int i = 0; i < userMatches.size(); i++) {
+                UserWordDictionary.Entry userEntry = userMatches.get(i);
+                String lower = userEntry.getWord().toLowerCase(Locale.ROOT);
+                if (seenBaseLower != null && seenBaseLower.contains(lower)) {
+                    continue;
+                }
+                int score = UserWordDictionary.computeScoreForNewWord(
+                        userEntry.getCount(), minFrequency, maxFrequency
+                );
+                if (score <= 0) {
+                    continue;
+                }
+                IndexedEntry candidate = new IndexedEntry(userEntry.getNormalized(), userEntry.getWord(), score);
+                if (best == null || (candidate.frequency >= best.frequency && compareByRank(candidate, best) < 0)) {
+                    best = candidate;
+                }
+            }
+            return best != null
+                    ? Collections.singletonList(applyCaseStyle(best.word, caseStyle))
+                    : Collections.emptyList();
+        }
+
+        int totalUpperBound = baseCount + userMatches.size();
+        int initialCapacity = Math.max(1, Math.min(limit, totalUpperBound));
+        PriorityQueue<IndexedEntry> top = new PriorityQueue<>(initialCapacity, (a, b) -> compareByRank(b, a));
+
+        for (int i = start; i < end; i++) {
+            IndexedEntry baseEntry = entries[i];
+            String lower = baseEntry.word.toLowerCase(Locale.ROOT);
+            if (seenBaseLower != null) {
+                seenBaseLower.add(lower);
+            }
+            IndexedEntry scored = applyUserBoostIfPresent(baseEntry, lower, userDictionary);
+            offerCandidate(top, scored, limit);
+        }
+
+        for (int i = 0; i < userMatches.size(); i++) {
+            UserWordDictionary.Entry userEntry = userMatches.get(i);
+            String lower = userEntry.getWord().toLowerCase(Locale.ROOT);
+            if (seenBaseLower != null && seenBaseLower.contains(lower)) {
+                continue;
+            }
+            int score = UserWordDictionary.computeScoreForNewWord(
+                    userEntry.getCount(), minFrequency, maxFrequency
+            );
+            if (score <= 0) {
+                continue;
+            }
+            IndexedEntry candidate = new IndexedEntry(userEntry.getNormalized(), userEntry.getWord(), score);
+            offerCandidate(top, candidate, limit);
+        }
+
+        if (top.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<IndexedEntry> ordered = new ArrayList<>(top);
+        Collections.sort(ordered, WordPrefixPredictor::compareByRank);
+
+        List<String> result = new ArrayList<>(ordered.size());
+        for (IndexedEntry entry : ordered) {
+            result.add(applyCaseStyle(entry.word, caseStyle));
+        }
+        return Collections.unmodifiableList(result);
+    }
+
+    private IndexedEntry applyUserBoostIfPresent(
+            IndexedEntry baseEntry,
+            String lowerWord,
+            UserWordDictionary userDictionary
+    ) {
+        int userCount = userDictionary.getCountByLower(lowerWord);
+        if (userCount <= 0) {
+            return baseEntry;
+        }
+        int boost = UserWordDictionary.computeBoostForExistingWord(userCount, minFrequency, maxFrequency);
+        long combined = (long) baseEntry.frequency + (long) boost;
+        int safeScore = (int) Math.min(Integer.MAX_VALUE, combined);
+        return new IndexedEntry(baseEntry.normalized, baseEntry.word, safeScore);
+    }
+
+    private static void offerCandidate(PriorityQueue<IndexedEntry> top, IndexedEntry candidate, int limit) {
+        if (top.size() < limit) {
+            top.offer(candidate);
+        } else if (candidate.frequency >= top.peek().frequency
+                && compareByRank(candidate, top.peek()) < 0) {
+            top.poll();
+            top.offer(candidate);
+        }
     }
 
     public int size() {

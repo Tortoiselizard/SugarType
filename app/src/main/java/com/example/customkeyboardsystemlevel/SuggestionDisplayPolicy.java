@@ -24,6 +24,7 @@ public final class SuggestionDisplayPolicy {
      */
     public static String resolveBestSuggestion(
             WordPrefixPredictor predictor,
+            UserWordDictionary userDictionary,
             boolean suggestionsAllowed,
             boolean hasSelection,
             String currentWord
@@ -31,12 +32,21 @@ public final class SuggestionDisplayPolicy {
         if (!suggestionsAllowed || hasSelection || predictor == null || currentWord == null || currentWord.isEmpty()) {
             return "";
         }
-        List<String> results = predictor.suggest(currentWord, 1);
+        List<String> results = predictor.suggest(currentWord, 1, userDictionary);
         if (results == null || results.isEmpty()) {
             return "";
         }
         String best = results.get(0);
         return best != null ? best : "";
+    }
+
+    public static String resolveBestSuggestion(
+            WordPrefixPredictor predictor,
+            boolean suggestionsAllowed,
+            boolean hasSelection,
+            String currentWord
+    ) {
+        return resolveBestSuggestion(predictor, null, suggestionsAllowed, hasSelection, currentWord);
     }
 
     public static String resolveBestSuggestion(

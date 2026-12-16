@@ -231,4 +231,81 @@ public class WordPrefixPredictorTest {
                 p90BatchMs < 5.0
         );
     }
+
+    @Test
+    public void suggestsLearnedWordOnlyAfterTwoUsesAndDisabledWhenNull() {
+        UserWordDictionary userDict = new UserWordDictionary();
+        userDict.recordWord("Pernía");
+
+        // Con 1 solo uso todavía no se sugiere
+        List<String> afterOne = bundledPredictor.suggest("Pern", 3, userDict);
+        assertFalse("Con 1 uso no debe sugerir Pernía", afterOne.contains("Pernía"));
+
+        // Con 2 usos sí aparece como sugerencia principal para "Pern"
+        userDict.recordWord("Pernía");
+        List<String> afterTwo = bundledPredictor.suggest("Pern", 3, userDict);
+        assertFalse(afterTwo.isEmpty());
+        assertEquals("Pernía", afterTwo.get(0));
+
+        // Sin diccionario personal (camino para apagarlo en SUG-85) no aparece
+        List<String> withoutUserDict = bundledPredictor.suggest("Pern", 3, null);
+        assertFalse(withoutUserDict.contains("Pernía"));
+    }
+
+    @Test
+    public void blendsLearnedWordsWithoutOverridingCommonWordsOnFewUses() throws IOException {
+        WordPrefixPredictor small = predictorFrom(
+                "para\t1000\n"
+                        + "pero\t900\n"
+                        + "persona\t500\n"
+                        + "perno\t120\n"
+        );
+        UserWordDictionary userDict = new UserWordDictionary();
+
+        // Con 1 uso de una palabra existente menos común no pasa por encima de "pero"
+        userDict.recordWord("perno");
+        assertEquals("pero", small.suggest("per", 1, userDict).get(0));
+
+        // Con 2 usos de una palabra nueva ("Pernía") tampoco pasa por encima de "pero"
+        userDict.recordWord("Pernía");
+        userDict.recordWord("Pernía");
+        assertEquals("pero", small.suggest("per", 1, userDict).get(0));
+        assertEquals("Pernía", small.suggest("Pern", 1, userDict).get(0));
+
+        // En el diccionario español real, 2 usos de "Pernía" no tapan a "pero" para "per"
+        List<String> bundledPer = bundledPredictor.suggest("per", 1, userDict);
+        assertFalse(bundledPer.isEmpty());
+        assertFalse("Con 2 usos Pernía no debe tapar a palabras comunes para 'per'", "Pernía".equals(bundledPer.get(0)));
+
+        // Con muchos usos, una palabra existente sube al primer puesto
+        for (int i = 0; i < 200; i++) {
+            userDict.recordWord("persona");
+        }
+        assertEquals("persona", small.suggest("per", 1, userDict).get(0));
+    }
+
+    @Test
+    public void bundledLookupWithUserDictionaryStaysUnder5Ms() {
+        UserWordDictionary userDict = new UserWordDictionary();
+        for (int i = 0; i < 500; i++) {
+            String w = "pal" + (char) ('a' + (i / 26) % 26) + (char) ('a' + (i % 26));
+            userDict.recordWord(w);
+            userDict.recordWord(w);
+        }
+        userDict.recordWord("Pernía");
+        userDict.recordWord("Pernía");
+
+        String[] queries = {"p", "pa", "per", "pern", "casa", "cancio", "pal", "zzzq"};
+        for (int i = 0; i < 1000; i++) {
+            bundledPredictor.suggest(queries[i % queries.length], 2, userDict);
+        }
+
+        int totalQueries = queries.length * 100;
+        long startNs = System.nanoTime();
+        for (int i = 0; i < totalQueries; i++) {
+            bundledPredictor.suggest(queries[i % queries.length], 1, userDict);
+        }
+        double avgMs = ((System.nanoTime() - startNs) / (double) totalQueries) / 1_000_000.0;
+        assertTrue(String.format("Promedio con diccionario personal %.4f ms supero 5 ms", avgMs), avgMs < 5.0);
+    }
 }

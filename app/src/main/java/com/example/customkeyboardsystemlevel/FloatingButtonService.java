@@ -39,6 +39,7 @@ import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -123,6 +124,12 @@ public class FloatingButtonService extends Service {
     private StatefulButtonView.Direction activeSwipeModifierDirection = StatefulButtonView.Direction.NONE;
     private boolean swipeModifierLocked = false;
     private boolean swipeTypingModeActive = false;
+    private boolean swipeTraceActive = false;
+    private String swipeTraceOriginButtonId = null;
+    private String swipeTraceLayerId = null;
+    private int swipeTraceMountGeneration = -1;
+    private final ArrayList<SwipePathResolver.ButtonBounds> swipeTraceButtonBounds = new ArrayList<>();
+    private final ArrayList<SwipePathResolver.TracePoint> swipeTracePoints = new ArrayList<>();
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -144,10 +151,12 @@ public class FloatingButtonService extends Service {
     // Constantes para la detección de gestos (en dp, independientes de la densidad de pantalla)
     private static final float SWIPE_MIN_DISTANCE_DP = 36f; // Mínima distancia para considerarlo un deslizamiento
     private static final float DRAG_MAX_DISTANCE_DP = 36f; // Máxima distancia permitida para un click o arrastre en modo WORKING (evita mover el botón accidentalmente)
+    private static final float SWIPE_TRACE_EDGE_INSET_DP = SwipePathResolver.DEFAULT_EDGE_INSET_DP;
 
     // Umbrales de gestos calculados en píxeles reales para la pantalla actual
     private float swipeMinDistancePx;
     private float dragMaxDistancePx;
+    private float swipeTraceEdgeInsetPx;
     private int touchSlopPx;
     private long holdTimeoutMs;
 
@@ -201,6 +210,7 @@ public class FloatingButtonService extends Service {
         modifierLockedOnHold = false;
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        cancelActiveSwipeTrace();
         updateGestureThresholds();
 
         Orientation previousOrientation = currentDeviceOrientation;
@@ -266,6 +276,7 @@ public class FloatingButtonService extends Service {
         float density = getResources().getDisplayMetrics().density;
         swipeMinDistancePx = SWIPE_MIN_DISTANCE_DP * density;
         dragMaxDistancePx = DRAG_MAX_DISTANCE_DP * density;
+        swipeTraceEdgeInsetPx = SwipePathResolver.dpToPx(SWIPE_TRACE_EDGE_INSET_DP, density);
         touchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
         holdTimeoutMs = ViewConfiguration.getLongPressTimeout();
     }
@@ -486,6 +497,7 @@ public class FloatingButtonService extends Service {
         cancelKeyRepeat();
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        cancelActiveSwipeTrace();
         this.activeLayerId = layerId;
         this.mountedLayerId = layerId;
         if (floatingButtons.isEmpty() || configRepository == null) {
@@ -608,10 +620,59 @@ public class FloatingButtonService extends Service {
             }
             cancelSwipeModifierHold();
             swipeModifierLocked = false;
+        } else {
+            cancelActiveSwipeTrace();
         }
         for (FloatingButtonEntry entry : floatingButtons) {
             applySwipeTypingModeToView(entry.view, active);
         }
+    }
+
+    private void cancelActiveSwipeTrace() {
+        swipeTraceActive = false;
+        swipeTraceOriginButtonId = null;
+        swipeTraceLayerId = null;
+        swipeTraceMountGeneration = -1;
+        swipeTraceButtonBounds.clear();
+        swipeTracePoints.clear();
+    }
+
+    private void prepareSwipeTraceSnapshot(
+            String originButtonId,
+            float startRawX,
+            float startRawY,
+            int expectedGeneration
+    ) {
+        cancelActiveSwipeTrace();
+        if (originButtonId == null || originButtonId.trim().isEmpty()) {
+            return;
+        }
+        swipeTraceOriginButtonId = originButtonId;
+        swipeTraceLayerId = activeLayerId;
+        swipeTraceMountGeneration = expectedGeneration;
+        int[] location = new int[2];
+        for (FloatingButtonEntry entry : floatingButtons) {
+            StatefulButtonView view = entry.view;
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            int width = view.getWidth();
+            int height = view.getHeight();
+            if (width <= 0 || height <= 0) {
+                continue;
+            }
+            // Hallazgo SUG-87: usar getLocationOnScreen() (no LayoutParams.y, que tiene desfase en HyperOS).
+            view.getLocationOnScreen(location);
+            swipeTraceButtonBounds.add(new SwipePathResolver.ButtonBounds(
+                    view.getButtonValue(),
+                    swipeTraceLayerId,
+                    location[0],
+                    location[1],
+                    location[0] + width,
+                    location[1] + height
+            ));
+        }
+        swipeTracePoints.add(new SwipePathResolver.TracePoint(startRawX, startRawY));
     }
 
     private void applySwipeTypingModeToView(StatefulButtonView view) {
@@ -712,6 +773,7 @@ public class FloatingButtonService extends Service {
         modifierLockedOnHold = false;
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        cancelActiveSwipeTrace();
         cancelPendingMount();
         hideEditSizeBar();
         currentModifierStates.clear();
@@ -788,6 +850,7 @@ public class FloatingButtonService extends Service {
         modifierLockedOnHold = false;
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        cancelActiveSwipeTrace();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
         cancelPendingMount();
@@ -982,6 +1045,7 @@ public class FloatingButtonService extends Service {
             private boolean dragCancelledByRotation = false;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
             private boolean repeatEligibleOnDown = false;
+            private boolean repeatStartedDuringTouch = false;
             private StatefulButtonView.Direction lastSwipeDirection = StatefulButtonView.Direction.NONE;
             private static final int MAX_CLICK_DURATION = 200;
 
@@ -989,14 +1053,25 @@ public class FloatingButtonService extends Service {
             public boolean onTouch(View v, MotionEvent event) {
                 if (!buttonsVisible) {
                     cancelKeyRepeat();
+                    repeatStartedDuringTouch = false;
                     cancelModifierHold();
                     modifierLockedOnHold = false;
                     cancelSwipeModifierHold();
                     swipeModifierLocked = false;
+                    cancelActiveSwipeTrace();
                     lastSwipeDirection = StatefulButtonView.Direction.NONE;
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
+                final String buttonId = (viewToDrag instanceof StatefulButtonView)
+                        ? ((StatefulButtonView) viewToDrag).getButtonValue()
+                        : String.valueOf(itemNumber);
+                if (state == StatefulButtonView.State.WORKING
+                        && swipeTraceActive
+                        && !Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                    // Mientras dura un trazo en curso, ningún otro botón procesa toques ni escribe.
+                    return true;
+                }
                 
                 // NOTA: Se elimina la restricción de arrastre para WORKING en ACTION_MOVE.
                 // Ahora el arrastre/deslizamiento es posible en ambos estados, pero 
@@ -1014,12 +1089,23 @@ public class FloatingButtonService extends Service {
                         dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
                         repeatEligibleOnDown = false;
+                        repeatStartedDuringTouch = false;
                         lastSwipeDirection = StatefulButtonView.Direction.NONE;
                         cancelSwipeModifierHold();
                         swipeModifierLocked = false;
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
                             StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
+                            if (swipeTypingModeActive) {
+                                prepareSwipeTraceSnapshot(
+                                        buttonId,
+                                        initialTouchX,
+                                        initialTouchY,
+                                        touchGeneration
+                                );
+                            } else {
+                                cancelActiveSwipeTrace();
+                            }
                             if (statefulView.getAssignedModifier() != null) {
                                 cancelKeyRepeat();
                                 startModifierHold(statefulView, touchGeneration);
@@ -1032,6 +1118,7 @@ public class FloatingButtonService extends Service {
                                 );
                             }
                         } else {
+                            cancelActiveSwipeTrace();
                             cancelKeyRepeat();
                             cancelModifierHold();
                             modifierLockedOnHold = false;
@@ -1085,6 +1172,9 @@ public class FloatingButtonService extends Service {
                             if (exceedsTouchSlop || isMoving || swipeModifierHoldRunnable != null) {
                                 if (!isMoving) {
                                     isMoving = true; // El deslizamiento ha comenzado (para modo WORKING).
+                                    if (keyRepeatStarted) {
+                                        repeatStartedDuringTouch = true;
+                                    }
                                     cancelKeyRepeat();
                                     cancelModifierHold();
                                 }
@@ -1092,6 +1182,19 @@ public class FloatingButtonService extends Service {
                                     cancelSwipeModifierHold();
                                     swipeModifierLocked = false;
                                     lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                                    if (!keyRepeatStarted
+                                            && !repeatStartedDuringTouch
+                                            && !modifierLockedOnHold
+                                            && touchGeneration == mountGeneration
+                                            && swipeTraceMountGeneration == touchGeneration
+                                            && Objects.equals(buttonId, swipeTraceOriginButtonId)
+                                            && Objects.equals(swipeTraceLayerId, activeLayerId)) {
+                                        swipeTraceActive = true;
+                                        swipeTracePoints.add(new SwipePathResolver.TracePoint(
+                                                event.getRawX(),
+                                                event.getRawY()
+                                        ));
+                                    }
                                     return true;
                                 }
                                 StatefulButtonView.Direction currentDirection =
@@ -1154,9 +1257,10 @@ public class FloatingButtonService extends Service {
 
                         if (state == StatefulButtonView.State.WORKING) {
                             // --- Lógica para WORKING: Click vs Hold vs Swipe vs Repetición ---
-                            final boolean wasRepeatStarted = keyRepeatStarted;
+                            final boolean wasRepeatStarted = keyRepeatStarted || repeatStartedDuringTouch;
                             final boolean wasRepeatEligible = repeatEligibleOnDown;
                             repeatEligibleOnDown = false;
+                            repeatStartedDuringTouch = false;
                             lastSwipeDirection = StatefulButtonView.Direction.NONE;
                             cancelKeyRepeat();
 
@@ -1169,13 +1273,48 @@ public class FloatingButtonService extends Service {
                             cancelSwipeModifierHold();
 
                             if (wasModifierLocked || wasSwipeModifierLocked) {
+                                if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                    cancelActiveSwipeTrace();
+                                }
                                 EstadoPrueba.suelta("sostener");
                                 return true;
                             }
 
                             if (wasRepeatStarted) {
+                                if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                    cancelActiveSwipeTrace();
+                                }
                                 EstadoPrueba.suelta("repetir");
                                 return true;
+                            }
+
+                            if (swipeTraceActive && Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                if (touchGeneration == mountGeneration
+                                        && swipeTraceMountGeneration == touchGeneration
+                                        && Objects.equals(swipeTraceLayerId, activeLayerId)
+                                        && swipeTypingModeActive) {
+                                    swipeTracePoints.add(new SwipePathResolver.TracePoint(
+                                            event.getRawX(),
+                                            event.getRawY()
+                                    ));
+                                    List<String> resolvedPath = SwipePathResolver.resolve(
+                                            swipeTraceOriginButtonId,
+                                            swipeTraceButtonBounds,
+                                            swipeTraceLayerId,
+                                            swipeTracePoints,
+                                            swipeTraceEdgeInsetPx
+                                    );
+                                    EstadoPrueba.trazo(FloatingButtonService.this, resolvedPath);
+                                    EstadoPrueba.suelta("trazo");
+                                    CustomKeyboardApp.dispatchSwipeTrace(resolvedPath, swipeTraceLayerId);
+                                } else {
+                                    EstadoPrueba.cancela();
+                                }
+                                cancelActiveSwipeTrace();
+                                return true;
+                            }
+                            if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                cancelActiveSwipeTrace();
                             }
 
                             long pressDuration = endTime - startTime;
@@ -1300,7 +1439,11 @@ public class FloatingButtonService extends Service {
                         modifierLockedOnHold = false;
                         cancelSwipeModifierHold();
                         swipeModifierLocked = false;
+                        if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                            cancelActiveSwipeTrace();
+                        }
                         repeatEligibleOnDown = false;
+                        repeatStartedDuringTouch = false;
                         lastSwipeDirection = StatefulButtonView.Direction.NONE;
                         isMoving = false;
                         dragCancelledByRotation = false;
@@ -2041,6 +2184,7 @@ public class FloatingButtonService extends Service {
         modifierLockedOnHold = false;
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
+        cancelActiveSwipeTrace();
         if (activeInstanceRef != null && activeInstanceRef.get() == this) {
             activeInstanceRef.clear();
             activeInstanceRef = null;

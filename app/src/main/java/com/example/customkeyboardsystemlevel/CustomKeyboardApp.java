@@ -39,6 +39,8 @@ import java.io.FileDescriptor;
 import java.io.PrintWriter;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 
 public class CustomKeyboardApp extends InputMethodService {
@@ -47,6 +49,7 @@ public class CustomKeyboardApp extends InputMethodService {
         void onKeyClick(String buttonValue);
         void onKeyHold(String buttonValue);
         void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction);
+        void onSwipeTrace(List<String> buttonIds, String layerId);
         void onModifierLock(String buttonValue);
         void onSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction);
         boolean canRepeatPrimary(String buttonValue);
@@ -120,6 +123,17 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyActionListener listener = (ref != null) ? ref.get() : null;
         if (listener != null) {
             listener.onKeySwipe(buttonValue, direction);
+        }
+    }
+
+    static void dispatchSwipeTrace(List<String> buttonIds, String layerId) {
+        if (buttonIds == null || buttonIds.isEmpty()) {
+            return;
+        }
+        WeakReference<KeyActionListener> ref = activeListenerRef;
+        KeyActionListener listener = (ref != null) ? ref.get() : null;
+        if (listener != null) {
+            listener.onSwipeTrace(Collections.unmodifiableList(new ArrayList<>(buttonIds)), layerId);
         }
     }
 
@@ -206,6 +220,11 @@ public class CustomKeyboardApp extends InputMethodService {
             @Override
             public void onKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
                 handleKeySwipe(buttonValue, direction);
+            }
+
+            @Override
+            public void onSwipeTrace(List<String> buttonIds, String layerId) {
+                handleSwipeTrace(buttonValueListOrEmpty(buttonIds), layerId);
             }
 
             @Override
@@ -642,6 +661,21 @@ public class CustomKeyboardApp extends InputMethodService {
         GestureType gesture = GestureType.fromName(direction.name());
         KeyAction action = activeLayerController.resolveAction(buttonValue, gesture);
         executeAction(action);
+    }
+
+    /**
+     * Punto de conexión interno para la secuencia capturada en modo trazo (SUG-89).
+     * SUG-90 / SUG-91 conectarán aquí la búsqueda de palabra y su escritura.
+     */
+    private void handleSwipeTrace(List<String> buttonIds, String layerId) {
+        if (!swipeTypingModeEnabled || buttonIds == null || buttonIds.isEmpty()) {
+            return;
+        }
+        // Intencionalmente sin escritura en SUG-89.
+    }
+
+    private static List<String> buttonValueListOrEmpty(List<String> buttonIds) {
+        return buttonIds != null ? buttonIds : Collections.emptyList();
     }
 
     private void handleModifierLock(String buttonValue) {

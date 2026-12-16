@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.provider.Settings;
 
+import java.util.List;
+
 /**
  * Señal SOLO PARA PRUEBAS (SUG-37): deja que la herramienta de verificación (por adb) sepa qué tecla
  * flotante se está presionando, en qué dirección y qué decidió la app al soltarla, sin depender de
@@ -40,6 +42,8 @@ final class EstadoPrueba {
     private static int sugLen = 0;
     private static long sugUs = 0L;
     private static int sugSeq = 0;
+    private static String trazo = "-";
+    private static int trazoSeq = 0;
 
     private EstadoPrueba() {
     }
@@ -143,6 +147,46 @@ final class EstadoPrueba {
         }
     }
 
+    /** IDs numéricos de los botones recorridos en el último trazo (nunca el texto de las teclas). */
+    static void trazo(Context contexto, List<String> buttonIds) {
+        boolean encendido = interruptorEncendido(contexto);
+        synchronized (CERROJO) {
+            if (!encendido) {
+                vaciarTodo();
+                return;
+            }
+            activo = true;
+            trazo = formatearIdsNumericos(buttonIds);
+            trazoSeq++;
+        }
+    }
+
+    private static String formatearIdsNumericos(List<String> buttonIds) {
+        if (buttonIds == null || buttonIds.isEmpty()) {
+            return "-";
+        }
+        StringBuilder sb = new StringBuilder();
+        for (String id : buttonIds) {
+            if (id == null) {
+                continue;
+            }
+            String trimmed = id.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            try {
+                int parsed = Integer.parseInt(trimmed);
+                if (sb.length() > 0) {
+                    sb.append(',');
+                }
+                sb.append(parsed);
+            } catch (NumberFormatException ignored) {
+                // Solo se anotan IDs numéricos; nunca texto de teclas.
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "-";
+    }
+
     /** Olvida el estado de toques del servicio flotante sin pisar el estado de palabra del IME. */
     static void limpiar() {
         synchronized (CERROJO) {
@@ -166,6 +210,8 @@ final class EstadoPrueba {
         ultimo = "-";
         seq = 0;
         escritos = 0;
+        trazo = "-";
+        trazoSeq = 0;
     }
 
     private static void vaciarPalabra() {
@@ -203,7 +249,9 @@ final class EstadoPrueba {
                     + " palabra_seq=" + palabraSeq
                     + " sug_len=" + sugLen
                     + " sug_us=" + sugUs
-                    + " sug_seq=" + sugSeq;
+                    + " sug_seq=" + sugSeq
+                    + " trazo=" + trazo
+                    + " trazo_seq=" + trazoSeq;
         }
     }
 }

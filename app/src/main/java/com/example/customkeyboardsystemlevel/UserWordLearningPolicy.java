@@ -39,6 +39,24 @@ public final class UserWordLearningPolicy {
             int inputType,
             int imeOptions
     ) {
+        return canLearn(hasEditorInfo, hasInputConnection, inputType, imeOptions, true);
+    }
+
+    /**
+     * Devuelve {@code true} solo si el interruptor del usuario está encendido, el campo
+     * actual permite sugerencias (bloqueando contraseñas, «sin sugerencias» y TYPE_NULL)
+     * y la app no solicitó modo incógnito ni desactivar el aprendizaje personalizado.
+     */
+    public static boolean canLearn(
+            boolean hasEditorInfo,
+            boolean hasInputConnection,
+            int inputType,
+            int imeOptions,
+            boolean userLearningEnabled
+    ) {
+        if (!userLearningEnabled) {
+            return false;
+        }
         if (!SuggestionPolicy.shouldSuggest(hasEditorInfo, hasInputConnection, inputType)) {
             return false;
         }

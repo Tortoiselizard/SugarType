@@ -38,7 +38,11 @@ public final class ButtonStyleEditorDialog {
     }
 
     public interface OnGeneralStyleSavedListener {
-        void onGeneralStyleSaved(ButtonStyle style, boolean animationEnabled);
+        void onGeneralStyleSaved(
+                ButtonStyle style,
+                boolean animationEnabled,
+                boolean userWordLearningEnabled
+        );
     }
 
     public interface OnUseGeneralStyleListener {
@@ -79,7 +83,7 @@ public final class ButtonStyleEditorDialog {
     private final String title;
     private final String subtitle;
     private final String previewLabel;
-    private final boolean showAnimationToggle;
+    private final boolean showGeneralPreferences;
     @Nullable
     private final OnStyleSavedListener listener;
     @Nullable
@@ -93,6 +97,7 @@ public final class ButtonStyleEditorDialog {
     private int draftBorderOpacity;
     private int draftBorderWidthDp;
     private boolean draftAnimationEnabled;
+    private boolean draftUserWordLearningEnabled;
     private boolean updatingControls = false;
 
     private StatefulButtonView previewButton;
@@ -106,6 +111,8 @@ public final class ButtonStyleEditorDialog {
     private SeekBar seekBarBorderWidth;
     private View cardAnimationToggle;
     private SwitchCompat switchButtonAnimation;
+    private View cardWordLearningToggle;
+    private SwitchCompat switchWordLearning;
 
     private ButtonStyleEditorDialog(
             Context context,
@@ -113,8 +120,9 @@ public final class ButtonStyleEditorDialog {
             String subtitle,
             String previewLabel,
             ButtonStyle initialStyle,
-            boolean showAnimationToggle,
+            boolean showGeneralPreferences,
             boolean initialAnimationEnabled,
+            boolean initialUserWordLearningEnabled,
             @Nullable OnStyleSavedListener listener,
             @Nullable OnGeneralStyleSavedListener generalListener,
             @Nullable OnUseGeneralStyleListener useGeneralListener
@@ -123,8 +131,9 @@ public final class ButtonStyleEditorDialog {
         this.title = title;
         this.subtitle = subtitle;
         this.previewLabel = previewLabel;
-        this.showAnimationToggle = showAnimationToggle;
+        this.showGeneralPreferences = showGeneralPreferences;
         this.draftAnimationEnabled = initialAnimationEnabled;
+        this.draftUserWordLearningEnabled = initialUserWordLearningEnabled;
         this.listener = listener;
         this.generalListener = generalListener;
         this.useGeneralListener = useGeneralListener;
@@ -149,6 +158,7 @@ public final class ButtonStyleEditorDialog {
             Context context,
             ButtonStyle initialStyle,
             boolean initialAnimationEnabled,
+            boolean initialUserWordLearningEnabled,
             OnGeneralStyleSavedListener listener
     ) {
         ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
@@ -159,6 +169,7 @@ public final class ButtonStyleEditorDialog {
                 initialStyle,
                 true,
                 initialAnimationEnabled,
+                initialUserWordLearningEnabled,
                 null,
                 listener,
                 null
@@ -181,6 +192,7 @@ public final class ButtonStyleEditorDialog {
                 initialStyle,
                 false,
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
+                KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
                 listener,
                 null,
                 null
@@ -213,6 +225,7 @@ public final class ButtonStyleEditorDialog {
                 initialStyle,
                 false,
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
+                KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
                 saveListener,
                 null,
                 useGeneralListener
@@ -312,8 +325,10 @@ public final class ButtonStyleEditorDialog {
         seekBarBorderWidth = contentView.findViewById(R.id.seekBarBorderWidth);
         cardAnimationToggle = contentView.findViewById(R.id.cardAnimationToggle);
         switchButtonAnimation = contentView.findViewById(R.id.switchButtonAnimation);
+        cardWordLearningToggle = contentView.findViewById(R.id.cardWordLearningToggle);
+        switchWordLearning = contentView.findViewById(R.id.switchWordLearning);
 
-        if (showAnimationToggle) {
+        if (showGeneralPreferences) {
             cardAnimationToggle.setVisibility(View.VISIBLE);
             switchButtonAnimation.setOnCheckedChangeListener((buttonView, isChecked) -> {
                 if (updatingControls) {
@@ -322,8 +337,18 @@ public final class ButtonStyleEditorDialog {
                 draftAnimationEnabled = isChecked;
             });
             cardAnimationToggle.setOnClickListener(v -> switchButtonAnimation.toggle());
+
+            cardWordLearningToggle.setVisibility(View.VISIBLE);
+            switchWordLearning.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingControls) {
+                    return;
+                }
+                draftUserWordLearningEnabled = isChecked;
+            });
+            cardWordLearningToggle.setOnClickListener(v -> switchWordLearning.toggle());
         } else {
             cardAnimationToggle.setVisibility(View.GONE);
+            cardWordLearningToggle.setVisibility(View.GONE);
         }
 
         MaterialButton resetButton = contentView.findViewById(R.id.buttonResetStyle);
@@ -374,6 +399,7 @@ public final class ButtonStyleEditorDialog {
             resetButton.setOnClickListener(v -> {
                 loadDraftFromStyle(ButtonStyle.defaultTranslucent());
                 draftAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
+                draftUserWordLearningEnabled = KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED;
                 renderAll();
             });
         }
@@ -383,7 +409,11 @@ public final class ButtonStyleEditorDialog {
         saveButton.setOnClickListener(v -> {
             ButtonStyle draftStyle = buildDraftStyle();
             if (generalListener != null) {
-                generalListener.onGeneralStyleSaved(draftStyle, draftAnimationEnabled);
+                generalListener.onGeneralStyleSaved(
+                        draftStyle,
+                        draftAnimationEnabled,
+                        draftUserWordLearningEnabled
+                );
             } else if (listener != null) {
                 listener.onStyleSaved(draftStyle);
             }
@@ -422,8 +452,11 @@ public final class ButtonStyleEditorDialog {
             seekBarBgOpacity.setProgress(opacityToPercent(draftBgOpacity));
             seekBarBorderOpacity.setProgress(opacityToPercent(draftBorderOpacity));
             seekBarBorderWidth.setProgress(draftBorderWidthDp);
-            if (showAnimationToggle && switchButtonAnimation != null) {
+            if (showGeneralPreferences && switchButtonAnimation != null) {
                 switchButtonAnimation.setChecked(draftAnimationEnabled);
+            }
+            if (showGeneralPreferences && switchWordLearning != null) {
+                switchWordLearning.setChecked(draftUserWordLearningEnabled);
             }
         } finally {
             updatingControls = false;

@@ -356,6 +356,40 @@ public class KeyboardConfigRepositoryTest {
     }
 
     @Test
+    public void roundTripSaveAndLoadPreservesUserWordLearningPreference() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig initial = repository.load();
+        assertTrue(initial.isUserWordLearningEnabled());
+
+        initial.setUserWordLearningEnabled(false);
+        repository.save(initial);
+
+        KeyboardConfig reloadedDisabled = repository.load();
+        assertFalse(reloadedDisabled.isUserWordLearningEnabled());
+        assertEquals(initial, reloadedDisabled);
+
+        reloadedDisabled.setUserWordLearningEnabled(true);
+        repository.save(reloadedDisabled);
+
+        KeyboardConfig reloadedEnabled = repository.load();
+        assertTrue(reloadedEnabled.isUserWordLearningEnabled());
+        assertEquals(reloadedDisabled, reloadedEnabled);
+
+        // Simular un JSON guardado antes de SUG-85 (sin la clave userWordLearningEnabled).
+        String legacySavedJson = storage.getConfigJson()
+                .replace("\"userWordLearningEnabled\":true,", "")
+                .replace(",\"userWordLearningEnabled\":true", "");
+        assertFalse(legacySavedJson.contains("userWordLearningEnabled"));
+        storage.saveConfigJson(legacySavedJson);
+
+        KeyboardConfig reloadedLegacy = repository.load();
+        assertTrue(reloadedLegacy.isUserWordLearningEnabled());
+        assertEquals(reloadedEnabled.getLayouts(), reloadedLegacy.getLayouts());
+    }
+
+    @Test
     public void roundTripSaveAndLoadPreservesSuggestionActionAndLegacyConfigs() {
         InMemoryConfigStorage storage = new InMemoryConfigStorage();
         KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);

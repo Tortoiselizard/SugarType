@@ -161,6 +161,14 @@ public final class ConfigImportExport {
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED
         );
 
+        if (!isValidOptionalBoolean(root, KeyboardConfigSerializer.KEY_USER_WORD_LEARNING_ENABLED)) {
+            return ImportResult.error(ErrorCode.INVALID_STRUCTURE, MSG_INVALID_STRUCTURE);
+        }
+        boolean userWordLearningEnabled = root.optBoolean(
+                KeyboardConfigSerializer.KEY_USER_WORD_LEARNING_ENABLED,
+                KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED
+        );
+
         Object rawLayouts = root.opt(KeyboardConfigSerializer.KEY_LAYOUTS);
         if (!(rawLayouts instanceof JSONArray)) {
             return ImportResult.error(ErrorCode.NO_VALID_LAYOUTS, MSG_NO_VALID_LAYOUTS);
@@ -220,7 +228,8 @@ public final class ConfigImportExport {
                 layouts,
                 seenLayoutIds,
                 rawActiveIds,
-                floatingButtonAnimationEnabled
+                floatingButtonAnimationEnabled,
+                userWordLearningEnabled
         );
         return ImportResult.ok(normalized);
     }
@@ -366,7 +375,8 @@ public final class ConfigImportExport {
             List<KeyboardLayoutConfig> layouts,
             Set<String> seenLayoutIds,
             Map<Orientation, String> rawActiveIds,
-            boolean floatingButtonAnimationEnabled
+            boolean floatingButtonAnimationEnabled,
+            boolean userWordLearningEnabled
     ) {
         LegacyConfigMigrator migrator = new LegacyConfigMigrator();
         KeyboardConfig defaults = null;
@@ -403,7 +413,8 @@ public final class ConfigImportExport {
                 schemaVersion,
                 layouts,
                 normalizedActiveIds,
-                floatingButtonAnimationEnabled
+                floatingButtonAnimationEnabled,
+                userWordLearningEnabled
         );
     }
 

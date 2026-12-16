@@ -389,11 +389,16 @@ public class MainActivity extends AppCompatActivity {
                 this,
                 currentStyle,
                 config.isFloatingButtonAnimationEnabled(),
+                config.isUserWordLearningEnabled(),
                 this::saveGeneralStyle
         );
     }
 
-    private void saveGeneralStyle(ButtonStyle newStyle, boolean animationEnabled) {
+    private void saveGeneralStyle(
+            ButtonStyle newStyle,
+            boolean animationEnabled,
+            boolean userWordLearningEnabled
+    ) {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
         if (activeLayout == null) {
@@ -401,6 +406,7 @@ public class MainActivity extends AppCompatActivity {
         }
         activeLayout.setDefaultStyle(newStyle);
         config.setFloatingButtonAnimationEnabled(animationEnabled);
+        config.setUserWordLearningEnabled(userWordLearningEnabled);
         configRepository.save(config);
         adapter.notifyDataSetChanged();
         LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));

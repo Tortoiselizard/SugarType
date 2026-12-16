@@ -83,6 +83,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private String currentLayoutId = null;
     private boolean suggestionsAllowed = false;
     private boolean learningAllowed = false;
+    private boolean userWordLearningEnabled = KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED;
     private String currentWord = "";
     private String currentSuggestion = "";
     private boolean hasActiveSelection = false;
@@ -579,12 +580,17 @@ public class CustomKeyboardApp extends InputMethodService {
             return;
         }
         KeyboardConfig config = configRepository.load();
+        boolean previousLearningEnabled = userWordLearningEnabled;
+        userWordLearningEnabled = config.isUserWordLearningEnabled();
         KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
                 config,
                 targetOrientation
         );
         if (activeLayout == null) {
             activeLayerController.clear();
+            if (previousLearningEnabled != userWordLearningEnabled) {
+                syncLearningPreferenceChange();
+            }
             return;
         }
         currentLayoutId = activeLayout.getId();
@@ -596,6 +602,18 @@ public class CustomKeyboardApp extends InputMethodService {
             }
         }
         activeLayerController.loadLayout(activeLayout);
+        if (previousLearningEnabled != userWordLearningEnabled) {
+            syncLearningPreferenceChange();
+        }
+    }
+
+    private void syncLearningPreferenceChange() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        if (info != null || getCurrentInputConnection() != null) {
+            refreshSuggestionState(info, hasActiveSelection, true);
+        } else {
+            learningAllowed = false;
+        }
     }
 
     private void handleKeyClick(String buttonValue) {
@@ -949,7 +967,13 @@ public class CustomKeyboardApp extends InputMethodService {
         int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
         int imeOptions = info != null ? info.imeOptions : 0;
         suggestionsAllowed = SuggestionPolicy.shouldSuggest(info != null, hasConnection, inputType);
-        learningAllowed = UserWordLearningPolicy.canLearn(info != null, hasConnection, inputType, imeOptions);
+        learningAllowed = UserWordLearningPolicy.canLearn(
+                info != null,
+                hasConnection,
+                inputType,
+                imeOptions,
+                userWordLearningEnabled
+        );
         if (!suggestionsAllowed || hasSelection) {
             currentWord = "";
         } else {
@@ -967,7 +991,9 @@ public class CustomKeyboardApp extends InputMethodService {
             nextSuggestion = "";
         } else {
             WordPrefixPredictor predictor = resolveWordPrefixPredictor();
-            UserWordDictionary userDictionary = userWordStore != null ? userWordStore.getDictionary() : null;
+            UserWordDictionary userDictionary = (userWordLearningEnabled && userWordStore != null)
+                    ? userWordStore.getDictionary()
+                    : null;
             nextSuggestion = SuggestionDisplayPolicy.resolveBestSuggestion(
                     predictor,
                     userDictionary,

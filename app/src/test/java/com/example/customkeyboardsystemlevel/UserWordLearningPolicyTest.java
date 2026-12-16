@@ -63,6 +63,45 @@ public class UserWordLearningPolicyTest {
     }
 
     @Test
+    public void blocksLearningAlwaysWhenUserToggleIsDisabled() {
+        assertFalse(UserWordLearningPolicy.canLearn(
+                true,
+                true,
+                SuggestionPolicy.INPUT_TYPE_CLASS_TEXT,
+                0,
+                false
+        ));
+        assertFalse(UserWordLearningPolicy.canLearn(
+                true,
+                true,
+                SuggestionPolicy.INPUT_TYPE_CLASS_TEXT | 0x00008000,
+                0,
+                false
+        ));
+        assertTrue(UserWordLearningPolicy.canLearn(
+                true,
+                true,
+                SuggestionPolicy.INPUT_TYPE_CLASS_TEXT,
+                0,
+                true
+        ));
+        assertFalse(UserWordLearningPolicy.canLearn(
+                true,
+                true,
+                SuggestionPolicy.INPUT_TYPE_CLASS_TEXT | SuggestionPolicy.INPUT_TYPE_TEXT_VARIATION_PASSWORD,
+                0,
+                true
+        ));
+        assertFalse(UserWordLearningPolicy.canLearn(
+                true,
+                true,
+                SuggestionPolicy.INPUT_TYPE_CLASS_TEXT,
+                UserWordLearningPolicy.IME_FLAG_NO_PERSONALIZED_LEARNING,
+                true
+        ));
+    }
+
+    @Test
     public void acceptsRealWordsAndRejectsNumbersEmailsLinksAndSingleLetters() {
         assertTrue(UserWordLearningPolicy.isLearnableWord("Pernía"));
         assertTrue(UserWordLearningPolicy.isLearnableWord("año"));

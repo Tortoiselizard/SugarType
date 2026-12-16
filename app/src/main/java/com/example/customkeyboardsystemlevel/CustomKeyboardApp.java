@@ -673,7 +673,11 @@ public class CustomKeyboardApp extends InputMethodService {
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
         ActionType type = safeAction.getType();
-        if (type == ActionType.REPEAT_PRIMARY || type == ActionType.SUGGESTION) {
+        if (type == ActionType.REPEAT_PRIMARY) {
+            return;
+        }
+        if (type == ActionType.SUGGESTION) {
+            handleSuggestionAction();
             return;
         }
         if (type == ActionType.HIDE_KEYBOARD) {
@@ -738,6 +742,45 @@ public class CustomKeyboardApp extends InputMethodService {
         if (modifierStateManager.hasAnyActive()) {
             consumeOneShotModifiers();
         }
+    }
+
+    private void handleSuggestionAction() {
+        if (!suggestionsAllowed || currentSuggestion == null || currentSuggestion.isEmpty()) {
+            return;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) {
+            return;
+        }
+        CharSequence selectedText = ic.getSelectedText(0);
+        if (hasActiveSelection || (selectedText != null && selectedText.length() > 0)) {
+            return;
+        }
+        CharSequence beforeCursor = ic.getTextBeforeCursor(CurrentWordExtractor.MAX_LOOKBACK_CHARS, 0);
+        String freshWord = CurrentWordExtractor.extract(beforeCursor);
+        SuggestionCommitPlanner.CommitPlan plan = SuggestionCommitPlanner.plan(freshWord, currentSuggestion);
+        if (plan == null) {
+            currentWord = freshWord;
+            EstadoPrueba.palabra(this, suggestionsAllowed, currentWord.length());
+            updateCurrentSuggestion(false, false);
+            return;
+        }
+        ic.beginBatchEdit();
+        try {
+            if (plan.getDeleteBeforeCount() > 0) {
+                ic.deleteSurroundingText(plan.getDeleteBeforeCount(), 0);
+            }
+            ic.commitText(plan.getTextToCommit(), 1);
+        } finally {
+            ic.endBatchEdit();
+        }
+        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        consumeOneShotModifiers();
+        currentWord = "";
+        currentSuggestion = "";
+        EstadoPrueba.palabra(this, suggestionsAllowed, 0);
+        EstadoPrueba.sugerencia(this, 0, 0L);
+        FloatingButtonService.updateSuggestion("");
     }
 
     private void dispatchSpecialKey(String keyCodeName, int metaState) {

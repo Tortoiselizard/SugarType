@@ -82,6 +82,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private final ArrayList<Integer> dataList = new ArrayList<>();
     private final ModifierStateManager modifierStateManager = new ModifierStateManager();
     private final ActiveLayerController activeLayerController = new ActiveLayerController();
+    private final SwipeAlternativeTracker swipeAlternativeTracker = new SwipeAlternativeTracker();
     private KeyboardConfigRepository configRepository;
     private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
@@ -314,6 +315,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        swipeAlternativeTracker.clear();
         hasActiveSelection = hasInitialSelection(attribute);
         refreshSuggestionState(attribute, hasActiveSelection);
         boolean hasConnection = getCurrentInputConnection() != null;
@@ -368,6 +370,15 @@ public class CustomKeyboardApp extends InputMethodService {
     ) {
         super.onUpdateSelection(oldSelStart, oldSelEnd, newSelStart, newSelEnd, candidatesStart, candidatesEnd);
         hasActiveSelection = newSelStart != newSelEnd;
+        if (swipeAlternativeTracker.isActive()) {
+            InputConnection ic = getCurrentInputConnection();
+            CharSequence beforeCursor = ic != null
+                    ? ic.getTextBeforeCursor(swipeAlternativeTracker.getRequiredLookbackChars(), 0)
+                    : null;
+            if (swipeAlternativeTracker.onSelectionChanged(beforeCursor, newSelStart, newSelEnd)) {
+                return;
+            }
+        }
         refreshSuggestionState(getCurrentInputEditorInfo(), hasActiveSelection);
     }
 
@@ -559,6 +570,7 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void hideFloatingButtons() {
         resetSwipeTypingMode();
+        swipeAlternativeTracker.clear();
         if (!floatingButtonsVisible) {
             return;
         }
@@ -695,6 +707,7 @@ public class CustomKeyboardApp extends InputMethodService {
             return SwipeTraceResult.IGNORED_FIELD;
         }
         if (buttonIds == null || buttonIds.isEmpty()) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
         InputConnection ic = getCurrentInputConnection();
@@ -707,20 +720,25 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         GlideWordDecoder decoder = resolveGlideWordDecoder();
         if (decoder == null || decoder.isEmpty()) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
         LayerConfig activeLayer = activeLayerController.getActiveLayer();
         if (activeLayer == null) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
-        List<String> candidates = decoder.decode(buttonIds, activeLayer, 1);
+        List<String> candidates = decoder.decode(buttonIds, activeLayer, 2);
         if (candidates == null || candidates.isEmpty()) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
         String bestWord = candidates.get(0);
         if (bestWord == null || bestWord.trim().isEmpty()) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
+        String rawAlternative = candidates.size() >= 2 ? candidates.get(1) : "";
 
         CharSequence charBeforeCursor = ic.getTextBeforeCursor(1, 0);
         String previousWordForBigram = "";
@@ -741,8 +759,14 @@ public class CustomKeyboardApp extends InputMethodService {
         ModifierStateManager.ModifierState shiftState = modifierStateManager.getState(ModifierKey.SHIFT);
         String textToCommit = SwipeWordCommitFormatter.format(bestWord, charBeforeCursor, shiftState);
         if (textToCommit.isEmpty()) {
+            clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
+        String committedWord = textToCommit.trim();
+        String casedAlternative = (rawAlternative != null && !rawAlternative.trim().isEmpty())
+                ? SwipeWordCommitFormatter.applyShiftCasing(rawAlternative.trim(), shiftState)
+                : "";
+        String shownAlternative = swipeAlternativeTracker.recordSwipe(committedWord, casedAlternative);
 
         ic.beginBatchEdit();
         try {
@@ -752,9 +776,14 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
         consumeOneShotModifiers();
-        onSwipeWordCommitted(textToCommit.trim(), previousWordForBigram);
+        onSwipeWordCommitted(committedWord, previousWordForBigram);
         hasActiveSelection = false;
-        refreshSuggestionState(info, false, true);
+        currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
+        currentWord = "";
+        currentSuggestion = shownAlternative;
+        EstadoPrueba.palabra(this, suggestionsAllowed, 0);
+        EstadoPrueba.sugerencia(this, shownAlternative.length(), 0L);
+        FloatingButtonService.updateSuggestion(shownAlternative);
         return SwipeTraceResult.COMMITTED;
     }
 
@@ -858,16 +887,18 @@ public class CustomKeyboardApp extends InputMethodService {
             handleSuggestionAction();
             return;
         }
-        if (type == ActionType.SWIPE_TYPING_MODE) {
-            setSwipeTypingModeEnabled(!swipeTypingModeEnabled);
-            return;
-        }
         if (type == ActionType.HIDE_KEYBOARD) {
+            swipeAlternativeTracker.clear();
             reopenAfterConfigChangeUntilMs = 0L;
             rotationIgnoreHideUntilMs = 0L;
             lastVisibleFinishUptimeMs = 0L;
             hideFloatingButtons();
             requestHideSelf(0);
+            return;
+        }
+        clearSwipeAlternativeAndRefresh();
+        if (type == ActionType.SWIPE_TYPING_MODE) {
+            setSwipeTypingModeEnabled(!swipeTypingModeEnabled);
             return;
         }
         if (type == ActionType.LAYER_SWITCH) {
@@ -933,6 +964,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void handleSuggestionAction() {
+        if (swipeAlternativeTracker.isActive()) {
+            handleSwipeAlternativeAction();
+            return;
+        }
         if (!suggestionsAllowed || currentSuggestion == null || currentSuggestion.isEmpty()) {
             return;
         }
@@ -980,6 +1015,59 @@ public class CustomKeyboardApp extends InputMethodService {
         EstadoPrueba.palabra(this, suggestionsAllowed, 0);
         EstadoPrueba.sugerencia(this, 0, 0L);
         FloatingButtonService.updateSuggestion("");
+    }
+
+    private void handleSwipeAlternativeAction() {
+        if (!suggestionsAllowed) {
+            swipeAlternativeTracker.clear();
+            currentSuggestion = "";
+            EstadoPrueba.sugerencia(this, 0, 0L);
+            FloatingButtonService.updateSuggestion("");
+            return;
+        }
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) {
+            swipeAlternativeTracker.clear();
+            currentSuggestion = "";
+            EstadoPrueba.sugerencia(this, 0, 0L);
+            FloatingButtonService.updateSuggestion("");
+            return;
+        }
+        CharSequence selectedText = ic.getSelectedText(0);
+        boolean selectionNow = hasActiveSelection || (selectedText != null && selectedText.length() > 0);
+        CharSequence beforeCursor = ic.getTextBeforeCursor(swipeAlternativeTracker.getRequiredLookbackChars(), 0);
+        SwipeAlternativeTracker.ReplacementPlan replacement =
+                swipeAlternativeTracker.planReplacement(beforeCursor, selectionNow);
+        if (replacement == null) {
+            refreshSuggestionState(getCurrentInputEditorInfo(), selectionNow, true);
+            return;
+        }
+        ic.beginBatchEdit();
+        try {
+            if (replacement.getDeleteBeforeCount() > 0) {
+                ic.deleteSurroundingText(replacement.getDeleteBeforeCount(), 0);
+            }
+            ic.commitText(replacement.getTextToCommit(), 1);
+        } finally {
+            ic.endBatchEdit();
+        }
+        EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        recordLearnedWord(replacement.getReplacementWord());
+        consumeOneShotModifiers();
+        currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
+        currentWord = "";
+        currentSuggestion = "";
+        EstadoPrueba.palabra(this, suggestionsAllowed, 0);
+        EstadoPrueba.sugerencia(this, 0, 0L);
+        FloatingButtonService.updateSuggestion("");
+    }
+
+    private void clearSwipeAlternativeAndRefresh() {
+        if (!swipeAlternativeTracker.isActive()) {
+            return;
+        }
+        swipeAlternativeTracker.clear();
+        refreshSuggestionState(getCurrentInputEditorInfo(), hasActiveSelection, true);
     }
 
     private void dispatchSpecialKey(String keyCodeName, int metaState) {
@@ -1178,6 +1266,7 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void refreshSuggestionState(EditorInfo info, boolean hasSelection, boolean forceSync) {
+        swipeAlternativeTracker.clear();
         InputConnection ic = getCurrentInputConnection();
         boolean hasConnection = ic != null;
         int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
@@ -1233,6 +1322,7 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void clearSuggestionState() {
+        swipeAlternativeTracker.clear();
         suggestionsAllowed = false;
         learningAllowed = false;
         currentWordContext = CurrentWordExtractor.WordContext.EMPTY;

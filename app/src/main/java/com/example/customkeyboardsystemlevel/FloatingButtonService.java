@@ -130,6 +130,9 @@ public class FloatingButtonService extends Service {
     private int swipeTraceMountGeneration = -1;
     private final ArrayList<SwipePathResolver.ButtonBounds> swipeTraceButtonBounds = new ArrayList<>();
     private final ArrayList<SwipePathResolver.TracePoint> swipeTracePoints = new ArrayList<>();
+    private SwipeTrailOverlayView swipeTrailOverlayView = null;
+    private WindowManager.LayoutParams swipeTrailOverlayParams = null;
+    private boolean swipeTrailOverlayAttached = false;
 
     // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
     private static final int SIZE_STEP_DP = 4;
@@ -628,13 +631,88 @@ public class FloatingButtonService extends Service {
         }
     }
 
-    private void cancelActiveSwipeTrace() {
+    private void clearActiveSwipeTraceData() {
         swipeTraceActive = false;
         swipeTraceOriginButtonId = null;
         swipeTraceLayerId = null;
         swipeTraceMountGeneration = -1;
         swipeTraceButtonBounds.clear();
         swipeTracePoints.clear();
+    }
+
+    private void cancelActiveSwipeTrace() {
+        clearActiveSwipeTraceData();
+        removeSwipeTrailOverlayImmediate();
+    }
+
+    private boolean ensureSwipeTrailOverlayAttached() {
+        if (windowManager == null
+                || !buttonsVisible
+                || currentButtonState != StatefulButtonView.State.WORKING) {
+            return false;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return false;
+        }
+        if (swipeTrailOverlayAttached
+                && swipeTrailOverlayView != null
+                && (swipeTrailOverlayView.getParent() != null || swipeTrailOverlayView.isAttachedToWindow())) {
+            swipeTrailOverlayView.setVisibility(View.VISIBLE);
+            return true;
+        }
+        if (swipeTrailOverlayView == null) {
+            swipeTrailOverlayView = new SwipeTrailOverlayView(this);
+            swipeTrailOverlayView.setOnTrailFinishedListener(this::removeSwipeTrailOverlayImmediate);
+        }
+        if (swipeTrailOverlayParams == null) {
+            int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : WindowManager.LayoutParams.TYPE_PHONE;
+            swipeTrailOverlayParams = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+            );
+            swipeTrailOverlayParams.gravity = Gravity.TOP | Gravity.START;
+            swipeTrailOverlayParams.x = 0;
+            swipeTrailOverlayParams.y = 0;
+            swipeTrailOverlayParams.windowAnimations = 0;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                swipeTrailOverlayParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+        }
+        swipeTrailOverlayView.setVisibility(View.VISIBLE);
+        try {
+            windowManager.addView(swipeTrailOverlayView, swipeTrailOverlayParams);
+            swipeTrailOverlayAttached = true;
+            return true;
+        } catch (RuntimeException e) {
+            swipeTrailOverlayAttached = false;
+            return false;
+        }
+    }
+
+    private void removeSwipeTrailOverlayImmediate() {
+        if (swipeTrailOverlayView != null) {
+            swipeTrailOverlayView.clearImmediate();
+            removeViewSafelyImmediate(swipeTrailOverlayView);
+        }
+        swipeTrailOverlayAttached = false;
+    }
+
+    private void releaseSwipeTrailOverlay() {
+        removeSwipeTrailOverlayImmediate();
+        if (swipeTrailOverlayView != null) {
+            swipeTrailOverlayView.setOnTrailFinishedListener(null);
+            swipeTrailOverlayView = null;
+        }
+        swipeTrailOverlayParams = null;
     }
 
     private void prepareSwipeTraceSnapshot(
@@ -851,6 +929,7 @@ public class FloatingButtonService extends Service {
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
+        releaseSwipeTrailOverlay();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
         cancelPendingMount();
@@ -1189,11 +1268,19 @@ public class FloatingButtonService extends Service {
                                             && swipeTraceMountGeneration == touchGeneration
                                             && Objects.equals(buttonId, swipeTraceOriginButtonId)
                                             && Objects.equals(swipeTraceLayerId, activeLayerId)) {
+                                        boolean justStartedTrace = !swipeTraceActive;
                                         swipeTraceActive = true;
-                                        swipeTracePoints.add(new SwipePathResolver.TracePoint(
-                                                event.getRawX(),
-                                                event.getRawY()
-                                        ));
+                                        float rawX = event.getRawX();
+                                        float rawY = event.getRawY();
+                                        swipeTracePoints.add(new SwipePathResolver.TracePoint(rawX, rawY));
+                                        if (justStartedTrace) {
+                                            if (ensureSwipeTrailOverlayAttached() && swipeTrailOverlayView != null) {
+                                                swipeTrailOverlayView.startTrail(initialTouchX, initialTouchY);
+                                                swipeTrailOverlayView.addTrailPoint(rawX, rawY);
+                                            }
+                                        } else if (swipeTrailOverlayAttached && swipeTrailOverlayView != null) {
+                                            swipeTrailOverlayView.addTrailPoint(rawX, rawY);
+                                        }
                                     }
                                     return true;
                                 }
@@ -1293,10 +1380,13 @@ public class FloatingButtonService extends Service {
                                         && swipeTraceMountGeneration == touchGeneration
                                         && Objects.equals(swipeTraceLayerId, activeLayerId)
                                         && swipeTypingModeActive) {
-                                    swipeTracePoints.add(new SwipePathResolver.TracePoint(
-                                            event.getRawX(),
-                                            event.getRawY()
-                                    ));
+                                    float endRawX = event.getRawX();
+                                    float endRawY = event.getRawY();
+                                    swipeTracePoints.add(new SwipePathResolver.TracePoint(endRawX, endRawY));
+                                    if (swipeTrailOverlayAttached && swipeTrailOverlayView != null) {
+                                        swipeTrailOverlayView.addTrailPoint(endRawX, endRawY);
+                                        swipeTrailOverlayView.finishTrail();
+                                    }
                                     List<String> resolvedPath = SwipePathResolver.resolve(
                                             swipeTraceOriginButtonId,
                                             swipeTraceButtonBounds,
@@ -1316,10 +1406,11 @@ public class FloatingButtonService extends Service {
                                     )) {
                                         viewToDrag.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
                                     }
+                                    clearActiveSwipeTraceData();
                                 } else {
                                     EstadoPrueba.cancela();
+                                    cancelActiveSwipeTrace();
                                 }
-                                cancelActiveSwipeTrace();
                                 return true;
                             }
                             if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
@@ -2238,7 +2329,8 @@ public class FloatingButtonService extends Service {
         if (lineaEstado.startsWith("SugarType-verificacion: activo=si")) {
             writer.println("SugarType-vistas: creadas=" + viewCreationCount
                     + " visibles=" + (buttonsVisible ? "si" : "no")
-                    + " trazo=" + (swipeTypingModeActive ? "si" : "no"));
+                    + " trazo=" + (swipeTypingModeActive ? "si" : "no")
+                    + " estela=" + (swipeTrailOverlayAttached ? "si" : "no"));
         }
     }
 }

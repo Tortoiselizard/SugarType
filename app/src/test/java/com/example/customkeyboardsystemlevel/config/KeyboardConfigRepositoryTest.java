@@ -457,4 +457,104 @@ public class KeyboardConfigRepositoryTest {
         assertEquals(KeyAction.text("a"), fallbackBase.getAction("2", GestureType.CLICK));
         assertEquals(KeyAction.hideKeyboard(), fallbackBase.getAction("2", GestureType.DOWN));
     }
+
+    @Test
+    public void legacyConfigWithoutLayerTypeLoadsAllLayersAsNormalPreservingButtonsAndPositions() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        String legacyJson = "{"
+                + "\"schemaVersion\":1,"
+                + "\"activeLayoutIds\":{\"PORTRAIT\":\"p1\",\"LANDSCAPE\":\"l1\"},"
+                + "\"layouts\":["
+                + "  {"
+                + "    \"id\":\"p1\",\"name\":\"Vertical\",\"orientation\":\"PORTRAIT\",\"baseLayerId\":\"base\","
+                + "    \"buttons\":["
+                + "      {\"id\":\"1\",\"x\":42,\"y\":135,\"widthDp\":70,\"heightDp\":62},"
+                + "      {\"id\":\"2\",\"x\":190,\"y\":240,\"widthDp\":60,\"heightDp\":60}"
+                + "    ],"
+                + "    \"layers\":["
+                + "      {\"id\":\"base\",\"name\":\"Base\",\"buttonActions\":{"
+                + "        \"1\":{\"CLICK\":{\"type\":\"TEXT\",\"value\":\"a\"}},"
+                + "        \"2\":{\"RIGHT\":{\"type\":\"LAYER_SWITCH\",\"value\":\"sym\"}}"
+                + "      }},"
+                + "      {\"id\":\"sym\",\"name\":\"Símbolos\",\"buttonActions\":{"
+                + "        \"1\":{\"CLICK\":{\"type\":\"TEXT\",\"value\":\"@\"}}"
+                + "      }}"
+                + "    ]"
+                + "  },"
+                + "  {"
+                + "    \"id\":\"l1\",\"name\":\"Horizontal\",\"orientation\":\"LANDSCAPE\",\"baseLayerId\":\"base\","
+                + "    \"buttons\":[{\"id\":\"1\",\"x\":15,\"y\":25}],"
+                + "    \"layers\":[{\"id\":\"base\",\"name\":\"Base\"}]"
+                + "  }"
+                + "]}";
+        storage.saveConfigJson(legacyJson);
+
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+        KeyboardConfig loaded = repository.load();
+
+        KeyboardLayoutConfig portrait = loaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        assertEquals(2, portrait.getButtons().size());
+        assertEquals(42, portrait.findButtonById("1").getX());
+        assertEquals(135, portrait.findButtonById("1").getY());
+        assertEquals(70, portrait.findButtonById("1").getWidthDp());
+        assertEquals(190, portrait.findButtonById("2").getX());
+        assertEquals(240, portrait.findButtonById("2").getY());
+
+        for (LayerConfig layer : portrait.getLayers()) {
+            assertEquals(LayerType.NORMAL, layer.getType());
+            assertFalse(layer.isTrackpad());
+            assertNull(layer.getTrackpadPanel());
+            assertNull(layer.getTrackpadSwitchButton());
+        }
+        assertEquals(KeyAction.text("a"), portrait.findLayerById("base").getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.text("@"), portrait.findLayerById("sym").getAction("1", GestureType.CLICK));
+
+        KeyboardLayoutConfig landscape = loaded.getActiveLayout(Orientation.LANDSCAPE);
+        assertNotNull(landscape);
+        assertEquals(LayerType.NORMAL, landscape.getBaseLayer().getType());
+    }
+
+    @Test
+    public void roundTripSaveAndLoadPreservesTrackpadLayerTypePanelAndSwitchButton() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+
+        LayerConfig trackpad = LayerManager.addLayer(portrait, "Panel táctil", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+        assertTrue(LayerManager.updateTrackpadPanel(portrait, trackpad.getId(), 55, 290, 320, 210));
+        assertTrue(LayerManager.updateTrackpadSwitchButton(portrait, trackpad.getId(), 24, 96, 72, 58));
+
+        repository.save(config);
+        String savedJson = storage.getConfigJson();
+        assertNotNull(savedJson);
+        assertTrue(savedJson.contains("\"schemaVersion\":1"));
+        assertTrue(savedJson.contains("\"layerType\":\"TRACKPAD\""));
+
+        KeyboardConfig reloaded = repository.load();
+        assertEquals(config, reloaded);
+
+        KeyboardLayoutConfig reloadedPortrait = reloaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(reloadedPortrait);
+        assertEquals(LayerType.NORMAL, reloadedPortrait.getBaseLayer().getType());
+
+        LayerConfig reloadedTrackpad = reloadedPortrait.findLayerById(trackpad.getId());
+        assertNotNull(reloadedTrackpad);
+        assertEquals(LayerType.TRACKPAD, reloadedTrackpad.getType());
+        assertEquals(new TrackpadPanelConfig(55, 290, 320, 210), reloadedTrackpad.getTrackpadPanel());
+        ButtonConfig switchBtn = reloadedTrackpad.getTrackpadSwitchButton();
+        assertNotNull(switchBtn);
+        assertEquals(24, switchBtn.getX());
+        assertEquals(96, switchBtn.getY());
+        assertEquals(72, switchBtn.getWidthDp());
+        assertEquals(58, switchBtn.getHeightDp());
+        assertEquals(
+                KeyAction.layerSwitch(reloadedPortrait.getBaseLayerId()),
+                reloadedTrackpad.getAction(switchBtn.getId(), GestureType.CLICK)
+        );
+    }
 }

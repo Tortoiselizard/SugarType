@@ -203,4 +203,110 @@ public class LayerManagerTest {
         assertEquals(1, layoutAfterDelete.getLayers().size());
         assertFalse(repository.deleteLayer(Orientation.PORTRAIT, layoutAfterDelete.getBaseLayerId()));
     }
+
+    @Test
+    public void addTrackpadLayerCreatesDefaultPanelAndSingleLayerSwitchButton() {
+        KeyboardLayoutConfig layout = createDefaultLayout();
+        int buttonsBefore = layout.getButtons().size();
+
+        LayerConfig trackpad = LayerManager.addLayer(layout, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+        assertEquals(LayerType.TRACKPAD, trackpad.getType());
+        assertTrue(trackpad.isTrackpad());
+        assertEquals(TrackpadPanelConfig.defaultConfig(), trackpad.getTrackpadPanel());
+        assertEquals(LayerConfig.defaultTrackpadSwitchButton(), trackpad.getTrackpadSwitchButton());
+
+        String switchId = trackpad.getTrackpadSwitchButton().getId();
+        assertEquals(1, trackpad.getButtonActions().size());
+        assertEquals(
+                KeyAction.layerSwitch("layer_base"),
+                trackpad.getAction(switchId, GestureType.CLICK)
+        );
+        // Los botones de las capas normales no se alteran.
+        assertEquals(buttonsBefore, layout.getButtons().size());
+    }
+
+    @Test
+    public void deleteTargetLayerReassignsTrackpadSwitchButtonToRemainingBaseLayer() {
+        KeyboardLayoutConfig layout = createDefaultLayout();
+        LayerConfig symbols = LayerManager.addLayer(layout, "Símbolos");
+        LayerConfig trackpad = LayerManager.addLayer(layout, "Mouse", LayerType.TRACKPAD);
+        assertNotNull(symbols);
+        assertNotNull(trackpad);
+
+        String switchId = trackpad.getTrackpadSwitchButton().getId();
+        trackpad.setAction(switchId, GestureType.CLICK, KeyAction.layerSwitch(symbols.getId()));
+        trackpad.setAction(switchId, GestureType.HOLD, KeyAction.layerSwitch(symbols.getId()));
+
+        assertTrue(LayerManager.deleteLayer(layout, symbols.getId()));
+        assertNull(layout.findLayerById(symbols.getId()));
+
+        // El botón único de la capa trackpad se reasigna a la capa base para no quedar sin salida.
+        assertEquals(
+                KeyAction.layerSwitch("layer_base"),
+                trackpad.getAction(switchId, GestureType.CLICK)
+        );
+        // Otros gestos huérfanos sí se limpian.
+        assertEquals(KeyAction.none(), trackpad.getAction(switchId, GestureType.HOLD));
+    }
+
+    @Test
+    public void updateTrackpadPanelAndSwitchButtonClampsBoundsAndIgnoresNormalLayers() {
+        KeyboardLayoutConfig layout = createDefaultLayout();
+        LayerConfig trackpad = LayerManager.addLayer(layout, "Mouse", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+
+        assertFalse(LayerManager.updateTrackpadPanel(layout, "layer_base", 10, 20, 200, 150));
+        assertFalse(LayerManager.updateTrackpadSwitchButton(layout, "layer_base", 10, 20, 60, 60));
+
+        assertTrue(LayerManager.updateTrackpadPanel(layout, trackpad.getId(), 85, 310, 50, 999));
+        TrackpadPanelConfig panel = trackpad.getTrackpadPanel();
+        assertEquals(85, panel.getX());
+        assertEquals(310, panel.getY());
+        assertEquals(TrackpadPanelConfig.MIN_WIDTH_DP, panel.getWidthDp());
+        assertEquals(TrackpadPanelConfig.MAX_HEIGHT_DP, panel.getHeightDp());
+
+        assertTrue(LayerManager.updateTrackpadSwitchButton(layout, trackpad.getId(), 120, 90, 20, 300));
+        ButtonConfig switchBtn = trackpad.getTrackpadSwitchButton();
+        assertEquals(120, switchBtn.getX());
+        assertEquals(90, switchBtn.getY());
+        assertEquals(ButtonConfig.MIN_SIZE_DP, switchBtn.getWidthDp());
+        assertEquals(ButtonConfig.MAX_SIZE_DP, switchBtn.getHeightDp());
+    }
+
+    @Test
+    public void repositoryPersistsTrackpadLayerCreationAndGeometryUpdates() {
+        SimpleInMemoryStorage storage = new SimpleInMemoryStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        LayerConfig created = repository.addLayer(Orientation.PORTRAIT, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(created);
+        assertEquals(LayerType.TRACKPAD, created.getType());
+
+        assertTrue(repository.updateTrackpadPanel(
+                Orientation.PORTRAIT, created.getId(), 70, 260, 300, 190
+        ));
+        assertTrue(repository.updateTrackpadSwitchButton(
+                Orientation.PORTRAIT, created.getId(), 30, 110, 68, 64
+        ));
+
+        KeyboardLayoutConfig reloaded = KeyboardConfigRepository.resolveActiveLayout(
+                repository.load(), Orientation.PORTRAIT
+        );
+        assertNotNull(reloaded);
+        LayerConfig reloadedTrackpad = reloaded.findLayerById(created.getId());
+        assertNotNull(reloadedTrackpad);
+        assertEquals(LayerType.TRACKPAD, reloadedTrackpad.getType());
+        assertEquals(new TrackpadPanelConfig(70, 260, 300, 190), reloadedTrackpad.getTrackpadPanel());
+        ButtonConfig reloadedBtn = reloadedTrackpad.getTrackpadSwitchButton();
+        assertNotNull(reloadedBtn);
+        assertEquals(30, reloadedBtn.getX());
+        assertEquals(110, reloadedBtn.getY());
+        assertEquals(68, reloadedBtn.getWidthDp());
+        assertEquals(64, reloadedBtn.getHeightDp());
+        assertEquals(
+                KeyAction.layerSwitch(reloaded.getBaseLayerId()),
+                reloadedTrackpad.getAction(reloadedBtn.getId(), GestureType.CLICK)
+        );
+    }
 }

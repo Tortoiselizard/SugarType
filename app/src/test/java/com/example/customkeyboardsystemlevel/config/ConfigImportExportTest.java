@@ -819,6 +819,150 @@ public class ConfigImportExportTest {
         assertEquals(legacy, legacyReloaded);
     }
 
+    @Test
+    public void roundTripExportAndImportPreservesTrackpadLayerTypePanelAndSwitchButton() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig trackpad = LayerManager.addLayer(portrait, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+        assertTrue(LayerManager.updateTrackpadPanel(portrait, trackpad.getId(), 64, 280, 310, 200));
+        assertTrue(LayerManager.updateTrackpadSwitchButton(portrait, trackpad.getId(), 18, 95, 74, 66));
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+        assertTrue(exportedJson.contains("\"layerType\": \"TRACKPAD\""));
+        assertTrue(exportedJson.contains("\"trackpadPanel\""));
+        assertTrue(exportedJson.contains("\"trackpadSwitchButton\""));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+
+        KeyboardLayoutConfig loadedPortrait = reloaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(loadedPortrait);
+        assertEquals(LayerType.NORMAL, loadedPortrait.findLayerById("base").getType());
+        assertEquals(LayerType.NORMAL, loadedPortrait.findLayerById("symbols").getType());
+
+        LayerConfig loadedTrackpad = loadedPortrait.findLayerById(trackpad.getId());
+        assertNotNull(loadedTrackpad);
+        assertEquals(LayerType.TRACKPAD, loadedTrackpad.getType());
+        assertEquals(new TrackpadPanelConfig(64, 280, 310, 200), loadedTrackpad.getTrackpadPanel());
+        ButtonConfig loadedSwitch = loadedTrackpad.getTrackpadSwitchButton();
+        assertNotNull(loadedSwitch);
+        assertEquals(18, loadedSwitch.getX());
+        assertEquals(95, loadedSwitch.getY());
+        assertEquals(74, loadedSwitch.getWidthDp());
+        assertEquals(66, loadedSwitch.getHeightDp());
+        assertEquals(
+                KeyAction.layerSwitch("base"),
+                loadedTrackpad.getAction(loadedSwitch.getId(), GestureType.CLICK)
+        );
+    }
+
+    @Test
+    public void importLegacyJsonWithoutLayerTypeDefaultsAllLayersToNormal() {
+        String legacyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"activeLayoutIds\": {\"PORTRAIT\": \"p1\", \"LANDSCAPE\": \"l1\"},"
+                + "\"layouts\": ["
+                + "  {"
+                + "    \"id\": \"p1\", \"name\": \"Vertical\", \"orientation\": \"PORTRAIT\", \"baseLayerId\": \"base\","
+                + "    \"buttons\": [{\"id\": \"1\", \"x\": 33, \"y\": 144, \"widthDp\": 64, \"heightDp\": 64}],"
+                + "    \"layers\": ["
+                + "      {\"id\": \"base\", \"name\": \"Base\", \"buttonActions\": {\"1\": {\"CLICK\": {\"type\": \"TEXT\", \"value\": \"ok\"}}}},"
+                + "      {\"id\": \"num\", \"name\": \"Números\"}"
+                + "    ]"
+                + "  },"
+                + "  {"
+                + "    \"id\": \"l1\", \"name\": \"Horizontal\", \"orientation\": \"LANDSCAPE\", \"baseLayerId\": \"base\","
+                + "    \"buttons\": [{\"id\": \"1\", \"x\": 10, \"y\": 20}],"
+                + "    \"layers\": [{\"id\": \"base\", \"name\": \"Base\"}]"
+                + "  }"
+                + "]}";
+
+        ConfigImportExport.ImportResult result = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(result.isSuccess());
+        KeyboardConfig imported = result.getConfig();
+        assertNotNull(imported);
+
+        KeyboardLayoutConfig portrait = imported.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        assertEquals(33, portrait.findButtonById("1").getX());
+        assertEquals(144, portrait.findButtonById("1").getY());
+        for (LayerConfig layer : portrait.getLayers()) {
+            assertEquals(LayerType.NORMAL, layer.getType());
+            assertNull(layer.getTrackpadPanel());
+            assertNull(layer.getTrackpadSwitchButton());
+        }
+        assertEquals(KeyAction.text("ok"), portrait.getBaseLayer().getAction("1", GestureType.CLICK));
+    }
+
+    @Test
+    public void rejectsInvalidTrackpadFieldsWithoutLeakingOrAlteringConfig() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+        KeyboardConfig existing = buildRichConfig();
+        repo.save(existing);
+        String savedJsonBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+
+        String secret = "SECRETO_TRACKPAD_445566";
+        String badLayerTypeUnknown = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": \"" + secret + "\"}]}]}";
+        String badLayerTypeNumber = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": 42}]}]}";
+        String badPanelNotObject = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": \"TRACKPAD\", \"trackpadPanel\": \"" + secret + "\"}]}]}";
+        String badPanelWidthType = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": \"TRACKPAD\", \"trackpadPanel\": {\"widthDp\": \"" + secret + "\"}}]}]}";
+        String badSwitchNoId = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": \"TRACKPAD\", \"trackpadSwitchButton\": {\"x\": 10, \"y\": 20}}]}]}";
+        String badSwitchCoordType = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": \"TRACKPAD\", \"trackpadSwitchButton\": {\"id\": \"" + secret + "\", \"x\": \"mal\"}}]}]}";
+
+        String[] badInputs = new String[]{
+                badLayerTypeUnknown,
+                badLayerTypeNumber,
+                badPanelNotObject,
+                badPanelWidthType,
+                badSwitchNoId,
+                badSwitchCoordType
+        };
+        for (String badInput : badInputs) {
+            ConfigImportExport.ImportResult result = repo.importConfigJson(badInput);
+            assertFalse(result.isSuccess());
+            assertEquals(ConfigImportExport.ErrorCode.INVALID_STRUCTURE, result.getErrorCode());
+            assertNotNull(result.getErrorMessage());
+            assertFalse(result.getErrorMessage().contains(secret));
+            assertFalse(result.toString().contains(secret));
+            assertNull(result.getConfig());
+        }
+
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedJsonBefore, storage.getConfigJson());
+        assertEquals(existing, repo.load());
+
+        // layerType null se trata como ausente y cae en NORMAL.
+        String nullLayerType = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"layerType\": null}]}]}";
+        ConfigImportExport.ImportResult nullResult = ConfigImportExport.parseAndValidate(nullLayerType);
+        assertTrue(nullResult.isSuccess());
+        assertEquals(LayerType.NORMAL,
+                nullResult.getConfig().getActiveLayout(Orientation.PORTRAIT).getBaseLayer().getType());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

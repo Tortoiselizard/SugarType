@@ -18,6 +18,10 @@ public final class LayerManager {
     }
 
     public static LayerConfig addLayer(KeyboardLayoutConfig layout, String rawName) {
+        return addLayer(layout, rawName, LayerType.NORMAL);
+    }
+
+    public static LayerConfig addLayer(KeyboardLayoutConfig layout, String rawName, LayerType type) {
         if (layout == null || rawName == null) {
             return null;
         }
@@ -25,12 +29,77 @@ public final class LayerManager {
         if (cleanName.isEmpty()) {
             return null;
         }
+        LayerType resolvedType = type != null ? type : LayerType.NORMAL;
         String uniqueId = generateUniqueLayerId(layout, cleanName);
-        LayerConfig newLayer = new LayerConfig(uniqueId, cleanName);
+        LayerConfig newLayer;
+        if (resolvedType == LayerType.TRACKPAD) {
+            ButtonConfig switchButton = LayerConfig.defaultTrackpadSwitchButton();
+            newLayer = new LayerConfig(
+                    uniqueId,
+                    cleanName,
+                    null,
+                    LayerType.TRACKPAD,
+                    TrackpadPanelConfig.defaultConfig(),
+                    switchButton
+            );
+            String targetLayerId = findFallbackTargetLayerId(layout, uniqueId);
+            if (targetLayerId != null) {
+                newLayer.setAction(
+                        switchButton.getId(),
+                        GestureType.CLICK,
+                        KeyAction.layerSwitch(targetLayerId)
+                );
+            }
+        } else {
+            newLayer = new LayerConfig(uniqueId, cleanName);
+        }
         if (!layout.addLayer(newLayer)) {
             return null;
         }
         return layout.findLayerById(uniqueId);
+    }
+
+    public static boolean updateTrackpadPanel(
+            KeyboardLayoutConfig layout,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        if (layout == null || layerId == null) {
+            return false;
+        }
+        LayerConfig layer = layout.findLayerById(layerId);
+        if (layer == null || !layer.isTrackpad()) {
+            return false;
+        }
+        layer.setTrackpadPanel(new TrackpadPanelConfig(x, y, widthDp, heightDp));
+        return true;
+    }
+
+    public static boolean updateTrackpadSwitchButton(
+            KeyboardLayoutConfig layout,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        if (layout == null || layerId == null) {
+            return false;
+        }
+        LayerConfig layer = layout.findLayerById(layerId);
+        if (layer == null || !layer.isTrackpad()) {
+            return false;
+        }
+        ButtonConfig current = layer.getTrackpadSwitchButton();
+        String buttonId = current != null ? current.getId() : LayerConfig.TRACKPAD_SWITCH_BUTTON_ID;
+        ButtonStyle styleOverride = current != null ? current.getStyleOverride() : null;
+        layer.setTrackpadSwitchButton(
+                new ButtonConfig(buttonId, x, y, widthDp, heightDp, styleOverride)
+        );
+        return true;
     }
 
     public static boolean renameLayer(KeyboardLayoutConfig layout, String layerId, String rawNewName) {
@@ -83,6 +152,12 @@ public final class LayerManager {
 
     private static void clearLayerSwitchReferences(KeyboardLayoutConfig layout, String deletedLayerId) {
         for (LayerConfig remainingLayer : layout.getLayers()) {
+            String switchButtonId = (remainingLayer.isTrackpad()
+                    && remainingLayer.getTrackpadSwitchButton() != null)
+                    ? remainingLayer.getTrackpadSwitchButton().getId()
+                    : null;
+            boolean needsTrackpadSwitchReassign = false;
+
             Map<String, Map<GestureType, KeyAction>> allActions = remainingLayer.getButtonActions();
             for (Map.Entry<String, Map<GestureType, KeyAction>> buttonEntry : allActions.entrySet()) {
                 String buttonId = buttonEntry.getKey();
@@ -95,11 +170,46 @@ public final class LayerManager {
                     if (action != null
                             && action.getType() == ActionType.LAYER_SWITCH
                             && deletedLayerId.equals(action.getValue())) {
-                        remainingLayer.setAction(buttonId, gestureEntry.getKey(), KeyAction.none());
+                        if (remainingLayer.isTrackpad()
+                                && gestureEntry.getKey() == GestureType.CLICK
+                                && buttonId.equals(switchButtonId)) {
+                            needsTrackpadSwitchReassign = true;
+                        } else {
+                            remainingLayer.setAction(buttonId, gestureEntry.getKey(), KeyAction.none());
+                        }
                     }
                 }
             }
+
+            if (needsTrackpadSwitchReassign && switchButtonId != null) {
+                String fallbackTargetId = findFallbackTargetLayerId(layout, remainingLayer.getId());
+                if (fallbackTargetId != null) {
+                    remainingLayer.setAction(
+                            switchButtonId,
+                            GestureType.CLICK,
+                            KeyAction.layerSwitch(fallbackTargetId)
+                    );
+                } else {
+                    remainingLayer.setAction(switchButtonId, GestureType.CLICK, KeyAction.none());
+                }
+            }
         }
+    }
+
+    private static String findFallbackTargetLayerId(KeyboardLayoutConfig layout, String excludedLayerId) {
+        if (layout == null) {
+            return null;
+        }
+        LayerConfig baseLayer = layout.getBaseLayer();
+        if (baseLayer != null && !baseLayer.getId().equals(excludedLayerId)) {
+            return baseLayer.getId();
+        }
+        for (LayerConfig candidate : layout.getLayers()) {
+            if (!candidate.getId().equals(excludedLayerId)) {
+                return candidate.getId();
+            }
+        }
+        return null;
     }
 
     private static String generateUniqueLayerId(KeyboardLayoutConfig layout, String cleanName) {

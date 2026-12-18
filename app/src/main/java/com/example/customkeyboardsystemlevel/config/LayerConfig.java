@@ -7,12 +7,19 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class LayerConfig {
+    public static final String TRACKPAD_SWITCH_BUTTON_ID = "trackpad_switch";
+    public static final int DEFAULT_TRACKPAD_SWITCH_X = 40;
+    public static final int DEFAULT_TRACKPAD_SWITCH_Y = 140;
+
     private final String id;
     private String name;
+    private LayerType type;
+    private TrackpadPanelConfig trackpadPanel;
+    private ButtonConfig trackpadSwitchButton;
     private final Map<String, Map<GestureType, KeyAction>> buttonActions;
 
     public LayerConfig(String id, String name) {
-        this(id, name, null);
+        this(id, name, null, LayerType.NORMAL, null, null);
     }
 
     public LayerConfig(
@@ -20,11 +27,36 @@ public final class LayerConfig {
             String name,
             Map<String, Map<GestureType, KeyAction>> buttonActions
     ) {
+        this(id, name, buttonActions, LayerType.NORMAL, null, null);
+    }
+
+    public LayerConfig(
+            String id,
+            String name,
+            Map<String, Map<GestureType, KeyAction>> buttonActions,
+            LayerType type,
+            TrackpadPanelConfig trackpadPanel,
+            ButtonConfig trackpadSwitchButton
+    ) {
         if (id == null || id.trim().isEmpty()) {
             throw new IllegalArgumentException("LayerConfig id must not be empty");
         }
         this.id = id.trim();
         this.name = (name == null || name.trim().isEmpty()) ? this.id : name.trim();
+        this.type = type != null ? type : LayerType.NORMAL;
+        if (this.type == LayerType.TRACKPAD) {
+            this.trackpadPanel = trackpadPanel != null
+                    ? trackpadPanel.copy()
+                    : TrackpadPanelConfig.defaultConfig();
+            this.trackpadSwitchButton = trackpadSwitchButton != null
+                    ? trackpadSwitchButton.copy()
+                    : defaultTrackpadSwitchButton();
+        } else {
+            this.trackpadPanel = trackpadPanel != null ? trackpadPanel.copy() : null;
+            this.trackpadSwitchButton = trackpadSwitchButton != null
+                    ? trackpadSwitchButton.copy()
+                    : null;
+        }
         this.buttonActions = new LinkedHashMap<>();
         if (buttonActions != null) {
             for (Map.Entry<String, Map<GestureType, KeyAction>> entry : buttonActions.entrySet()) {
@@ -40,6 +72,14 @@ public final class LayerConfig {
         }
     }
 
+    public static ButtonConfig defaultTrackpadSwitchButton() {
+        return new ButtonConfig(
+                TRACKPAD_SWITCH_BUTTON_ID,
+                DEFAULT_TRACKPAD_SWITCH_X,
+                DEFAULT_TRACKPAD_SWITCH_Y
+        );
+    }
+
     public String getId() {
         return id;
     }
@@ -51,6 +91,54 @@ public final class LayerConfig {
     public void setName(String name) {
         if (name != null && !name.trim().isEmpty()) {
             this.name = name.trim();
+        }
+    }
+
+    public LayerType getType() {
+        return type;
+    }
+
+    public boolean isTrackpad() {
+        return type == LayerType.TRACKPAD;
+    }
+
+    public void setType(LayerType type) {
+        this.type = type != null ? type : LayerType.NORMAL;
+        if (this.type == LayerType.TRACKPAD) {
+            if (this.trackpadPanel == null) {
+                this.trackpadPanel = TrackpadPanelConfig.defaultConfig();
+            }
+            if (this.trackpadSwitchButton == null) {
+                this.trackpadSwitchButton = defaultTrackpadSwitchButton();
+            }
+        }
+    }
+
+    public TrackpadPanelConfig getTrackpadPanel() {
+        return trackpadPanel;
+    }
+
+    public void setTrackpadPanel(TrackpadPanelConfig trackpadPanel) {
+        if (trackpadPanel != null) {
+            this.trackpadPanel = trackpadPanel.copy();
+        } else if (this.type == LayerType.TRACKPAD) {
+            this.trackpadPanel = TrackpadPanelConfig.defaultConfig();
+        } else {
+            this.trackpadPanel = null;
+        }
+    }
+
+    public ButtonConfig getTrackpadSwitchButton() {
+        return trackpadSwitchButton;
+    }
+
+    public void setTrackpadSwitchButton(ButtonConfig trackpadSwitchButton) {
+        if (trackpadSwitchButton != null) {
+            this.trackpadSwitchButton = trackpadSwitchButton.copy();
+        } else if (this.type == LayerType.TRACKPAD) {
+            this.trackpadSwitchButton = defaultTrackpadSwitchButton();
+        } else {
+            this.trackpadSwitchButton = null;
         }
     }
 
@@ -98,7 +186,7 @@ public final class LayerConfig {
     }
 
     public LayerConfig copy() {
-        return new LayerConfig(id, name, buttonActions);
+        return new LayerConfig(id, name, buttonActions, type, trackpadPanel, trackpadSwitchButton);
     }
 
     @Override
@@ -112,11 +200,14 @@ public final class LayerConfig {
         LayerConfig that = (LayerConfig) o;
         return Objects.equals(id, that.id)
                 && Objects.equals(name, that.name)
+                && type == that.type
+                && Objects.equals(trackpadPanel, that.trackpadPanel)
+                && Objects.equals(trackpadSwitchButton, that.trackpadSwitchButton)
                 && Objects.equals(buttonActions, that.buttonActions);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, name, buttonActions);
+        return Objects.hash(id, name, type, trackpadPanel, trackpadSwitchButton, buttonActions);
     }
 }

@@ -60,18 +60,105 @@ public final class KeyboardConfigRepository {
     }
 
     public LayerConfig addLayer(Orientation orientation, String name) {
-        return addLayer(orientation, null, name);
+        return addLayer(orientation, null, name, LayerType.NORMAL);
     }
 
     public LayerConfig addLayer(Orientation orientation, String layoutId, String name) {
+        return addLayer(orientation, layoutId, name, LayerType.NORMAL);
+    }
+
+    public LayerConfig addLayer(Orientation orientation, String name, LayerType type) {
+        return addLayer(orientation, null, name, type);
+    }
+
+    public LayerConfig addLayer(
+            Orientation orientation,
+            String layoutId,
+            String name,
+            LayerType type
+    ) {
         KeyboardConfig config = load();
         KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
-        LayerConfig created = LayerManager.addLayer(targetLayout, name);
+        LayerConfig created = LayerManager.addLayer(targetLayout, name, type);
         if (created == null) {
             return null;
         }
         save(config);
         return created;
+    }
+
+    public boolean updateTrackpadPanel(
+            Orientation orientation,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        return updateTrackpadPanel(orientation, null, layerId, x, y, widthDp, heightDp);
+    }
+
+    public boolean updateTrackpadPanel(
+            Orientation orientation,
+            String layoutId,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        boolean updated = LayerManager.updateTrackpadPanel(
+                targetLayout,
+                layerId,
+                x,
+                y,
+                widthDp,
+                heightDp
+        );
+        if (!updated) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
+    public boolean updateTrackpadSwitchButton(
+            Orientation orientation,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        return updateTrackpadSwitchButton(orientation, null, layerId, x, y, widthDp, heightDp);
+    }
+
+    public boolean updateTrackpadSwitchButton(
+            Orientation orientation,
+            String layoutId,
+            String layerId,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp
+    ) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        boolean updated = LayerManager.updateTrackpadSwitchButton(
+                targetLayout,
+                layerId,
+                x,
+                y,
+                widthDp,
+                heightDp
+        );
+        if (!updated) {
+            return false;
+        }
+        save(config);
+        return true;
     }
 
     public boolean renameLayer(Orientation orientation, String layerId, String newName) {

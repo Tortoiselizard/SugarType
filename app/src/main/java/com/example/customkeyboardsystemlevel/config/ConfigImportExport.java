@@ -287,26 +287,44 @@ public final class ConfigImportExport {
                 return false;
             }
             JSONObject buttonObj = (JSONObject) rawButton;
+            if (!isValidButtonObject(buttonObj)) {
+                return false;
+            }
             String buttonId = getRequiredNonEmptyString(buttonObj, KeyboardConfigSerializer.KEY_ID);
             if (buttonId == null || !seenButtonIds.add(buttonId)) {
                 return false;
             }
-            if (!isValidOptionalInt(buttonObj, KEY_X)
-                    || !isValidOptionalInt(buttonObj, KEY_Y)
-                    || !isValidOptionalInt(buttonObj, KEY_WIDTH_DP)
-                    || !isValidOptionalInt(buttonObj, KEY_HEIGHT_DP)) {
+        }
+        return true;
+    }
+
+    private static boolean isValidButtonObject(JSONObject buttonObj) {
+        String buttonId = getRequiredNonEmptyString(buttonObj, KeyboardConfigSerializer.KEY_ID);
+        if (buttonId == null) {
+            return false;
+        }
+        if (!isValidOptionalInt(buttonObj, KEY_X)
+                || !isValidOptionalInt(buttonObj, KEY_Y)
+                || !isValidOptionalInt(buttonObj, KEY_WIDTH_DP)
+                || !isValidOptionalInt(buttonObj, KEY_HEIGHT_DP)) {
+            return false;
+        }
+        if (buttonObj.has(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE)
+                && !buttonObj.isNull(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE)) {
+            Object rawOverride = buttonObj.opt(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE);
+            if (!(rawOverride instanceof JSONObject)
+                    || !isValidStyleObject((JSONObject) rawOverride)) {
                 return false;
-            }
-            if (buttonObj.has(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE)
-                    && !buttonObj.isNull(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE)) {
-                Object rawOverride = buttonObj.opt(KeyboardConfigSerializer.KEY_STYLE_OVERRIDE);
-                if (!(rawOverride instanceof JSONObject)
-                        || !isValidStyleObject((JSONObject) rawOverride)) {
-                    return false;
-                }
             }
         }
         return true;
+    }
+
+    private static boolean isValidTrackpadPanelObject(JSONObject panelObj) {
+        return isValidOptionalInt(panelObj, KEY_X)
+                && isValidOptionalInt(panelObj, KEY_Y)
+                && isValidOptionalInt(panelObj, KEY_WIDTH_DP)
+                && isValidOptionalInt(panelObj, KEY_HEIGHT_DP);
     }
 
     private static boolean isValidStyleObject(JSONObject styleObj) {
@@ -331,6 +349,30 @@ public final class ConfigImportExport {
             }
             if (!isValidOptionalString(layerObj, KeyboardConfigSerializer.KEY_NAME)) {
                 return false;
+            }
+            if (layerObj.has(KeyboardConfigSerializer.KEY_LAYER_TYPE)
+                    && !layerObj.isNull(KeyboardConfigSerializer.KEY_LAYER_TYPE)) {
+                Object rawLayerType = layerObj.opt(KeyboardConfigSerializer.KEY_LAYER_TYPE);
+                if (!(rawLayerType instanceof String)
+                        || LayerType.fromName((String) rawLayerType, null) == null) {
+                    return false;
+                }
+            }
+            if (layerObj.has(KeyboardConfigSerializer.KEY_TRACKPAD_PANEL)
+                    && !layerObj.isNull(KeyboardConfigSerializer.KEY_TRACKPAD_PANEL)) {
+                Object rawPanel = layerObj.opt(KeyboardConfigSerializer.KEY_TRACKPAD_PANEL);
+                if (!(rawPanel instanceof JSONObject)
+                        || !isValidTrackpadPanelObject((JSONObject) rawPanel)) {
+                    return false;
+                }
+            }
+            if (layerObj.has(KeyboardConfigSerializer.KEY_TRACKPAD_SWITCH_BUTTON)
+                    && !layerObj.isNull(KeyboardConfigSerializer.KEY_TRACKPAD_SWITCH_BUTTON)) {
+                Object rawSwitchButton = layerObj.opt(KeyboardConfigSerializer.KEY_TRACKPAD_SWITCH_BUTTON);
+                if (!(rawSwitchButton instanceof JSONObject)
+                        || !isValidButtonObject((JSONObject) rawSwitchButton)) {
+                    return false;
+                }
             }
             if (layerObj.has(KeyboardConfigSerializer.KEY_BUTTON_ACTIONS)
                     && !layerObj.isNull(KeyboardConfigSerializer.KEY_BUTTON_ACTIONS)) {

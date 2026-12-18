@@ -688,8 +688,19 @@ public class CustomKeyboardApp extends InputMethodService {
         executeAction(action);
     }
 
+    private boolean isSwipeTypingModeButton(String buttonValue) {
+        return activeLayerController != null
+                && SwipeTypingPolicy.hasSwipeTypingModeAction(
+                        activeLayerController.getActiveLayer(),
+                        buttonValue
+                );
+    }
+
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
-        if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeEnabled)) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(
+                swipeTypingModeEnabled,
+                isSwipeTypingModeButton(buttonValue)
+        )) {
             return;
         }
         GestureType gesture = GestureType.fromName(direction.name());
@@ -814,7 +825,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void handleSwipeModifierLock(String buttonValue, StatefulButtonView.Direction direction) {
-        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeEnabled)) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(
+                swipeTypingModeEnabled,
+                isSwipeTypingModeButton(buttonValue)
+        )) {
             return;
         }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {
@@ -836,7 +850,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionModifierAction(String buttonValue, StatefulButtonView.Direction direction) {
-        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeEnabled)) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(
+                swipeTypingModeEnabled,
+                isSwipeTypingModeButton(buttonValue)
+        )) {
             return false;
         }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {
@@ -862,7 +879,10 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionRepeatable(String buttonValue, StatefulButtonView.Direction direction) {
-        if (!SwipeTypingPolicy.shouldAllowDirectionalRepeat(swipeTypingModeEnabled)) {
+        if (!SwipeTypingPolicy.shouldAllowDirectionalRepeat(
+                swipeTypingModeEnabled,
+                isSwipeTypingModeButton(buttonValue)
+        )) {
             return false;
         }
         if (direction == null || direction == StatefulButtonView.Direction.NONE) {

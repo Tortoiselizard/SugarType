@@ -70,4 +70,49 @@ public class SwipeTypingPolicyTest {
         assertEquals(1.0f, StatefulButtonView.resolveHintsAlpha(true, true), 0.0001f);
         assertEquals(1.0f, StatefulButtonView.resolveHintsAlpha(false, true), 0.0001f);
     }
+
+    @Test
+    public void buttonWithSwipeTypingModeActionAlwaysBehavesAsNormalButton() {
+        LayerConfig layer = new LayerConfig("base", "Base");
+        layer.setAction("1", GestureType.CLICK, KeyAction.text("a"));
+        layer.setAction("1", GestureType.UP, KeyAction.swipeTypingMode());
+        layer.setAction("2", GestureType.DOWN, KeyAction.swipeTypingMode());
+        layer.setAction("3", GestureType.LEFT, KeyAction.swipeTypingMode());
+        layer.setAction("4", GestureType.RIGHT, KeyAction.swipeTypingMode());
+        layer.setAction("5", GestureType.CLICK, KeyAction.swipeTypingMode());
+        layer.setAction("6", GestureType.HOLD, KeyAction.swipeTypingMode());
+
+        for (String id : new String[]{"1", "2", "3", "4", "5", "6"}) {
+            boolean hasAction = SwipeTypingPolicy.hasSwipeTypingModeAction(layer, id);
+            assertTrue(hasAction);
+            assertFalse(SwipeTypingPolicy.shouldStartSwipeTrace(true, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalSwipe(true, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalRepeat(true, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalModifierLock(true, hasAction));
+
+            assertFalse(SwipeTypingPolicy.shouldStartSwipeTrace(false, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalSwipe(false, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalRepeat(false, hasAction));
+            assertTrue(SwipeTypingPolicy.shouldAllowDirectionalModifierLock(false, hasAction));
+        }
+    }
+
+    @Test
+    public void normalButtonsStillStartTraceAndBlockDirectionalGesturesWhenSwipeModeActive() {
+        LayerConfig layer = new LayerConfig("base", "Base");
+        layer.setAction("1", GestureType.CLICK, KeyAction.text("a"));
+        layer.setAction("1", GestureType.UP, KeyAction.text("A"));
+
+        boolean hasAction = SwipeTypingPolicy.hasSwipeTypingModeAction(layer, "1");
+        assertFalse(hasAction);
+        assertTrue(SwipeTypingPolicy.shouldStartSwipeTrace(true, hasAction));
+        assertFalse(SwipeTypingPolicy.shouldAllowDirectionalSwipe(true, hasAction));
+        assertFalse(SwipeTypingPolicy.shouldAllowDirectionalRepeat(true, hasAction));
+        assertFalse(SwipeTypingPolicy.shouldAllowDirectionalModifierLock(true, hasAction));
+
+        assertFalse(SwipeTypingPolicy.shouldStartSwipeTrace(false, hasAction));
+        assertTrue(SwipeTypingPolicy.shouldAllowDirectionalSwipe(false, hasAction));
+        assertTrue(SwipeTypingPolicy.shouldAllowDirectionalRepeat(false, hasAction));
+        assertTrue(SwipeTypingPolicy.shouldAllowDirectionalModifierLock(false, hasAction));
+    }
 }

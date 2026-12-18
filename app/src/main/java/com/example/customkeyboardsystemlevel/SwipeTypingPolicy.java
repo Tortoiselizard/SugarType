@@ -6,9 +6,12 @@ import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 
 /**
- * Reglas puras del modo trazo (SUG-88):
+ * Reglas puras del modo trazo (SUG-88, SUG-95):
  * - Mientras el modo trazo está encendido, los deslizamientos direccionales (y su repetición / fijado)
  *   no aplican, mientras el toque principal sigue funcionando normal.
+ * - Excepción (SUG-95): cualquier botón que tenga asignada la acción SWIPE_TYPING_MODE (en toque,
+ *   mantener o cualquier dirección) nunca inicia un trazo y conserva todos sus gestos normales
+ *   para poder activar y desactivar el modo trazo sin quedar atrapado.
  * - Un botón se ilumina si tiene asignada la acción SWIPE_TYPING_MODE en la capa activa, el modo
  *   está encendido y el teclado está en modo WORKING (nunca en EDITING).
  * - Al cambiar de paquete (app) en onStartInput, el modo se apaga automáticamente.
@@ -18,8 +21,22 @@ public final class SwipeTypingPolicy {
     private SwipeTypingPolicy() {
     }
 
+    public static boolean shouldStartSwipeTrace(
+            boolean swipeTypingModeEnabled,
+            boolean hasSwipeTypingModeAction
+    ) {
+        return swipeTypingModeEnabled && !hasSwipeTypingModeAction;
+    }
+
     public static boolean shouldAllowDirectionalSwipe(boolean swipeTypingModeEnabled) {
         return !swipeTypingModeEnabled;
+    }
+
+    public static boolean shouldAllowDirectionalSwipe(
+            boolean swipeTypingModeEnabled,
+            boolean hasSwipeTypingModeAction
+    ) {
+        return hasSwipeTypingModeAction || shouldAllowDirectionalSwipe(swipeTypingModeEnabled);
     }
 
     public static boolean shouldAllowPrimaryTap(boolean swipeTypingModeEnabled) {
@@ -30,8 +47,22 @@ public final class SwipeTypingPolicy {
         return !swipeTypingModeEnabled;
     }
 
+    public static boolean shouldAllowDirectionalRepeat(
+            boolean swipeTypingModeEnabled,
+            boolean hasSwipeTypingModeAction
+    ) {
+        return hasSwipeTypingModeAction || shouldAllowDirectionalRepeat(swipeTypingModeEnabled);
+    }
+
     public static boolean shouldAllowDirectionalModifierLock(boolean swipeTypingModeEnabled) {
         return !swipeTypingModeEnabled;
+    }
+
+    public static boolean shouldAllowDirectionalModifierLock(
+            boolean swipeTypingModeEnabled,
+            boolean hasSwipeTypingModeAction
+    ) {
+        return hasSwipeTypingModeAction || shouldAllowDirectionalModifierLock(swipeTypingModeEnabled);
     }
 
     public static boolean hasSwipeTypingModeAction(LayerConfig layer, String buttonValue) {

@@ -1175,7 +1175,10 @@ public class FloatingButtonService extends Service {
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
                             StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
-                            if (swipeTypingModeActive) {
+                            if (SwipeTypingPolicy.shouldStartSwipeTrace(
+                                    swipeTypingModeActive,
+                                    statefulView.hasSwipeTypingModeAction()
+                            )) {
                                 prepareSwipeTraceSnapshot(
                                         buttonId,
                                         initialTouchX,
@@ -1257,7 +1260,12 @@ public class FloatingButtonService extends Service {
                                     cancelKeyRepeat();
                                     cancelModifierHold();
                                 }
-                                if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeActive)) {
+                                boolean hasSwipeTypingModeAction = (viewToDrag instanceof StatefulButtonView)
+                                        && ((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction();
+                                if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(
+                                        swipeTypingModeActive,
+                                        hasSwipeTypingModeAction
+                                )) {
                                     cancelSwipeModifierHold();
                                     swipeModifierLocked = false;
                                     lastSwipeDirection = StatefulButtonView.Direction.NONE;
@@ -1454,8 +1462,13 @@ public class FloatingButtonService extends Service {
                             }
                             
                             // 3. Detección de Swipe (Deslizamiento)
+                            boolean hasSwipeTypingModeAction = (viewToDrag instanceof StatefulButtonView)
+                                    && ((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction();
                             if (isMoving
-                                    && SwipeTypingPolicy.shouldAllowDirectionalSwipe(swipeTypingModeActive)
+                                    && SwipeTypingPolicy.shouldAllowDirectionalSwipe(
+                                            swipeTypingModeActive,
+                                            hasSwipeTypingModeAction
+                                    )
                                     && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)
                                     && KeyRepeatPolicy.shouldTriggerSwipeOnRelease(
                                             true,
@@ -1603,7 +1616,10 @@ public class FloatingButtonService extends Service {
                 || direction == StatefulButtonView.Direction.NONE
                 || currentButtonState != StatefulButtonView.State.WORKING
                 || !buttonsVisible
-                || !SwipeTypingPolicy.shouldAllowDirectionalRepeat(swipeTypingModeActive)) {
+                || !SwipeTypingPolicy.shouldAllowDirectionalRepeat(
+                        swipeTypingModeActive,
+                        buttonView.hasSwipeTypingModeAction()
+                )) {
             return false;
         }
         final String buttonValue = buttonView.getButtonValue();
@@ -1713,7 +1729,10 @@ public class FloatingButtonService extends Service {
                 || direction == StatefulButtonView.Direction.NONE
                 || currentButtonState != StatefulButtonView.State.WORKING
                 || !buttonsVisible
-                || !SwipeTypingPolicy.shouldAllowDirectionalModifierLock(swipeTypingModeActive)) {
+                || !SwipeTypingPolicy.shouldAllowDirectionalModifierLock(
+                        swipeTypingModeActive,
+                        buttonView.hasSwipeTypingModeAction()
+                )) {
             return false;
         }
         final String buttonValue = buttonView.getButtonValue();

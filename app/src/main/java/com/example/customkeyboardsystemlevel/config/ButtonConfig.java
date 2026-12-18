@@ -8,6 +8,7 @@ public final class ButtonConfig {
     public static final int DEFAULT_HEIGHT_DP = DEFAULT_SIZE_DP;
     public static final int MIN_SIZE_DP = 32;
     public static final int MAX_SIZE_DP = 140;
+    public static final SuggestionAnchorEdge DEFAULT_SUGGESTION_ANCHOR_EDGE = SuggestionAnchorEdge.LEFT;
 
     private final String id;
     private int x;
@@ -15,9 +16,10 @@ public final class ButtonConfig {
     private int widthDp;
     private int heightDp;
     private ButtonStyle styleOverride;
+    private SuggestionAnchorEdge suggestionAnchorEdge;
 
     public ButtonConfig(String id, int x, int y) {
-        this(id, x, y, DEFAULT_WIDTH_DP, DEFAULT_HEIGHT_DP, null);
+        this(id, x, y, DEFAULT_WIDTH_DP, DEFAULT_HEIGHT_DP, null, DEFAULT_SUGGESTION_ANCHOR_EDGE);
     }
 
     public ButtonConfig(
@@ -28,6 +30,18 @@ public final class ButtonConfig {
             int heightDp,
             ButtonStyle styleOverride
     ) {
+        this(id, x, y, widthDp, heightDp, styleOverride, DEFAULT_SUGGESTION_ANCHOR_EDGE);
+    }
+
+    public ButtonConfig(
+            String id,
+            int x,
+            int y,
+            int widthDp,
+            int heightDp,
+            ButtonStyle styleOverride,
+            SuggestionAnchorEdge suggestionAnchorEdge
+    ) {
         if (id == null || id.trim().isEmpty()) {
             throw new IllegalArgumentException("ButtonConfig id must not be empty");
         }
@@ -37,6 +51,9 @@ public final class ButtonConfig {
         this.widthDp = clampSizeDp(widthDp);
         this.heightDp = clampSizeDp(heightDp);
         this.styleOverride = styleOverride != null ? styleOverride.copy() : null;
+        this.suggestionAnchorEdge = suggestionAnchorEdge != null
+                ? suggestionAnchorEdge
+                : DEFAULT_SUGGESTION_ANCHOR_EDGE;
     }
 
     public static int clampSizeDp(int dp) {
@@ -97,8 +114,18 @@ public final class ButtonConfig {
         this.styleOverride = styleOverride != null ? styleOverride.copy() : null;
     }
 
+    public SuggestionAnchorEdge getSuggestionAnchorEdge() {
+        return suggestionAnchorEdge;
+    }
+
+    public void setSuggestionAnchorEdge(SuggestionAnchorEdge suggestionAnchorEdge) {
+        this.suggestionAnchorEdge = suggestionAnchorEdge != null
+                ? suggestionAnchorEdge
+                : DEFAULT_SUGGESTION_ANCHOR_EDGE;
+    }
+
     public ButtonConfig copy() {
-        return new ButtonConfig(id, x, y, widthDp, heightDp, styleOverride);
+        return new ButtonConfig(id, x, y, widthDp, heightDp, styleOverride, suggestionAnchorEdge);
     }
 
     @Override
@@ -115,11 +142,12 @@ public final class ButtonConfig {
                 && widthDp == that.widthDp
                 && heightDp == that.heightDp
                 && Objects.equals(id, that.id)
-                && Objects.equals(styleOverride, that.styleOverride);
+                && Objects.equals(styleOverride, that.styleOverride)
+                && suggestionAnchorEdge == that.suggestionAnchorEdge;
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, x, y, widthDp, heightDp, styleOverride);
+        return Objects.hash(id, x, y, widthDp, heightDp, styleOverride, suggestionAnchorEdge);
     }
 }

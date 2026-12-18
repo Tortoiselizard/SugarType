@@ -1,5 +1,7 @@
 package com.example.customkeyboardsystemlevel;
 
+import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
+
 import java.util.List;
 
 /**
@@ -14,6 +16,13 @@ public final class SuggestionDisplayPolicy {
     public static final int SUGGESTION_HORIZONTAL_PADDING_DP = 5;
     public static final float CAPSULE_WIDTH_MULTIPLIER = 2.4f;
     public static final int CAPSULE_HORIZONTAL_PADDING_DP = 12;
+    public static final int MIN_DYNAMIC_WIDTH_DP = 76;
+    public static final float MIN_DYNAMIC_WIDTH_HEIGHT_MULTIPLIER = 1.25f;
+    public static final int DYNAMIC_TEXT_EXTRA_BREATHING_DP = 6;
+    public static final int SCREEN_EDGE_MARGIN_DP = 8;
+    public static final float MAX_SCREEN_WIDTH_RATIO = 0.90f;
+    public static final float DYNAMIC_SUGGESTION_BASE_TEXT_SIZE_SP = 14.0f;
+    public static final float MIN_DYNAMIC_SUGGESTION_TEXT_SIZE_SP = 11.0f;
     private static final float REFERENCE_BUTTON_SIZE_DP = 60.0f;
     private static final int MIN_BUTTON_SIZE_DP = 36;
 
@@ -139,5 +148,83 @@ public final class SuggestionDisplayPolicy {
      */
     public static int calculateHorizontalPaddingDp(boolean isSuggestionAction) {
         return isSuggestionAction ? CAPSULE_HORIZONTAL_PADDING_DP : 0;
+    }
+
+    /**
+     * Calcula un tamaño de letra legible y estable en sp para la cápsula elástica de sugerencia
+     * según la altura del botón, sin necesidad de achicar la letra por palabras largas.
+     */
+    public static float calculateDynamicSuggestionTextSizeSp(int buttonHeightDp) {
+        int safeSizeDp = Math.max(MIN_BUTTON_SIZE_DP, buttonHeightDp);
+        float scaled = DYNAMIC_SUGGESTION_BASE_TEXT_SIZE_SP * (safeSizeDp / REFERENCE_BUTTON_SIZE_DP);
+        float clamped = Math.max(
+                MIN_DYNAMIC_SUGGESTION_TEXT_SIZE_SP,
+                Math.min(MAX_SUGGESTION_TEXT_SIZE_SP, scaled)
+        );
+        return Math.round(clamped * 2.0f) / 2.0f;
+    }
+
+    /**
+     * Calcula el ancho automático en píxeles de la cápsula de sugerencia a partir del ancho
+     * medido del texto, márgenes internos (12 dp por lado + respiro), mínimo cómodo y tope
+     * seguro dentro de la pantalla.
+     */
+    public static int calculateDynamicWidthPx(
+            float measuredTextWidthPx,
+            int buttonHeightPx,
+            int screenWidthPx,
+            float density
+    ) {
+        float safeDensity = density > 0.0f ? density : 1.0f;
+        int minByDp = Math.round(MIN_DYNAMIC_WIDTH_DP * safeDensity);
+        int minByHeight = Math.round(Math.max(0, buttonHeightPx) * MIN_DYNAMIC_WIDTH_HEIGHT_MULTIPLIER);
+        int minWidthPx = Math.max(minByDp, minByHeight);
+
+        int maxWidthPx;
+        if (screenWidthPx > 0) {
+            int edgeMarginPx = Math.round(SCREEN_EDGE_MARGIN_DP * safeDensity);
+            int maxByMargin = Math.max(1, screenWidthPx - (edgeMarginPx * 2));
+            int maxByRatio = Math.max(1, Math.round(screenWidthPx * MAX_SCREEN_WIDTH_RATIO));
+            maxWidthPx = Math.min(maxByMargin, maxByRatio);
+            if (minWidthPx > maxWidthPx) {
+                minWidthPx = maxWidthPx;
+            }
+        } else {
+            maxWidthPx = Integer.MAX_VALUE;
+        }
+
+        if (measuredTextWidthPx <= 0.0f) {
+            return minWidthPx;
+        }
+
+        int horizontalPaddingPx = Math.round(CAPSULE_HORIZONTAL_PADDING_DP * safeDensity) * 2;
+        int breathingPx = Math.round(DYNAMIC_TEXT_EXTRA_BREATHING_DP * safeDensity);
+        int desiredWidthPx = (int) Math.ceil(measuredTextWidthPx) + horizontalPaddingPx + breathingPx;
+        return Math.max(minWidthPx, Math.min(maxWidthPx, desiredWidthPx));
+    }
+
+    /**
+     * Calcula la coordenada horizontal X de la ventana flotante según el borde fijo elegido:
+     * - LEFT: mantiene baseLeftX (crece hacia la derecha).
+     * - RIGHT: mantiene baseRightX (x = baseRightX - newWidthPx, crece hacia la izquierda).
+     * Siempre acota el resultado dentro de [0, screenWidthPx - newWidthPx] cuando screenWidthPx > 0.
+     */
+    public static int calculateAnchoredX(
+            int baseLeftX,
+            int baseRightX,
+            int newWidthPx,
+            int screenWidthPx,
+            SuggestionAnchorEdge anchorEdge
+    ) {
+        SuggestionAnchorEdge edge = anchorEdge != null ? anchorEdge : SuggestionAnchorEdge.LEFT;
+        int safeWidth = Math.max(0, newWidthPx);
+        int rawX = (edge == SuggestionAnchorEdge.RIGHT)
+                ? (baseRightX - safeWidth)
+                : baseLeftX;
+        if (screenWidthPx <= 0) {
+            return Math.max(0, rawX);
+        }
+        int maxX = Math.max(0, screenWidthPx - safeWidth);
+        return Math.max(0, Math.min(maxX, rawX));
     }
 }

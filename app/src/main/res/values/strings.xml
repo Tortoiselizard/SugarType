@@ -105,7 +105,12 @@
     <string name="action_panel_repeat_badge">Repite letras, símbolos, espacio, borrar y flechas · Sin opciones extra</string>
     <string name="action_panel_suggestion_hint">Al escribir, este botón se reservará para mostrar la palabra sugerida.</string>
     <string name="action_panel_suggestion_icon">✦</string>
-    <string name="action_panel_suggestion_badge">Etiqueta en la tecla: «✦» · Sin opciones extra</string>
+    <string name="action_panel_suggestion_badge">Etiqueta en la tecla: «✦» · Ancho automático</string>
+    <string name="action_panel_suggestion_anchor_title">Borde fijo al cambiar ancho</string>
+    <string name="action_panel_suggestion_anchor_left">⇤ Izquierdo</string>
+    <string name="action_panel_suggestion_anchor_right">Derecho ⇥</string>
+    <string name="action_panel_suggestion_anchor_help_left">El borde izquierdo se queda fijo y el botón crece hacia la derecha.</string>
+    <string name="action_panel_suggestion_anchor_help_right">El borde derecho se queda fijo y el botón crece hacia la izquierda.</string>
     <string name="action_panel_swipe_hint">Al tocar este botón en modo normal, enciende o apaga el modo trazo. Mientras está encendido, el botón se ilumina y los deslizamientos direccionales quedan desactivados.</string>
     <string name="action_panel_swipe_icon">〰</string>
     <string name="action_panel_swipe_badge">Etiqueta en la tecla: «〰» · Se ilumina al encenderse</string>

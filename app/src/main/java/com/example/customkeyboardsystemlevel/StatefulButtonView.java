@@ -72,6 +72,7 @@ public class StatefulButtonView extends FrameLayout {
     private DirectionalHintsOverlayView hintsOverlay;
     private ButtonStyle buttonStyle = ButtonStyle.defaultTranslucent();
     private int sizeDp = ButtonConfig.DEFAULT_SIZE_DP;
+    private int dynamicWidthPx = 0;
     private boolean selectedForEditing = false;
     private ModifierKey assignedModifier = null;
     private Set<ModifierKey> secondaryModifiers = Collections.emptySet();
@@ -248,7 +249,7 @@ public class StatefulButtonView extends FrameLayout {
         }
         updateButtonState();
         applyTextPresentation();
-        applyTextSize();
+        applySize();
         updateButtonLabel();
     }
 
@@ -266,6 +267,45 @@ public class StatefulButtonView extends FrameLayout {
 
     public int getSizeDp() {
         return sizeDp;
+    }
+
+    public void setDynamicWidthPx(int widthPx) {
+        int next = Math.max(0, widthPx);
+        if (this.dynamicWidthPx == next) {
+            return;
+        }
+        this.dynamicWidthPx = next;
+        applySize();
+    }
+
+    public int getDynamicWidthPx() {
+        return dynamicWidthPx;
+    }
+
+    public int getBaseWidthPx() {
+        int widthDp = SuggestionDisplayPolicy.calculateButtonWidthDp(sizeDp, suggestionAction);
+        return Math.round(dpToPx(getContext(), widthDp));
+    }
+
+    public int getBaseHeightPx() {
+        return Math.round(dpToPx(getContext(), sizeDp));
+    }
+
+    public int getCurrentWidthPx() {
+        if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                suggestionAction,
+                currentState == State.EDITING
+        ) && dynamicWidthPx > 0) {
+            return dynamicWidthPx;
+        }
+        return getBaseWidthPx();
+    }
+
+    public float measureSuggestionTextWidthPx(String text) {
+        if (button == null || text == null || text.isEmpty()) {
+            return 0f;
+        }
+        return button.getPaint().measureText(text);
     }
 
     public void setSelectedForEditing(boolean selected) {
@@ -392,9 +432,8 @@ public class StatefulButtonView extends FrameLayout {
         if (button == null) {
             return;
         }
-        int heightPx = Math.round(dpToPx(getContext(), sizeDp));
-        int widthDp = SuggestionDisplayPolicy.calculateButtonWidthDp(sizeDp, suggestionAction);
-        int widthPx = Math.round(dpToPx(getContext(), widthDp));
+        int heightPx = getBaseHeightPx();
+        int widthPx = getCurrentWidthPx();
         ViewGroup.LayoutParams lp = button.getLayoutParams();
         if (lp != null) {
             lp.width = widthPx;
@@ -445,10 +484,7 @@ public class StatefulButtonView extends FrameLayout {
                 suggestionAction,
                 currentState == State.EDITING
         )) {
-            float textSizeSp = SuggestionDisplayPolicy.calculateSuggestionTextSizeSp(
-                    sizeDp,
-                    currentSuggestion
-            );
+            float textSizeSp = SuggestionDisplayPolicy.calculateDynamicSuggestionTextSizeSp(sizeDp);
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP, textSizeSp);
             return;
         }

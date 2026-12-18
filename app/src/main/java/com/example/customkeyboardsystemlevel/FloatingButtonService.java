@@ -44,6 +44,7 @@ import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.Orientation;
+import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
 import com.example.customkeyboardsystemlevel.config.TrackpadPanelConfig;
 
 import java.io.FileDescriptor;
@@ -67,17 +68,32 @@ public class FloatingButtonService extends Service {
         final WindowManager.LayoutParams params;
         final Orientation orientation;
         final String layoutId;
+        int baseLeftX;
+        int baseWidthPx;
+        SuggestionAnchorEdge suggestionAnchorEdge;
 
         FloatingButtonEntry(
                 StatefulButtonView view,
                 WindowManager.LayoutParams params,
                 Orientation orientation,
-                String layoutId
+                String layoutId,
+                int baseLeftX,
+                int baseWidthPx,
+                SuggestionAnchorEdge suggestionAnchorEdge
         ) {
             this.view = view;
             this.params = params;
             this.orientation = orientation;
             this.layoutId = layoutId;
+            this.baseLeftX = baseLeftX;
+            this.baseWidthPx = baseWidthPx;
+            this.suggestionAnchorEdge = suggestionAnchorEdge != null
+                    ? suggestionAnchorEdge
+                    : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
+        }
+
+        int getBaseRightX() {
+            return baseLeftX + baseWidthPx;
         }
     }
 
@@ -628,9 +644,14 @@ public class FloatingButtonService extends Service {
         }
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.refreshForLayer(activeLayout, activeLayerId);
+            entry.baseWidthPx = entry.view.getBaseWidthPx();
+            entry.suggestionAnchorEdge = resolveButtonSuggestionAnchorEdge(
+                    activeLayout,
+                    entry.view.getButtonValue()
+            );
             applyModifierStateToView(entry.view);
             applySwipeTypingModeToView(entry.view);
-            applySuggestionToView(entry.view);
+            applySuggestionToEntry(entry, latestSuggestion, true);
         }
         if (buttonsVisible) {
             setNormalButtonsVisibility(true);
@@ -703,19 +724,94 @@ public class FloatingButtonService extends Service {
     private void applySuggestion(String suggestion) {
         String safe = suggestion != null ? suggestion : "";
         for (FloatingButtonEntry entry : floatingButtons) {
-            applySuggestionToView(entry.view, safe);
+            applySuggestionToEntry(entry, safe, true);
         }
     }
 
-    private void applySuggestionToView(StatefulButtonView view) {
-        applySuggestionToView(view, latestSuggestion);
-    }
-
-    private void applySuggestionToView(StatefulButtonView view, String suggestion) {
-        if (view == null) {
+    private void applySuggestionToEntry(
+            FloatingButtonEntry entry,
+            String suggestion,
+            boolean updateWindowManager
+    ) {
+        if (entry == null || entry.view == null) {
             return;
         }
-        view.setSuggestionText(suggestion != null ? suggestion : "");
+        String safe = suggestion != null ? suggestion : "";
+        entry.view.setSuggestionText(safe);
+        syncSuggestionGeometry(entry, safe, updateWindowManager);
+    }
+
+    private void syncSuggestionGeometry(
+            FloatingButtonEntry entry,
+            String suggestion,
+            boolean updateWindowManager
+    ) {
+        if (entry == null || entry.view == null || entry.params == null) {
+            return;
+        }
+        boolean useDynamic = SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
+                entry.view.isSuggestionAction(),
+                currentButtonState == StatefulButtonView.State.EDITING
+        );
+        if (!useDynamic) {
+            boolean widthChanged = entry.view.getDynamicWidthPx() != 0;
+            if (widthChanged) {
+                entry.view.setDynamicWidthPx(0);
+            }
+            boolean xChanged = entry.params.x != entry.baseLeftX;
+            if (xChanged) {
+                entry.params.x = entry.baseLeftX;
+            }
+            if ((widthChanged || xChanged)
+                    && updateWindowManager
+                    && entry.view.getParent() != null) {
+                windowManager.updateViewLayout(entry.view, entry.params);
+            }
+            return;
+        }
+
+        float density = getResources().getDisplayMetrics().density;
+        int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
+        float textWidthPx = entry.view.measureSuggestionTextWidthPx(suggestion);
+        int newWidthPx = SuggestionDisplayPolicy.calculateDynamicWidthPx(
+                textWidthPx,
+                entry.view.getBaseHeightPx(),
+                screenWidthPx,
+                density
+        );
+        int newX = SuggestionDisplayPolicy.calculateAnchoredX(
+                entry.baseLeftX,
+                entry.getBaseRightX(),
+                newWidthPx,
+                screenWidthPx,
+                entry.suggestionAnchorEdge
+        );
+        boolean widthChanged = entry.view.getDynamicWidthPx() != newWidthPx;
+        boolean xChanged = entry.params.x != newX;
+        if (widthChanged) {
+            entry.view.setDynamicWidthPx(newWidthPx);
+        }
+        if (xChanged) {
+            entry.params.x = newX;
+        }
+        if ((widthChanged || xChanged)
+                && updateWindowManager
+                && entry.view.getParent() != null) {
+            windowManager.updateViewLayout(entry.view, entry.params);
+        }
+    }
+
+    private SuggestionAnchorEdge resolveButtonSuggestionAnchorEdge(
+            KeyboardLayoutConfig layout,
+            String buttonId
+    ) {
+        if (layout == null || buttonId == null) {
+            return ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
+        }
+        ButtonConfig button = layout.findButtonById(buttonId);
+        return button != null
+                ? button.getSuggestionAnchorEdge()
+                : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
     }
 
     /**
@@ -939,13 +1035,21 @@ public class FloatingButtonService extends Service {
             hideTrackpadViews();
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
+                ButtonConfig buttonConfig = activeLayout != null
+                        ? activeLayout.findButtonById(buttonId)
+                        : null;
+                if (buttonConfig != null) {
+                    entry.baseLeftX = buttonConfig.getX();
+                }
                 entry.view.setState(currentButtonState);
                 entry.view.applyStyle(resolveButtonStyle(activeLayout, buttonId));
                 entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
                 entry.view.refreshForLayer(activeLayout, activeLayerId);
+                entry.baseWidthPx = entry.view.getBaseWidthPx();
+                entry.suggestionAnchorEdge = resolveButtonSuggestionAnchorEdge(activeLayout, buttonId);
                 applyModifierStateToView(entry.view);
                 applySwipeTypingModeToView(entry.view);
-                applySuggestionToView(entry.view);
+                applySuggestionToEntry(entry, latestSuggestion, false);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 if (animateEnter) {
                     entry.view.prepareForEnterAnimation();
@@ -1173,7 +1277,6 @@ public class FloatingButtonService extends Service {
             statefulButton.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(statefulButton);
             applySwipeTypingModeToView(statefulButton);
-            applySuggestionToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
             // Esto asegura que el FrameLayout (padre) reciba los eventos táctiles
@@ -1223,12 +1326,23 @@ public class FloatingButtonService extends Service {
                 statefulButton.resetAnimationState();
             }
 
+            FloatingButtonEntry entry = new FloatingButtonEntry(
+                    statefulButton,
+                    individualParams,
+                    viewOrientation,
+                    viewLayoutId,
+                    savedX,
+                    statefulButton.getBaseWidthPx(),
+                    resolveButtonSuggestionAnchorEdge(activeLayout, buttonId)
+            );
+            applySuggestionToEntry(entry, latestSuggestion, false);
+
             // PASO 5: Añadir la vista al WindowManager. Esto crea la ventana flotante.
             windowManager.addView(statefulButton, individualParams);
             viewCreationCount++;
 
             // PASO 6: Rastrear la vista y sus parámetros para poder reutilizarla u ocultarla más tarde.
-            floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams, viewOrientation, viewLayoutId));
+            floatingButtons.add(entry);
 
             if (!trackpadActive && animateEnter) {
                 statefulButton.scheduleEnterAnimation(() -> ButtonAnimationPolicy.shouldStartEnter(
@@ -1680,6 +1794,10 @@ public class FloatingButtonService extends Service {
                                 // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio
                                 // usando explícitamente el (orientation, layoutId) con el que se montó esta vista.
                                 saveButtonPosition(itemNumber, viewParams.x, viewParams.y, viewOrientation, viewLayoutId, touchGeneration);
+                                FloatingButtonEntry draggedEntry = findFloatingButtonEntry(buttonId);
+                                if (draggedEntry != null) {
+                                    draggedEntry.baseLeftX = viewParams.x;
+                                }
                                 if (String.valueOf(itemNumber).equals(selectedButtonId)) {
                                     positionEditSizeBarForTarget(findFloatingButtonEntry(selectedButtonId));
                                 }
@@ -2439,6 +2557,8 @@ public class FloatingButtonService extends Service {
             target.params.x = Math.max(0, target.params.x - deltaHalfWidthPx);
             target.params.y = Math.max(0, target.params.y - deltaHalfHeightPx);
             target.view.setSizeDp(newSizeDp);
+            target.baseLeftX = target.params.x;
+            target.baseWidthPx = target.view.getBaseWidthPx();
             if (target.view.getParent() != null) {
                 windowManager.updateViewLayout(target.view, target.params);
             }
@@ -3749,9 +3869,14 @@ public class FloatingButtonService extends Service {
                         StatefulButtonView statefulButton = entry.view;
                         if (updatedButtonValue.equals(statefulButton.getButtonValue())) {
                             statefulButton.refreshForLayer(activeLayout, activeLayerId);
+                            entry.baseWidthPx = statefulButton.getBaseWidthPx();
+                            entry.suggestionAnchorEdge = resolveButtonSuggestionAnchorEdge(
+                                    activeLayout,
+                                    statefulButton.getButtonValue()
+                            );
                             applyModifierStateToView(statefulButton);
                             applySwipeTypingModeToView(statefulButton);
-                            applySuggestionToView(statefulButton);
+                            applySuggestionToEntry(entry, latestSuggestion, true);
                             break;
                         }
                     }
@@ -3866,6 +3991,16 @@ public class FloatingButtonService extends Service {
                     + " seq=" + trackpadGestureSeq
                     + " a11y=" + (PointerAccessibilityService.isServiceActive() ? "si" : "no")
                     + " aviso=" + trackpadA11yNoticeCount);
+            for (FloatingButtonEntry entry : floatingButtons) {
+                if (entry.view.isSuggestionAction()) {
+                    int w = entry.view.getCurrentWidthPx();
+                    writer.println("SugarType-sugerencia: id=" + entry.view.getButtonValue()
+                            + " x=" + entry.params.x
+                            + " w=" + w
+                            + " r=" + (entry.params.x + w)
+                            + " borde=" + entry.suggestionAnchorEdge.name());
+                }
+            }
         }
     }
 }

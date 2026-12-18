@@ -317,6 +317,14 @@ public final class ConfigImportExport {
                 return false;
             }
         }
+        if (buttonObj.has(KeyboardConfigSerializer.KEY_SUGGESTION_ANCHOR_EDGE)
+                && !buttonObj.isNull(KeyboardConfigSerializer.KEY_SUGGESTION_ANCHOR_EDGE)) {
+            Object rawAnchorEdge = buttonObj.opt(KeyboardConfigSerializer.KEY_SUGGESTION_ANCHOR_EDGE);
+            if (!(rawAnchorEdge instanceof String)
+                    || SuggestionAnchorEdge.fromName((String) rawAnchorEdge, null) == null) {
+                return false;
+            }
+        }
         return true;
     }
 

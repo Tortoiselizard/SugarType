@@ -28,6 +28,7 @@ import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
+import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -338,6 +339,12 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 ? activeLayout.getLayers()
                 : Collections.emptyList();
         final String editingLayerId = currentLayer != null ? currentLayer.getId() : null;
+        final ButtonConfig buttonConfig = activeLayout != null
+                ? activeLayout.findButtonById(buttonId)
+                : null;
+        final SuggestionAnchorEdge currentAnchorEdge = buttonConfig != null
+                ? buttonConfig.getSuggestionAnchorEdge()
+                : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
 
         chipView.setOnClickListener(v -> ActionPickerDialog.show(
                 context,
@@ -346,8 +353,9 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 action,
                 availableLayers,
                 editingLayerId,
-                newAction -> {
-                    saveAction(context, repository, buttonId, gesture, newAction);
+                currentAnchorEdge,
+                (newAction, newAnchorEdge) -> {
+                    saveAction(context, repository, buttonId, gesture, newAction, newAnchorEdge);
                     sendActionUpdateBroadcast(context, buttonId, gesture);
                     int adapterPos = holder.getAdapterPosition();
                     if (adapterPos != RecyclerView.NO_POSITION) {
@@ -364,7 +372,8 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
             KeyboardConfigRepository repository,
             String buttonId,
             GestureType gesture,
-            KeyAction action
+            KeyAction action,
+            SuggestionAnchorEdge suggestionAnchorEdge
     ) {
         if (gesture == null) {
             return;
@@ -375,7 +384,16 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         if (targetLayer == null) {
             return;
         }
-        targetLayer.setAction(buttonId, gesture, action != null ? action : KeyAction.none());
+        KeyAction safeAction = action != null ? action : KeyAction.none();
+        targetLayer.setAction(buttonId, gesture, safeAction);
+        if (gesture == GestureType.CLICK
+                && safeAction.getType() == ActionType.SUGGESTION
+                && activeLayout != null) {
+            ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
+            if (buttonConfig != null) {
+                buttonConfig.setSuggestionAnchorEdge(suggestionAnchorEdge);
+            }
+        }
         repository.save(config);
     }
 

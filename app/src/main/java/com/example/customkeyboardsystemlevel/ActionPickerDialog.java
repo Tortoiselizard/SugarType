@@ -23,11 +23,13 @@ import androidx.core.content.ContextCompat;
 
 import com.example.customkeyboardsystemlevel.config.ActionLabelFormatter;
 import com.example.customkeyboardsystemlevel.config.ActionType;
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyCatalog;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
+import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -43,6 +45,10 @@ public final class ActionPickerDialog {
         void onActionSaved(@NonNull KeyAction action);
     }
 
+    public interface OnActionWithAnchorSavedListener {
+        void onActionSaved(@NonNull KeyAction action, @NonNull SuggestionAnchorEdge suggestionAnchorEdge);
+    }
+
     private static final int KEY_GRID_COLUMNS = 4;
     private static final int MOD_GRID_COLUMNS = 2;
 
@@ -51,7 +57,7 @@ public final class ActionPickerDialog {
     private final GestureType gesture;
     private final List<LayerConfig> availableLayers;
     private final String editingLayerId;
-    private final OnActionSavedListener listener;
+    private final OnActionWithAnchorSavedListener listener;
 
     private ActionType draftType;
     private String draftTextValue;
@@ -59,6 +65,7 @@ public final class ActionPickerDialog {
     private String draftModifierName;
     private String draftTargetLayerId;
     private KeyCatalog.Category draftCategory;
+    private SuggestionAnchorEdge draftSuggestionAnchorEdge;
 
     private TextView buttonTypeNone;
     private TextView buttonTypeText;
@@ -87,6 +94,10 @@ public final class ActionPickerDialog {
     private LinearLayout gridSpecialKeys;
     private LinearLayout gridModifiers;
     private LinearLayout listTargetLayers;
+    private View panelSuggestionAnchorBlock;
+    private TextView buttonSuggestionAnchorLeft;
+    private TextView buttonSuggestionAnchorRight;
+    private TextView textSuggestionAnchorHelp;
 
     private ActionPickerDialog(
             Context context,
@@ -95,7 +106,8 @@ public final class ActionPickerDialog {
             KeyAction initialAction,
             List<LayerConfig> availableLayers,
             String editingLayerId,
-            OnActionSavedListener listener
+            SuggestionAnchorEdge initialAnchorEdge,
+            OnActionWithAnchorSavedListener listener
     ) {
         this.context = context;
         this.buttonId = buttonId != null ? buttonId : "";
@@ -104,6 +116,9 @@ public final class ActionPickerDialog {
                 ? new ArrayList<>(availableLayers)
                 : Collections.emptyList();
         this.editingLayerId = editingLayerId;
+        this.draftSuggestionAnchorEdge = initialAnchorEdge != null
+                ? initialAnchorEdge
+                : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
         this.listener = listener;
         initDraft(initialAction);
     }
@@ -127,6 +142,28 @@ public final class ActionPickerDialog {
             String editingLayerId,
             @NonNull OnActionSavedListener listener
     ) {
+        return show(
+                context,
+                buttonId,
+                gesture,
+                initialAction,
+                availableLayers,
+                editingLayerId,
+                ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE,
+                (action, anchorEdge) -> listener.onActionSaved(action)
+        );
+    }
+
+    public static Dialog show(
+            @NonNull Context context,
+            @NonNull String buttonId,
+            @NonNull GestureType gesture,
+            KeyAction initialAction,
+            List<LayerConfig> availableLayers,
+            String editingLayerId,
+            SuggestionAnchorEdge initialAnchorEdge,
+            @NonNull OnActionWithAnchorSavedListener listener
+    ) {
         return new ActionPickerDialog(
                 context,
                 buttonId,
@@ -134,6 +171,7 @@ public final class ActionPickerDialog {
                 initialAction,
                 availableLayers,
                 editingLayerId,
+                initialAnchorEdge,
                 listener
         ).createAndShow();
     }
@@ -320,6 +358,33 @@ public final class ActionPickerDialog {
                 1,
                 999
         ));
+        panelSuggestionAnchorBlock = root.findViewById(R.id.panelSuggestionAnchorBlock);
+        if (panelSuggestionAnchorBlock != null) {
+            panelSuggestionAnchorBlock.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.style_sheet_bg),
+                    ContextCompat.getColor(context, R.color.style_primary),
+                    1.5f,
+                    10
+            ));
+            panelSuggestionAnchorBlock.setVisibility(
+                    gesture == GestureType.CLICK ? View.VISIBLE : View.GONE
+            );
+        }
+        buttonSuggestionAnchorLeft = root.findViewById(R.id.buttonSuggestionAnchorLeft);
+        buttonSuggestionAnchorRight = root.findViewById(R.id.buttonSuggestionAnchorRight);
+        textSuggestionAnchorHelp = root.findViewById(R.id.textSuggestionAnchorHelp);
+        if (buttonSuggestionAnchorLeft != null) {
+            buttonSuggestionAnchorLeft.setOnClickListener(v -> {
+                draftSuggestionAnchorEdge = SuggestionAnchorEdge.LEFT;
+                renderSuggestionAnchorPanel();
+            });
+        }
+        if (buttonSuggestionAnchorRight != null) {
+            buttonSuggestionAnchorRight.setOnClickListener(v -> {
+                draftSuggestionAnchorEdge = SuggestionAnchorEdge.RIGHT;
+                renderSuggestionAnchorPanel();
+            });
+        }
 
         View panelSwipeHighlight = root.findViewById(R.id.panelSwipeTypingModeHighlight);
         panelSwipeHighlight.setBackground(makeRoundedDrawable(
@@ -388,7 +453,7 @@ public final class ActionPickerDialog {
                 18
         ));
         saveBtn.setOnClickListener(v -> {
-            listener.onActionSaved(buildSelectedAction());
+            listener.onActionSaved(buildSelectedAction(), draftSuggestionAnchorEdge);
             dialog.dismiss();
         });
     }
@@ -461,6 +526,26 @@ public final class ActionPickerDialog {
             renderModifierPanel();
         } else if (draftType == ActionType.LAYER_SWITCH) {
             renderLayerSwitchPanel();
+        } else if (draftType == ActionType.SUGGESTION) {
+            renderSuggestionAnchorPanel();
+        }
+    }
+
+    private void renderSuggestionAnchorPanel() {
+        if (panelSuggestionAnchorBlock == null || gesture != GestureType.CLICK) {
+            return;
+        }
+        boolean isLeft = draftSuggestionAnchorEdge != SuggestionAnchorEdge.RIGHT;
+        if (buttonSuggestionAnchorLeft != null) {
+            styleSuggestionTypeOption(buttonSuggestionAnchorLeft, isLeft);
+        }
+        if (buttonSuggestionAnchorRight != null) {
+            styleSuggestionTypeOption(buttonSuggestionAnchorRight, !isLeft);
+        }
+        if (textSuggestionAnchorHelp != null) {
+            textSuggestionAnchorHelp.setText(isLeft
+                    ? R.string.action_panel_suggestion_anchor_help_left
+                    : R.string.action_panel_suggestion_anchor_help_right);
         }
     }
 

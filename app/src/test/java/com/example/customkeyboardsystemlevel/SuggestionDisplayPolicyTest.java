@@ -1,6 +1,7 @@
 package com.example.customkeyboardsystemlevel;
 
 import com.example.customkeyboardsystemlevel.config.ActionLabelFormatter;
+import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
 
 import org.junit.BeforeClass;
 import org.junit.Test;
@@ -166,5 +167,74 @@ public class SuggestionDisplayPolicyTest {
 
         assertEquals(12, SuggestionDisplayPolicy.calculateHorizontalPaddingDp(true));
         assertEquals(0, SuggestionDisplayPolicy.calculateHorizontalPaddingDp(false));
+    }
+
+    @Test
+    public void calculatesDynamicSuggestionWidthWithinMinWordAndScreenBounds() {
+        float density = 3.0f;
+        int heightPx = Math.round(60 * density); // 180 px -> 1.25x = 225 px; 76 dp = 228 px -> min = 228 px
+        int screenWidthPx = 1080; // 90% = 972 px; 1080 - 2*24 = 1032 px -> max = 972 px
+
+        int emptyWidth = SuggestionDisplayPolicy.calculateDynamicWidthPx(0f, heightPx, screenWidthPx, density);
+        assertEquals(228, emptyWidth);
+
+        int shortWordWidth = SuggestionDisplayPolicy.calculateDynamicWidthPx(40f, heightPx, screenWidthPx, density);
+        assertEquals(228, shortWordWidth);
+
+        int mediumWordWidth = SuggestionDisplayPolicy.calculateDynamicWidthPx(300f, heightPx, screenWidthPx, density);
+        // 300 + (12*3)*2 + (6*3) = 300 + 72 + 18 = 390
+        assertEquals(390, mediumWordWidth);
+        assertTrue(mediumWordWidth > shortWordWidth);
+
+        int overflowWordWidth = SuggestionDisplayPolicy.calculateDynamicWidthPx(1500f, heightPx, screenWidthPx, density);
+        assertEquals(972, overflowWordWidth);
+        assertTrue(overflowWordWidth < screenWidthPx);
+
+        // Con botón alto (80 dp = 240 px -> 1.25x = 300 px > 76 dp = 228 px)
+        int tallMinWidth = SuggestionDisplayPolicy.calculateDynamicWidthPx(0f, 240, screenWidthPx, density);
+        assertEquals(300, tallMinWidth);
+
+        // Tamaño de letra estable y legible en cápsula elástica
+        assertEquals(14.0f, SuggestionDisplayPolicy.calculateDynamicSuggestionTextSizeSp(60), 0.01f);
+        assertEquals(11.0f, SuggestionDisplayPolicy.calculateDynamicSuggestionTextSizeSp(36), 0.01f);
+        assertEquals(18.0f, SuggestionDisplayPolicy.calculateDynamicSuggestionTextSizeSp(100), 0.01f);
+    }
+
+    @Test
+    public void calculatesAnchoredXForLeftAndRightEdgesWithoutLeavingScreen() {
+        int screenWidthPx = 1080;
+        int baseLeftX = 120;
+        int baseWidthPx = 432;
+        int baseRightX = baseLeftX + baseWidthPx; // 552
+
+        // Borde izquierdo fijo: x no cambia con palabras cortas ni largas que caben
+        assertEquals(120, SuggestionDisplayPolicy.calculateAnchoredX(
+                baseLeftX, baseRightX, 228, screenWidthPx, SuggestionAnchorEdge.LEFT));
+        assertEquals(120, SuggestionDisplayPolicy.calculateAnchoredX(
+                baseLeftX, baseRightX, 600, screenWidthPx, SuggestionAnchorEdge.LEFT));
+
+        // Borde izquierdo muy a la derecha: se acota para no salirse por la derecha
+        assertEquals(1080 - 600, SuggestionDisplayPolicy.calculateAnchoredX(
+                800, 1000, 600, screenWidthPx, SuggestionAnchorEdge.LEFT));
+
+        // Borde derecho fijo: x + ancho permanece exactamente igual a baseRightX
+        int shortRightX = SuggestionDisplayPolicy.calculateAnchoredX(
+                baseLeftX, baseRightX, 228, screenWidthPx, SuggestionAnchorEdge.RIGHT);
+        assertEquals(baseRightX - 228, shortRightX);
+        assertEquals(baseRightX, shortRightX + 228);
+
+        int longRightX = SuggestionDisplayPolicy.calculateAnchoredX(
+                baseLeftX, baseRightX, 500, screenWidthPx, SuggestionAnchorEdge.RIGHT);
+        assertEquals(baseRightX - 500, longRightX);
+        assertEquals(baseRightX, longRightX + 500);
+
+        // Borde derecho con palabra más ancha que el espacio a la izquierda: se acota en 0
+        int clampedLeftX = SuggestionDisplayPolicy.calculateAnchoredX(
+                100, 300, 500, screenWidthPx, SuggestionAnchorEdge.RIGHT);
+        assertEquals(0, clampedLeftX);
+
+        // Anchor nulo cae a LEFT
+        assertEquals(baseLeftX, SuggestionDisplayPolicy.calculateAnchoredX(
+                baseLeftX, baseRightX, 300, screenWidthPx, null));
     }
 }

@@ -30,6 +30,7 @@ public final class KeyboardConfigSerializer {
     private static final String KEY_WIDTH_DP = "widthDp";
     private static final String KEY_HEIGHT_DP = "heightDp";
     static final String KEY_STYLE_OVERRIDE = "styleOverride";
+    static final String KEY_SUGGESTION_ANCHOR_EDGE = "suggestionAnchorEdge";
 
     private static final String KEY_BG_COLOR = "backgroundColor";
     private static final String KEY_BG_OPACITY = "backgroundOpacity";
@@ -225,6 +226,7 @@ public final class KeyboardConfigSerializer {
         if (button.getStyleOverride() != null) {
             obj.put(KEY_STYLE_OVERRIDE, styleToJson(button.getStyleOverride()));
         }
+        obj.put(KEY_SUGGESTION_ANCHOR_EDGE, button.getSuggestionAnchorEdge().name());
         return obj;
     }
 
@@ -236,7 +238,14 @@ public final class KeyboardConfigSerializer {
         int heightDp = obj.optInt(KEY_HEIGHT_DP, ButtonConfig.DEFAULT_HEIGHT_DP);
         JSONObject overrideObj = obj.optJSONObject(KEY_STYLE_OVERRIDE);
         ButtonStyle styleOverride = overrideObj != null ? styleFromJson(overrideObj) : null;
-        return new ButtonConfig(id, x, y, widthDp, heightDp, styleOverride);
+        SuggestionAnchorEdge suggestionAnchorEdge = SuggestionAnchorEdge.fromName(
+                obj.optString(
+                        KEY_SUGGESTION_ANCHOR_EDGE,
+                        ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE.name()
+                ),
+                ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE
+        );
+        return new ButtonConfig(id, x, y, widthDp, heightDp, styleOverride, suggestionAnchorEdge);
     }
 
     private static JSONObject styleToJson(ButtonStyle style) throws JSONException {

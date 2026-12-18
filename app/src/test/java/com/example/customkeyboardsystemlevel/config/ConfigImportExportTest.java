@@ -963,6 +963,68 @@ public class ConfigImportExportTest {
                 nullResult.getConfig().getActiveLayout(Orientation.PORTRAIT).getBaseLayer().getType());
     }
 
+    @Test
+    public void exportsAndImportsSuggestionAnchorEdgeWithLegacyFallbackAndValidation() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+
+        ButtonConfig leftBtn = new ButtonConfig("1", 40, 200, 60, 60, null, SuggestionAnchorEdge.LEFT);
+        ButtonConfig rightBtn = new ButtonConfig("2", 720, 200, 60, 60, null, SuggestionAnchorEdge.RIGHT);
+        LayerConfig base = new LayerConfig("base", "Base");
+        base.setAction("1", GestureType.CLICK, KeyAction.suggestion());
+        base.setAction("2", GestureType.CLICK, KeyAction.suggestion());
+        KeyboardLayoutConfig portrait = new KeyboardLayoutConfig(
+                "p1",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Arrays.asList(leftBtn, rightBtn),
+                Collections.singletonList(base),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "p1");
+        KeyboardConfig original = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(portrait),
+                activeIds
+        );
+
+        String exported = ConfigImportExport.exportConfig(original);
+        ConfigImportExport.ImportResult imported = repo.importConfigJson(exported);
+        assertTrue(imported.isSuccess());
+        KeyboardLayoutConfig loadedPortrait = repo.load().getActiveLayout(Orientation.PORTRAIT);
+        assertEquals(SuggestionAnchorEdge.LEFT, loadedPortrait.findButtonById("1").getSuggestionAnchorEdge());
+        assertEquals(SuggestionAnchorEdge.RIGHT, loadedPortrait.findButtonById("2").getSuggestionAnchorEdge());
+
+        // Archivo viejo sin suggestionAnchorEdge pasa y usa LEFT por defecto
+        String legacyJson = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"buttons\": [{\"id\": \"1\", \"x\": 30, \"y\": 120, \"widthDp\": 60, \"heightDp\": 60}],"
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        ConfigImportExport.ImportResult legacyResult = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(legacyResult.isSuccess());
+        assertEquals(
+                SuggestionAnchorEdge.LEFT,
+                legacyResult.getConfig().getActiveLayout(Orientation.PORTRAIT)
+                        .findButtonById("1")
+                        .getSuggestionAnchorEdge()
+        );
+
+        // Valores inválidos se rechazan sin alterar lo guardado
+        String savedBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+        String invalidEdgeString = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"buttons\": [{\"id\": \"1\", \"suggestionAnchorEdge\": \"CENTER\"}],"
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        String invalidEdgeNumber = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"buttons\": [{\"id\": \"1\", \"suggestionAnchorEdge\": 123}],"
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        assertRejected(repo, invalidEdgeString, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, invalidEdgeNumber, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedBefore, storage.getConfigJson());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

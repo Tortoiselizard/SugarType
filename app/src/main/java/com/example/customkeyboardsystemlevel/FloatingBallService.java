@@ -23,6 +23,7 @@ import android.view.WindowManager;
 import androidx.annotation.Nullable;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
@@ -31,6 +32,7 @@ import com.example.customkeyboardsystemlevel.config.Orientation;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
+import java.util.ArrayList;
 
 /**
  * Servicio independiente que mantiene la bola flotante lateral de SugarType encima de otras apps,
@@ -451,18 +453,69 @@ public class FloatingBallService extends Service {
         if (currentState == FloatingBallPolicy.State.COMPRESSED) {
             applyStateAndLayout(FloatingBallPolicy.nextStateOnTap(currentState), true);
         } else {
-            onActivatedBallTapped();
             applyStateAndLayout(FloatingBallPolicy.nextStateOnTap(currentState), false);
+            onActivatedBallTapped();
         }
     }
 
     /**
-     * Punto de entrada limpio para SUG-103.
+     * Despliega SugarType al tocar la bola en estado activado (SUG-103):
+     * delega al IME si está corriendo o arranca FloatingButtonService directamente como respaldo.
      */
     protected void onActivatedBallTapped() {
         OnActivatedTapListener listener = activatedTapListener;
         if (listener != null) {
             listener.onActivatedBallTapped();
+            return;
+        }
+        launchSugarTypeFromBall();
+    }
+
+    private void launchSugarTypeFromBall() {
+        if (!canDrawOverlays(this)) {
+            return;
+        }
+        if (!FloatingBallLaunchPolicy.canLaunchFromFloatingBall(FloatingButtonService.isEditingActive())) {
+            return;
+        }
+        if (CustomKeyboardApp.openFromFloatingBall()) {
+            return;
+        }
+        if (configRepository == null) {
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        Orientation orientation = KeyboardConfigRepository.resolveOrientation(this);
+        KeyboardLayoutConfig activeLayout =
+                KeyboardConfigRepository.resolveActiveLayout(config, orientation);
+        if (activeLayout == null) {
+            return;
+        }
+        String targetLayerId = FloatingBallLaunchPolicy.resolveTargetLayerId(
+                activeLayout,
+                CustomKeyboardApp.hasActiveInput()
+        );
+        ArrayList<Integer> dataList = new ArrayList<>();
+        for (ButtonConfig button : activeLayout.getButtons()) {
+            try {
+                dataList.add(Integer.parseInt(button.getId().trim()));
+            } catch (NumberFormatException ignored) {
+                // Ignorar IDs no numéricos si los hubiera
+            }
+        }
+        Intent intent = new Intent(this, FloatingButtonService.class);
+        intent.setAction(FloatingButtonService.ACTION_SHOW);
+        intent.putIntegerArrayListExtra(MainActivity.DATA_LIST_KEY, dataList);
+        intent.putExtra(MainActivity.INITIAL_STATE_KEY, MainActivity.STATE_WORKING_VALUE);
+        intent.putExtra(MainActivity.EXTRA_ORIENTATION, orientation.name());
+        intent.putExtra(MainActivity.EXTRA_LAYOUT_ID, activeLayout.getId());
+        if (targetLayerId != null && !targetLayerId.isEmpty()) {
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, targetLayerId);
+        }
+        try {
+            startService(intent);
+        } catch (IllegalStateException | SecurityException ignored) {
+            // Si el sistema restringe el arranque en segundo plano, no crashear.
         }
     }
 

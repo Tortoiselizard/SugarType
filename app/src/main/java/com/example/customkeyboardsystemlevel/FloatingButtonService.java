@@ -617,6 +617,50 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    /**
+     * Respaldo local (SUG-103) cuando SugarType fue desplegado desde la bola flotante
+     * antes de que Android creara CustomKeyboardApp: permite cambiar de capa y ocultar el panel.
+     */
+    private void handleLocalActionWithoutIme(String buttonId, GestureType gesture) {
+        if (buttonId == null || gesture == null || configRepository == null) {
+            return;
+        }
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        if (activeLayout == null) {
+            return;
+        }
+        LayerConfig currentLayer = resolveActiveLayerConfig(activeLayout);
+        if (currentLayer == null) {
+            return;
+        }
+        if (gesture == GestureType.CLICK
+                && LayerConfig.TRACKPAD_SWITCH_BUTTON_ID.equals(buttonId)
+                && currentLayer.isTrackpad()) {
+            ActiveLayerController localController = new ActiveLayerController();
+            localController.loadLayout(activeLayout);
+            localController.switchToLayer(currentLayer.getId());
+            if (localController.switchFromTrackpadToTarget()) {
+                applyActiveLayer(localController.getActiveLayerId());
+            }
+            return;
+        }
+        KeyAction action = currentLayer.getAction(buttonId, gesture);
+        if (action == null) {
+            return;
+        }
+        if (action.getType() == ActionType.LAYER_SWITCH) {
+            String targetLayerId = action.getValue() != null ? action.getValue().trim() : "";
+            if (!targetLayerId.isEmpty() && activeLayout.findLayerById(targetLayerId) != null) {
+                applyActiveLayer(targetLayerId);
+            }
+            return;
+        }
+        if (action.getType() == ActionType.HIDE_KEYBOARD) {
+            hideButtons();
+        }
+    }
+
     private void applyActiveLayer(String layerId) {
         cancelKeyRepeat();
         cancelSwipeModifierHold();
@@ -1706,7 +1750,12 @@ public class FloatingButtonService extends Service {
                                 // Si es un click, llamamos a la acción de la CustomView.
                                 EstadoPrueba.suelta("toque"); // señal de pruebas (SUG-37)
                                 if (viewToDrag instanceof StatefulButtonView) {
-                                    ((StatefulButtonView) viewToDrag).performClickAction();
+                                    StatefulButtonView tapped = (StatefulButtonView) viewToDrag;
+                                    if (CustomKeyboardApp.isServiceRunning()) {
+                                        tapped.performClickAction();
+                                    } else {
+                                        handleLocalActionWithoutIme(tapped.getButtonValue(), GestureType.CLICK);
+                                    }
                                 }
                                 return true; // Consumir el evento de clic.
                             }
@@ -1719,7 +1768,12 @@ public class FloatingButtonService extends Service {
 
                                 EstadoPrueba.suelta("sostener"); // señal de pruebas (SUG-45)
                                 if (viewToDrag instanceof StatefulButtonView) {
-                                    ((StatefulButtonView) viewToDrag).performHoldAction();
+                                    StatefulButtonView held = (StatefulButtonView) viewToDrag;
+                                    if (CustomKeyboardApp.isServiceRunning()) {
+                                        held.performHoldAction();
+                                    } else {
+                                        handleLocalActionWithoutIme(held.getButtonValue(), GestureType.HOLD);
+                                    }
                                 }
                                 return true; // Consumir el evento de mantener presionado.
                             }
@@ -1754,7 +1808,15 @@ public class FloatingButtonService extends Service {
                                     EstadoPrueba.suelta(direction == StatefulButtonView.Direction.NONE ? "ninguno" : "deslizamiento:" + direction.name()); // señal de pruebas (SUG-37)
                                     
                                     if (viewToDrag instanceof StatefulButtonView) {
-                                        ((StatefulButtonView) viewToDrag).performSwipeAction(direction);
+                                        StatefulButtonView swiped = (StatefulButtonView) viewToDrag;
+                                        if (CustomKeyboardApp.isServiceRunning()) {
+                                            swiped.performSwipeAction(direction);
+                                        } else {
+                                            GestureType gesture = GestureType.fromName(direction.name());
+                                            if (gesture != null) {
+                                                handleLocalActionWithoutIme(swiped.getButtonValue(), gesture);
+                                            }
+                                        }
                                     }
                                     return true; // Consumir el evento de deslizamiento.
                                 }
@@ -3566,7 +3628,11 @@ public class FloatingButtonService extends Service {
                         boolean withinSlop = Math.abs(dx) < touchSlopPx && Math.abs(dy) < touchSlopPx;
                         if (state == StatefulButtonView.State.WORKING) {
                             if (withinSlop) {
-                                switchView.performClickAction();
+                                if (CustomKeyboardApp.isServiceRunning()) {
+                                    switchView.performClickAction();
+                                } else {
+                                    handleLocalActionWithoutIme(switchView.getButtonValue(), GestureType.CLICK);
+                                }
                             }
                             return true;
                         } else if (state == StatefulButtonView.State.EDITING) {

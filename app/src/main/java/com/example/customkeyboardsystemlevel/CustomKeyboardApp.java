@@ -91,6 +91,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private KeyActionListener keyActionListener;
     private boolean floatingServiceRequested = false;
     private boolean floatingButtonsVisible = false;
+    private boolean openedManuallyWithoutInput = false;
     private long lastVisibleFinishUptimeMs = 0L;
     private long reopenAfterConfigChangeUntilMs = 0L;
     private long rotationIgnoreHideUntilMs = 0L;
@@ -107,6 +108,31 @@ public class CustomKeyboardApp extends InputMethodService {
     private boolean swipeTypingModeEnabled = false;
     private UserWordStore userWordStore;
     private UserBigramStore userBigramStore;
+
+    static boolean isServiceRunning() {
+        WeakReference<CustomKeyboardApp> ref = activeAppRef;
+        return ref != null && ref.get() != null;
+    }
+
+    static boolean hasActiveInput() {
+        WeakReference<CustomKeyboardApp> ref = activeAppRef;
+        CustomKeyboardApp app = (ref != null) ? ref.get() : null;
+        return app != null && app.hasActiveTextInput();
+    }
+
+    static boolean openFromFloatingBall() {
+        WeakReference<CustomKeyboardApp> ref = activeAppRef;
+        CustomKeyboardApp app = (ref != null) ? ref.get() : null;
+        if (app == null) {
+            return false;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            app.showFromFloatingBall();
+        } else {
+            new Handler(Looper.getMainLooper()).post(app::showFromFloatingBall);
+        }
+        return true;
+    }
 
     static void dispatchClick(String buttonValue) {
         if (buttonValue == null) {
@@ -323,6 +349,14 @@ public class CustomKeyboardApp extends InputMethodService {
         boolean hasConnection = getCurrentInputConnection() != null;
         int inputType = attribute != null ? attribute.inputType : InputType.TYPE_NULL;
         String packageName = attribute != null ? attribute.packageName : null;
+        boolean hasRealInput = FloatingBallLaunchPolicy.hasActiveTextInput(
+                attribute != null,
+                inputType,
+                hasConnection
+        );
+        if (openedManuallyWithoutInput && hasRealInput) {
+            openedManuallyWithoutInput = false;
+        }
         if (SwipeTypingPolicy.shouldResetOnPackageChange(lastVisiblePackageName, packageName)) {
             resetSwipeTypingMode();
         }
@@ -340,6 +374,14 @@ public class CustomKeyboardApp extends InputMethodService {
                 withinReopenWindow
         );
         if (action == InputVisibilityPolicy.StartInputAction.HIDE) {
+            if (FloatingBallLaunchPolicy.shouldKeepManualOverlayWithoutInput(
+                    openedManuallyWithoutInput,
+                    attribute != null,
+                    inputType,
+                    hasConnection
+            )) {
+                return;
+            }
             rotationIgnoreHideUntilMs = 0L;
             hideFloatingButtons();
             return;
@@ -394,6 +436,9 @@ public class CustomKeyboardApp extends InputMethodService {
         if (userBigramStore != null) {
             userBigramStore.flushAsync();
         }
+        if (openedManuallyWithoutInput) {
+            return;
+        }
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -403,7 +448,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void hideWindow() {
         super.hideWindow();
-        if (shouldIgnoreHideDuringRotation()) {
+        if (openedManuallyWithoutInput || shouldIgnoreHideDuringRotation()) {
             return;
         }
         if (floatingButtonsVisible) {
@@ -503,7 +548,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onWindowHidden() {
         super.onWindowHidden();
-        if (shouldIgnoreHideDuringRotation()) {
+        if (openedManuallyWithoutInput || shouldIgnoreHideDuringRotation()) {
             return;
         }
         if (floatingButtonsVisible) {
@@ -535,19 +580,59 @@ public class CustomKeyboardApp extends InputMethodService {
         }
     }
 
+    private boolean hasActiveTextInput() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        boolean hasConnection = getCurrentInputConnection() != null;
+        int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+        return FloatingBallLaunchPolicy.hasActiveTextInput(info != null, inputType, hasConnection);
+    }
+
+    private void showFromFloatingBall() {
+        if (!FloatingBallLaunchPolicy.canLaunchFromFloatingBall(FloatingButtonService.isEditingActive())) {
+            return;
+        }
+        Orientation orientation = OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
+        loadConfigFromRepository(orientation);
+        boolean hasInput = hasActiveTextInput();
+        KeyboardLayoutConfig activeLayout = null;
+        if (configRepository != null) {
+            activeLayout = KeyboardConfigRepository.resolveActiveLayout(configRepository.load(), orientation);
+        }
+        String targetLayerId = FloatingBallLaunchPolicy.resolveTargetLayerId(activeLayout, hasInput);
+        openedManuallyWithoutInput = !hasInput;
+        if (hasInput) {
+            updateLastVisiblePackage(getCurrentInputEditorInfo());
+        }
+        showFloatingButtons(orientation, targetLayerId);
+        if (hasInput) {
+            refreshSuggestionState(getCurrentInputEditorInfo(), hasActiveSelection, true);
+        }
+    }
+
     private void showFloatingButtons() {
-        showFloatingButtons(OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration()));
+        showFloatingButtons(OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration()), null);
     }
 
     private void showFloatingButtons(Orientation targetOrientation) {
+        showFloatingButtons(targetOrientation, null);
+    }
+
+    private void showFloatingButtons(Orientation targetOrientation, String requestedLayerId) {
         reopenAfterConfigChangeUntilMs = 0L;
         lastVisibleFinishUptimeMs = 0L;
         Orientation orientation = targetOrientation != null
                 ? targetOrientation
                 : OrientationLayoutResolver.resolveOrientation(getResources().getConfiguration());
         loadConfigFromRepository(orientation);
-        // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
-        String baseLayerId = activeLayerController.resetToBase();
+        String resolvedLayerId;
+        if (requestedLayerId != null && !requestedLayerId.isEmpty()
+                && activeLayerController.switchToLayer(requestedLayerId)) {
+            resolvedLayerId = activeLayerController.getActiveLayerId();
+        } else {
+            // Opción A aprobada por Troy: al abrir/reabrir el teclado vuelve siempre a Capa Base.
+            openedManuallyWithoutInput = false;
+            resolvedLayerId = activeLayerController.resetToBase();
+        }
         clearAllModifiers();
         resetSwipeTypingMode();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this)) {
@@ -559,11 +644,11 @@ public class CustomKeyboardApp extends InputMethodService {
             if (currentLayoutId != null) {
                 intent.putExtra(MainActivity.EXTRA_LAYOUT_ID, currentLayoutId);
             }
-            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, baseLayerId);
+            intent.putExtra(FloatingButtonService.EXTRA_ACTIVE_LAYER_ID, resolvedLayerId);
             startService(intent);
             floatingServiceRequested = true;
             floatingButtonsVisible = true;
-            FloatingButtonService.updateActiveLayer(baseLayerId);
+            FloatingButtonService.updateActiveLayer(resolvedLayerId);
             syncModifierVisuals();
             syncSwipeTypingModeVisuals();
             FloatingButtonService.updateSuggestion(currentSuggestion);
@@ -571,6 +656,7 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void hideFloatingButtons() {
+        openedManuallyWithoutInput = false;
         resetSwipeTypingMode();
         swipeAlternativeTracker.clear();
         if (!floatingButtonsVisible) {
@@ -595,6 +681,7 @@ public class CustomKeyboardApp extends InputMethodService {
         stopService(new Intent(this, FloatingButtonService.class));
         floatingServiceRequested = false;
         floatingButtonsVisible = false;
+        openedManuallyWithoutInput = false;
         reopenAfterConfigChangeUntilMs = 0L;
         lastVisibleFinishUptimeMs = 0L;
         rotationIgnoreHideUntilMs = 0L;
@@ -972,6 +1059,7 @@ public class CustomKeyboardApp extends InputMethodService {
             return;
         }
         if (type == ActionType.HIDE_KEYBOARD) {
+            openedManuallyWithoutInput = false;
             swipeAlternativeTracker.clear();
             reopenAfterConfigChangeUntilMs = 0L;
             rotationIgnoreHideUntilMs = 0L;

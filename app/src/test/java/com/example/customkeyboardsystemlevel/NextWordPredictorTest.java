@@ -4,6 +4,8 @@ import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -147,5 +149,53 @@ public class NextWordPredictorTest {
                 true, true, normalText, UserWordLearningPolicy.IME_FLAG_NO_PERSONALIZED_LEARNING, true
         ));
         assertFalse(UserWordLearningPolicy.canLearn(true, true, normalText, 0, false));
+    }
+
+    @Test
+    public void resolveSuggestionsReturnsOrderedPrefixListWithoutDuplicates() throws Exception {
+        WordPrefixPredictor prefixPredictor = buildSamplePrefixPredictor();
+        CurrentWordExtractor.WordContext ctx = CurrentWordExtractor.extractWordContext("ca");
+
+        List<String> suggestions = NextWordPredictor.resolveSuggestions(
+                prefixPredictor, null, null, true, false, ctx, 5
+        );
+
+        assertEquals(Arrays.asList("casa", "camino", "campo", "carta"), suggestions);
+    }
+
+    @Test
+    public void resolveSuggestionsReturnsOrderedNextWordsAfterSpace() throws Exception {
+        WordPrefixPredictor prefixPredictor = buildSamplePrefixPredictor();
+        UserBigramDictionary bigrams = new UserBigramDictionary();
+        bigrams.recordBigram("buenos", "días");
+        bigrams.recordBigram("buenos", "días");
+        bigrams.recordBigram("buenos", "días");
+        bigrams.recordBigram("buenos", "aires");
+        bigrams.recordBigram("buenos", "aires");
+
+        CurrentWordExtractor.WordContext ctx = CurrentWordExtractor.extractWordContext("buenos ");
+        List<String> suggestions = NextWordPredictor.resolveSuggestions(
+                prefixPredictor, null, bigrams, true, false, ctx, 5
+        );
+
+        assertEquals(Arrays.asList("días", "aires"), suggestions);
+    }
+
+    @Test
+    public void resolveSuggestionsOrdersPrefixWithBigramBoostAndRespectsLimit() throws Exception {
+        WordPrefixPredictor prefixPredictor = buildSamplePrefixPredictor();
+        UserBigramDictionary bigrams = new UserBigramDictionary();
+        bigrams.recordBigram("buenos", "días");
+        bigrams.recordBigram("buenos", "días");
+
+        CurrentWordExtractor.WordContext ctx = CurrentWordExtractor.extractWordContext("buenos d");
+        List<String> suggestions = NextWordPredictor.resolveSuggestions(
+                prefixPredictor, null, bigrams, true, false, ctx, 3
+        );
+
+        assertEquals(3, suggestions.size());
+        assertEquals("días", suggestions.get(0));
+        assertEquals("de", suggestions.get(1));
+        assertEquals("del", suggestions.get(2));
     }
 }

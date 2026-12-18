@@ -1435,9 +1435,11 @@ public class FloatingButtonService extends Service {
                         if (state == StatefulButtonView.State.WORKING
                                 && viewToDrag instanceof StatefulButtonView) {
                             StatefulButtonView statefulView = (StatefulButtonView) viewToDrag;
+                            boolean exemptFromSwipeTrace = statefulView.hasSwipeTypingModeAction()
+                                    || statefulView.isSuggestionAction();
                             if (SwipeTypingPolicy.shouldStartSwipeTrace(
                                     swipeTypingModeActive,
-                                    statefulView.hasSwipeTypingModeAction()
+                                    exemptFromSwipeTrace
                             )) {
                                 prepareSwipeTraceSnapshot(
                                         buttonId,
@@ -1520,11 +1522,12 @@ public class FloatingButtonService extends Service {
                                     cancelKeyRepeat();
                                     cancelModifierHold();
                                 }
-                                boolean hasSwipeTypingModeAction = (viewToDrag instanceof StatefulButtonView)
-                                        && ((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction();
+                                boolean exemptFromSwipeTrace = (viewToDrag instanceof StatefulButtonView)
+                                        && (((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction()
+                                                || ((StatefulButtonView) viewToDrag).isSuggestionAction());
                                 if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(
                                         swipeTypingModeActive,
-                                        hasSwipeTypingModeAction
+                                        exemptFromSwipeTrace
                                 )) {
                                     cancelSwipeModifierHold();
                                     swipeModifierLocked = false;
@@ -1722,12 +1725,13 @@ public class FloatingButtonService extends Service {
                             }
                             
                             // 3. Detección de Swipe (Deslizamiento)
-                            boolean hasSwipeTypingModeAction = (viewToDrag instanceof StatefulButtonView)
-                                    && ((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction();
+                            boolean exemptFromSwipeTrace = (viewToDrag instanceof StatefulButtonView)
+                                    && (((StatefulButtonView) viewToDrag).hasSwipeTypingModeAction()
+                                            || ((StatefulButtonView) viewToDrag).isSuggestionAction());
                             if (isMoving
                                     && SwipeTypingPolicy.shouldAllowDirectionalSwipe(
                                             swipeTypingModeActive,
-                                            hasSwipeTypingModeAction
+                                            exemptFromSwipeTrace
                                     )
                                     && (Math.abs(deltaX) > swipeMinDistancePx || Math.abs(deltaY) > swipeMinDistancePx)
                                     && KeyRepeatPolicy.shouldTriggerSwipeOnRelease(

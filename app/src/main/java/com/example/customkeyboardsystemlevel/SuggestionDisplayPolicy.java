@@ -2,7 +2,12 @@ package com.example.customkeyboardsystemlevel;
 
 import com.example.customkeyboardsystemlevel.config.SuggestionAnchorEdge;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 
 /**
  * Regla pura de Java para decidir qué texto y qué tamaño de letra muestra
@@ -11,6 +16,7 @@ import java.util.List;
  */
 public final class SuggestionDisplayPolicy {
 
+    public static final int DEFAULT_SUGGESTION_LIMIT = 8;
     public static final float MIN_SUGGESTION_TEXT_SIZE_SP = 9.0f;
     public static final float MAX_SUGGESTION_TEXT_SIZE_SP = 18.0f;
     public static final int SUGGESTION_HORIZONTAL_PADDING_DP = 5;
@@ -30,6 +36,47 @@ public final class SuggestionDisplayPolicy {
     }
 
     /**
+     * Devuelve la lista ordenada de palabras sugeridas (hasta {@code limit}, sin repetidos)
+     * si el campo permite sugerencias, no hay selección activa y hay una palabra en curso.
+     */
+    public static List<String> resolveSuggestions(
+            WordPrefixPredictor predictor,
+            UserWordDictionary userDictionary,
+            boolean suggestionsAllowed,
+            boolean hasSelection,
+            String currentWord,
+            int limit
+    ) {
+        if (!suggestionsAllowed
+                || hasSelection
+                || predictor == null
+                || currentWord == null
+                || currentWord.isEmpty()
+                || limit <= 0) {
+            return Collections.emptyList();
+        }
+        List<String> raw = predictor.suggest(currentWord, limit, userDictionary);
+        if (raw == null || raw.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> deduplicated = new ArrayList<>(Math.min(limit, raw.size()));
+        Set<String> seenLower = new HashSet<>();
+        for (int i = 0; i < raw.size() && deduplicated.size() < limit; i++) {
+            String candidate = raw.get(i);
+            if (candidate == null || candidate.isEmpty()) {
+                continue;
+            }
+            String lower = candidate.toLowerCase(Locale.ROOT);
+            if (seenLower.add(lower)) {
+                deduplicated.add(candidate);
+            }
+        }
+        return deduplicated.isEmpty()
+                ? Collections.emptyList()
+                : Collections.unmodifiableList(deduplicated);
+    }
+
+    /**
      * Devuelve la mejor palabra sugerida (1 resultado) si el campo permite sugerencias,
      * no hay selección activa y hay una palabra en curso; de lo contrario devuelve cadena vacía.
      */
@@ -40,15 +87,15 @@ public final class SuggestionDisplayPolicy {
             boolean hasSelection,
             String currentWord
     ) {
-        if (!suggestionsAllowed || hasSelection || predictor == null || currentWord == null || currentWord.isEmpty()) {
-            return "";
-        }
-        List<String> results = predictor.suggest(currentWord, 1, userDictionary);
-        if (results == null || results.isEmpty()) {
-            return "";
-        }
-        String best = results.get(0);
-        return best != null ? best : "";
+        List<String> results = resolveSuggestions(
+                predictor,
+                userDictionary,
+                suggestionsAllowed,
+                hasSelection,
+                currentWord,
+                1
+        );
+        return results.isEmpty() ? "" : results.get(0);
     }
 
     public static String resolveBestSuggestion(

@@ -82,7 +82,9 @@ public class CustomKeyboardApp extends InputMethodService {
     private final ArrayList<Integer> dataList = new ArrayList<>();
     private final ModifierStateManager modifierStateManager = new ModifierStateManager();
     private final ActiveLayerController activeLayerController = new ActiveLayerController();
+    private static final int SWIPE_TRACE_CANDIDATE_LIMIT = 6;
     private final SwipeAlternativeTracker swipeAlternativeTracker = new SwipeAlternativeTracker();
+    private final SuggestionCycleController suggestionCycleController = new SuggestionCycleController();
     private KeyboardConfigRepository configRepository;
     private SharedPreferences sharedPreferences;
     private SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
@@ -703,7 +705,49 @@ public class CustomKeyboardApp extends InputMethodService {
                 );
     }
 
+    private boolean isSuggestionPrimaryButton(String buttonValue) {
+        if (activeLayerController == null || buttonValue == null) {
+            return false;
+        }
+        KeyAction primary = activeLayerController.resolveAction(buttonValue, GestureType.CLICK);
+        return primary != null && primary.getType() == ActionType.SUGGESTION;
+    }
+
+    private static boolean isVerticalDirection(StatefulButtonView.Direction direction) {
+        return direction == StatefulButtonView.Direction.UP
+                || direction == StatefulButtonView.Direction.DOWN;
+    }
+
+    private void cycleSuggestion(int delta) {
+        if (!suggestionsAllowed || hasActiveSelection || delta == 0) {
+            return;
+        }
+        if (swipeAlternativeTracker.isActive()) {
+            String nextAlternative = swipeAlternativeTracker.stepAlternative(delta);
+            if (!nextAlternative.equals(currentSuggestion)) {
+                currentSuggestion = nextAlternative;
+                EstadoPrueba.sugerencia(this, currentSuggestion.length(), 0L);
+                FloatingButtonService.updateSuggestion(currentSuggestion);
+            }
+            return;
+        }
+        if (!suggestionCycleController.hasMultipleCandidates()) {
+            return;
+        }
+        String nextSuggestion = suggestionCycleController.step(delta);
+        if (!nextSuggestion.equals(currentSuggestion)) {
+            currentSuggestion = nextSuggestion;
+            EstadoPrueba.sugerencia(this, currentSuggestion.length(), 0L);
+            FloatingButtonService.updateSuggestion(currentSuggestion);
+        }
+    }
+
     private void handleKeySwipe(String buttonValue, StatefulButtonView.Direction direction) {
+        if (isSuggestionPrimaryButton(buttonValue) && isVerticalDirection(direction)) {
+            int delta = (direction == StatefulButtonView.Direction.UP) ? 1 : -1;
+            cycleSuggestion(delta);
+            return;
+        }
         if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(
                 swipeTypingModeEnabled,
                 isSwipeTypingModeButton(buttonValue)
@@ -746,7 +790,7 @@ public class CustomKeyboardApp extends InputMethodService {
             clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
-        List<String> candidates = decoder.decode(buttonIds, activeLayer, 2);
+        List<String> candidates = decoder.decode(buttonIds, activeLayer, SWIPE_TRACE_CANDIDATE_LIMIT);
         if (candidates == null || candidates.isEmpty()) {
             clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
@@ -756,7 +800,6 @@ public class CustomKeyboardApp extends InputMethodService {
             clearSwipeAlternativeAndRefresh();
             return SwipeTraceResult.NO_MATCH;
         }
-        String rawAlternative = candidates.size() >= 2 ? candidates.get(1) : "";
 
         CharSequence charBeforeCursor = ic.getTextBeforeCursor(1, 0);
         String previousWordForBigram = "";
@@ -781,10 +824,17 @@ public class CustomKeyboardApp extends InputMethodService {
             return SwipeTraceResult.NO_MATCH;
         }
         String committedWord = textToCommit.trim();
-        String casedAlternative = (rawAlternative != null && !rawAlternative.trim().isEmpty())
-                ? SwipeWordCommitFormatter.applyShiftCasing(rawAlternative.trim(), shiftState)
-                : "";
-        String shownAlternative = swipeAlternativeTracker.recordSwipe(committedWord, casedAlternative);
+        List<String> casedAlternatives = new ArrayList<>();
+        for (int i = 1; i < candidates.size(); i++) {
+            String rawAlt = candidates.get(i);
+            if (rawAlt != null && !rawAlt.trim().isEmpty()) {
+                casedAlternatives.add(
+                        SwipeWordCommitFormatter.applyShiftCasing(rawAlt.trim(), shiftState)
+                );
+            }
+        }
+        String shownAlternative = swipeAlternativeTracker.recordSwipeAlternatives(committedWord, casedAlternatives);
+        suggestionCycleController.clear();
 
         ic.beginBatchEdit();
         try {
@@ -857,6 +907,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionModifierAction(String buttonValue, StatefulButtonView.Direction direction) {
+        if (isSuggestionPrimaryButton(buttonValue) && isVerticalDirection(direction)) {
+            return false;
+        }
         if (!SwipeTypingPolicy.shouldAllowDirectionalModifierLock(
                 swipeTypingModeEnabled,
                 isSwipeTypingModeButton(buttonValue)
@@ -886,6 +939,9 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private boolean isDirectionRepeatable(String buttonValue, StatefulButtonView.Direction direction) {
+        if (isSuggestionPrimaryButton(buttonValue) && isVerticalDirection(direction)) {
+            return false;
+        }
         if (!SwipeTypingPolicy.shouldAllowDirectionalRepeat(
                 swipeTypingModeEnabled,
                 isSwipeTypingModeButton(buttonValue)
@@ -1039,6 +1095,7 @@ public class CustomKeyboardApp extends InputMethodService {
             recordLearnedBigram(freshContext.getPreviousWord(), committedWord);
         }
         consumeOneShotModifiers();
+        suggestionCycleController.clear();
         currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
         currentWord = "";
         currentSuggestion = "";
@@ -1084,6 +1141,7 @@ public class CustomKeyboardApp extends InputMethodService {
         EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
         recordLearnedWord(replacement.getReplacementWord());
         consumeOneShotModifiers();
+        suggestionCycleController.clear();
         currentWordContext = CurrentWordExtractor.WordContext.EMPTY;
         currentWord = "";
         currentSuggestion = "";
@@ -1323,9 +1381,9 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void updateCurrentSuggestion(boolean hasSelection, boolean forceSync) {
         long startNs = System.nanoTime();
-        String nextSuggestion;
+        List<String> candidates;
         if (!suggestionsAllowed || hasSelection || (currentWord.isEmpty() && !currentWordContext.endsWithSpace())) {
-            nextSuggestion = "";
+            candidates = Collections.emptyList();
         } else {
             WordPrefixPredictor predictor = resolveWordPrefixPredictor();
             UserWordDictionary userDictionary = (userWordLearningEnabled && userWordStore != null)
@@ -1334,15 +1392,17 @@ public class CustomKeyboardApp extends InputMethodService {
             UserBigramDictionary userBigramDictionary = (userWordLearningEnabled && userBigramStore != null)
                     ? userBigramStore.getDictionary()
                     : null;
-            nextSuggestion = NextWordPredictor.resolveBestSuggestion(
+            candidates = NextWordPredictor.resolveSuggestions(
                     predictor,
                     userDictionary,
                     userBigramDictionary,
                     suggestionsAllowed,
                     hasSelection,
-                    currentWordContext
+                    currentWordContext,
+                    NextWordPredictor.DEFAULT_SUGGESTION_LIMIT
             );
         }
+        String nextSuggestion = suggestionCycleController.setCandidates(candidates);
         long durationUs = Math.max(0L, (System.nanoTime() - startNs) / 1_000L);
         EstadoPrueba.sugerencia(this, nextSuggestion.length(), durationUs);
         if (forceSync || !nextSuggestion.equals(currentSuggestion)) {
@@ -1353,6 +1413,7 @@ public class CustomKeyboardApp extends InputMethodService {
 
     private void clearSuggestionState() {
         swipeAlternativeTracker.clear();
+        suggestionCycleController.clear();
         suggestionsAllowed = false;
         learningAllowed = false;
         currentWordContext = CurrentWordExtractor.WordContext.EMPTY;

@@ -2,6 +2,9 @@ package com.example.customkeyboardsystemlevel;
 
 import org.junit.Test;
 
+import java.util.Arrays;
+import java.util.Collections;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
@@ -156,5 +159,49 @@ public class SwipeAlternativeTrackerTest {
         assertEquals("", tracker.getCommittedWord());
         assertEquals("", tracker.getAlternativeWord());
         assertFalse(tracker.onSelectionChanged("hola ", 5, 5));
+    }
+
+    @Test
+    public void multipleAlternativesCanCycleAndReplaceWithSelectedCandidate() {
+        SwipeAlternativeTracker tracker = new SwipeAlternativeTracker();
+
+        String first = tracker.recordSwipeAlternatives(
+                "casa",
+                Arrays.asList("cada", "caso", "casa", "cara", "CADA")
+        );
+
+        assertEquals("cada", first);
+        assertEquals(3, tracker.getAlternativeCount());
+        assertEquals(Arrays.asList("cada", "caso", "cara"), tracker.getAlternativeWords());
+
+        // Deslizar arriba (+1) recorre las alternativas en ciclo
+        assertEquals("caso", tracker.stepAlternative(1));
+        assertEquals("cara", tracker.stepAlternative(1));
+        assertEquals("cada", tracker.stepAlternative(1));
+
+        // Deslizar abajo (-1) retrocede a la última alternativa ("cara")
+        assertEquals("cara", tracker.stepAlternative(-1));
+        assertEquals("cara", tracker.getAlternativeWord());
+
+        // Al tocar el botón, reemplaza usando la alternativa visible ("cara")
+        SwipeAlternativeTracker.ReplacementPlan plan = tracker.planReplacement("mi casa ", false);
+        assertNotNull(plan);
+        assertEquals(5, plan.getDeleteBeforeCount());
+        assertEquals("cara", plan.getReplacementWord());
+        assertEquals("cara ", plan.getTextToCommit());
+        assertFalse(tracker.isActive());
+    }
+
+    @Test
+    public void steppingWithZeroOrOneAlternativeIsSafe() {
+        SwipeAlternativeTracker tracker = new SwipeAlternativeTracker();
+
+        assertEquals("", tracker.stepAlternative(1));
+        assertEquals("", tracker.stepAlternative(-1));
+
+        tracker.recordSwipeAlternatives("hola", Collections.singletonList("bola"));
+        assertEquals("bola", tracker.stepAlternative(1));
+        assertEquals("bola", tracker.stepAlternative(-1));
+        assertEquals(0, tracker.getCurrentAlternativeIndex());
     }
 }

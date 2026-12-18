@@ -1,11 +1,20 @@
 package com.example.customkeyboardsystemlevel;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
 /**
- * Controlador en memoria para la palabra alternativa del último trazo (SUG-92).
+ * Controlador en memoria para las palabras alternativas del último trazo (SUG-92, SUG-106).
  *
  * <p>Guarda únicamente en memoria (nunca en disco ni en logs) la palabra que escribió el último
- * trazo y su segunda opción más probable (ambas ya con las mayúsculas aplicadas por {@code Shift}).
- * Se limpia ante cualquier otra tecla, movimiento de cursor, selección de texto o cambio de campo.
+ * trazo y su lista ordenada de alternativas más probables (ya con las mayúsculas aplicadas por
+ * {@code Shift}). Permite recorrerlas con {@link #stepAlternative(int)} y reemplazar la palabra
+ * escrita usando la alternativa actualmente seleccionada. Se limpia ante cualquier otra tecla,
+ * movimiento de cursor, selección de texto o cambio de campo.
  *
  * <p>Lógica pura sin dependencias de Android para poder probarla con JUnit.
  */
@@ -39,7 +48,8 @@ public final class SwipeAlternativeTracker {
     }
 
     private String committedWord = "";
-    private String alternativeWord = "";
+    private final List<String> alternativeWords = new ArrayList<>();
+    private int currentAlternativeIndex = 0;
     private int expectedCursorPos = -1;
 
     /**
@@ -48,25 +58,69 @@ public final class SwipeAlternativeTracker {
      * mostrarla en el botón «Sugerencia». En caso contrario limpia el estado y devuelve {@code ""}.
      */
     public String recordSwipe(String committedWord, String alternativeWord) {
-        clear();
-        String cleanCommitted = sanitize(committedWord);
-        String cleanAlternative = sanitize(alternativeWord);
-        if (cleanCommitted.isEmpty()
-                || cleanAlternative.isEmpty()
-                || cleanCommitted.equals(cleanAlternative)) {
+        if (alternativeWord == null) {
+            clear();
             return "";
         }
-        this.committedWord = cleanCommitted;
-        this.alternativeWord = cleanAlternative;
-        this.expectedCursorPos = -1;
-        return this.alternativeWord;
+        return recordSwipeAlternatives(committedWord, Collections.singletonList(alternativeWord));
     }
 
     /**
-     * Indica si hay una alternativa de trazo activa lista para mostrarse o aplicarse.
+     * Registra la palabra escrita por el último trazo y su lista ordenada de alternativas
+     * (descartando vacías, repetidas o iguales a {@code committedWord}). Reinicia siempre el
+     * índice visible a {@code 0} y devuelve la primera alternativa o {@code ""} si no hay ninguna.
+     */
+    public String recordSwipeAlternatives(String committedWord, List<String> alternatives) {
+        clear();
+        String cleanCommitted = sanitize(committedWord);
+        if (cleanCommitted.isEmpty() || alternatives == null || alternatives.isEmpty()) {
+            return "";
+        }
+        String committedLower = cleanCommitted.toLowerCase(Locale.ROOT);
+        Set<String> seenLower = new HashSet<>();
+        for (int i = 0; i < alternatives.size(); i++) {
+            String cleanAlt = sanitize(alternatives.get(i));
+            if (cleanAlt.isEmpty() || cleanCommitted.equals(cleanAlt)) {
+                continue;
+            }
+            String altLower = cleanAlt.toLowerCase(Locale.ROOT);
+            if (committedLower.equals(altLower)) {
+                continue;
+            }
+            if (seenLower.add(altLower)) {
+                alternativeWords.add(cleanAlt);
+            }
+        }
+        if (alternativeWords.isEmpty()) {
+            return "";
+        }
+        this.committedWord = cleanCommitted;
+        this.currentAlternativeIndex = 0;
+        this.expectedCursorPos = -1;
+        return getAlternativeWord();
+    }
+
+    /**
+     * Avanza ({@code delta > 0}) o retrocede ({@code delta < 0}) de forma circular por las
+     * alternativas del último trazo. Si hay 0 o 1 alternativa, no cambia nada.
+     */
+    public String stepAlternative(int delta) {
+        if (!isActive()) {
+            return "";
+        }
+        int size = alternativeWords.size();
+        if (size <= 1 || delta == 0) {
+            return getAlternativeWord();
+        }
+        currentAlternativeIndex = ((currentAlternativeIndex + delta) % size + size) % size;
+        return getAlternativeWord();
+    }
+
+    /**
+     * Indica si hay al menos una alternativa de trazo activa lista para mostrarse o aplicarse.
      */
     public boolean isActive() {
-        return !committedWord.isEmpty() && !alternativeWord.isEmpty();
+        return !committedWord.isEmpty() && !alternativeWords.isEmpty();
     }
 
     public String getCommittedWord() {
@@ -74,7 +128,21 @@ public final class SwipeAlternativeTracker {
     }
 
     public String getAlternativeWord() {
-        return alternativeWord;
+        return alternativeWords.isEmpty() ? "" : alternativeWords.get(currentAlternativeIndex);
+    }
+
+    public int getAlternativeCount() {
+        return alternativeWords.size();
+    }
+
+    public int getCurrentAlternativeIndex() {
+        return currentAlternativeIndex;
+    }
+
+    public List<String> getAlternativeWords() {
+        return alternativeWords.isEmpty()
+                ? Collections.emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(alternativeWords));
     }
 
     /**
@@ -132,17 +200,18 @@ public final class SwipeAlternativeTracker {
             return null;
         }
         int deleteCount = committedWord.length() + 1;
-        String replacement = alternativeWord;
+        String replacement = getAlternativeWord();
         clear();
         return new ReplacementPlan(deleteCount, replacement, replacement + " ");
     }
 
     /**
-     * Olvida la alternativa en memoria.
+     * Olvida las alternativas en memoria.
      */
     public void clear() {
         committedWord = "";
-        alternativeWord = "";
+        alternativeWords.clear();
+        currentAlternativeIndex = 0;
         expectedCursorPos = -1;
     }
 

@@ -576,8 +576,7 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         floatingButtonsVisible = false;
         clearAllModifiers();
-        String baseLayerId = activeLayerController.resetToBase();
-        FloatingButtonService.updateActiveLayer(baseLayerId);
+        activeLayerController.resetToBase();
         if (floatingServiceRequested) {
             Intent intent = new Intent(this, FloatingButtonService.class);
             intent.setAction(FloatingButtonService.ACTION_HIDE);
@@ -679,6 +678,14 @@ public class CustomKeyboardApp extends InputMethodService {
     }
 
     private void handleKeyClick(String buttonValue) {
+        if (LayerConfig.TRACKPAD_SWITCH_BUTTON_ID.equals(buttonValue)
+                && activeLayerController.isActiveLayerTrackpad()) {
+            if (activeLayerController.switchFromTrackpadToTarget()) {
+                FloatingButtonService.updateActiveLayer(activeLayerController.getActiveLayerId());
+                syncModifierVisuals();
+            }
+            return;
+        }
         KeyAction action = activeLayerController.resolveAction(buttonValue, GestureType.CLICK);
         executeAction(action);
     }
@@ -923,6 +930,9 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         if (type == ActionType.LAYER_SWITCH) {
             if (activeLayerController.switchToLayer(safeAction.getValue())) {
+                if (activeLayerController.isActiveLayerTrackpad()) {
+                    resetSwipeTypingMode();
+                }
                 FloatingButtonService.updateActiveLayer(activeLayerController.getActiveLayerId());
                 syncModifierVisuals();
             }

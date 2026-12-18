@@ -951,6 +951,9 @@ public class MainActivity extends AppCompatActivity {
         selectedLayerId = layerId;
         adapter.setSelectedLayerId(selectedLayerId);
         refreshLayersUi();
+        if (isFloatingButtonServiceActive) {
+            sendLayoutUpdateBroadcast();
+        }
     }
 
     private void openCreateLayerDialog() {
@@ -967,6 +970,9 @@ public class MainActivity extends AppCompatActivity {
             selectedLayerId = created.getId();
             adapter.setSelectedLayerId(selectedLayerId);
             refreshLayersUi();
+            if (isFloatingButtonServiceActive) {
+                sendLayoutUpdateBroadcast();
+            }
             binding.layersScrollView.post(() -> binding.layersScrollView.fullScroll(View.FOCUS_RIGHT));
             Toast.makeText(
                     this,
@@ -1036,6 +1042,9 @@ public class MainActivity extends AppCompatActivity {
             if (configRepository.deleteLayer(selectedOrientation, selectedLayoutId, layerIdToDelete)) {
                 selectedLayerId = null;
                 refreshLayersUi();
+                if (isFloatingButtonServiceActive) {
+                    sendLayoutUpdateBroadcast();
+                }
                 Toast.makeText(
                         this,
                         getString(R.string.layer_toast_deleted, layerNameToDelete),

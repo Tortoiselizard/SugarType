@@ -7,11 +7,15 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
+import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.provider.Settings;
+import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
@@ -25,14 +29,20 @@ import android.widget.TextView;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
+import com.example.customkeyboardsystemlevel.config.GestureType;
+import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.ModifierKey;
 import com.example.customkeyboardsystemlevel.config.Orientation;
+import com.example.customkeyboardsystemlevel.config.TrackpadPanelConfig;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
@@ -134,17 +144,52 @@ public class FloatingButtonService extends Service {
     private WindowManager.LayoutParams swipeTrailOverlayParams = null;
     private boolean swipeTrailOverlayAttached = false;
 
-    // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla)
+    // Vistas y estado de la capa Trackpad (SUG-100)
+    private final TrackpadPointerController pointerController = new TrackpadPointerController();
+    private TrackpadPanelView trackpadPanelView = null;
+    private WindowManager.LayoutParams trackpadPanelParams = null;
+    private boolean trackpadPanelAttached = false;
+    private StatefulButtonView trackpadSwitchButtonView = null;
+    private WindowManager.LayoutParams trackpadSwitchButtonParams = null;
+    private boolean trackpadSwitchButtonAttached = false;
+    private MousePointerOverlayView mousePointerView = null;
+    private WindowManager.LayoutParams mousePointerParams = null;
+    private boolean mousePointerAttached = false;
+    private boolean trackpadViewsVisible = false;
+    private Orientation trackpadMountedOrientation = null;
+    private String trackpadMountedLayoutId = null;
+    private String trackpadMountedLayerId = null;
+
+    // Barra flotante de tamaño (solo visible en modo EDITING al seleccionar una tecla o elemento Trackpad)
+    private enum EditSelectionTarget {
+        NONE,
+        NORMAL_BUTTON,
+        TRACKPAD_PANEL,
+        TRACKPAD_SWITCH_BUTTON
+    }
+
+    private enum TrackpadResizeAxis {
+        WIDTH,
+        HEIGHT
+    }
+
     private static final int SIZE_STEP_DP = 4;
     private View editSizeBarView = null;
     private WindowManager.LayoutParams editSizeBarParams = null;
     private TextView selectedButtonLabel = null;
     private TextView sizeBadgeView = null;
     private SeekBar sizeSeekBar = null;
+    private View editSizeAxisTabs = null;
+    private TextView tabAxisWidth = null;
+    private TextView tabAxisHeight = null;
+    private TextView editSizeHintView = null;
     private String selectedButtonId = null;
+    private EditSelectionTarget editSelectionTarget = EditSelectionTarget.NONE;
+    private TrackpadResizeAxis trackpadResizeAxis = TrackpadResizeAxis.WIDTH;
     private int editSizeBarGeneration = -1;
     private Orientation editSizeBarOrientation = null;
     private String editSizeBarLayoutId = null;
+    private String editSizeBarLayerId = null;
     private boolean updatingSizeControls = false;
 
     // Posición inicial por defecto si no se encuentra ninguna guardada.
@@ -227,6 +272,9 @@ public class FloatingButtonService extends Service {
                 currentButtonState
         );
         if (action == OrientationLayoutResolver.Action.NO_OP) {
+            if (trackpadViewsVisible) {
+                reclampTrackpadViewsToScreen();
+            }
             return;
         }
         if (action == OrientationLayoutResolver.Action.DISCARD_HIDDEN_CACHE) {
@@ -236,6 +284,9 @@ public class FloatingButtonService extends Service {
         if (action == OrientationLayoutResolver.Action.PRESERVE_EDITING_LAYOUT) {
             mountGeneration++;
             hideEditSizeBar();
+            if (trackpadViewsVisible) {
+                reclampTrackpadViewsToScreen();
+            }
             return;
         }
         if (action == OrientationLayoutResolver.Action.RELOAD_WORKING_LAYOUT) {
@@ -496,6 +547,36 @@ public class FloatingButtonService extends Service {
         return KeyboardConfigRepository.resolveActiveLayout(config, targetOrientation);
     }
 
+    private LayerConfig resolveActiveLayerConfig(KeyboardLayoutConfig activeLayout) {
+        if (activeLayout == null) {
+            return null;
+        }
+        return LayerManager.resolveLayer(activeLayout, activeLayerId);
+    }
+
+    private boolean isTrackpadLayer(KeyboardLayoutConfig activeLayout) {
+        LayerConfig layer = resolveActiveLayerConfig(activeLayout);
+        return layer != null && layer.isTrackpad();
+    }
+
+    private void setNormalButtonsVisibility(boolean visible) {
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view == null) {
+                continue;
+            }
+            entry.view.resetAnimationState();
+            entry.params.flags = flagsForState(currentButtonState, visible);
+            entry.view.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (entry.view.getParent() != null && windowManager != null) {
+                try {
+                    windowManager.updateViewLayout(entry.view, entry.params);
+                } catch (IllegalArgumentException e) {
+                    // La vista ya fue desadjuntada.
+                }
+            }
+        }
+    }
+
     private void applyActiveLayer(String layerId) {
         cancelKeyRepeat();
         cancelSwipeModifierHold();
@@ -503,16 +584,32 @@ public class FloatingButtonService extends Service {
         cancelActiveSwipeTrace();
         this.activeLayerId = layerId;
         this.mountedLayerId = layerId;
-        if (floatingButtons.isEmpty() || configRepository == null) {
+        if (configRepository == null) {
             return;
         }
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
+        LayerConfig targetLayer = resolveActiveLayerConfig(activeLayout);
+        if (targetLayer != null && targetLayer.isTrackpad()) {
+            hideEditSizeBar();
+            setNormalButtonsVisibility(false);
+            if (buttonsVisible) {
+                showTrackpadViews(activeLayout, targetLayer);
+            }
+            return;
+        }
+        hideTrackpadViews();
+        if (floatingButtons.isEmpty()) {
+            return;
+        }
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(entry.view);
             applySwipeTypingModeToView(entry.view);
             applySuggestionToView(entry.view);
+        }
+        if (buttonsVisible) {
+            setNormalButtonsVisibility(true);
         }
     }
 
@@ -808,6 +905,14 @@ public class FloatingButtonService extends Service {
             visibilityTransitionGeneration++;
             final int enterGeneration = visibilityTransitionGeneration;
             mountedLayerId = activeLayerId;
+            LayerConfig targetLayer = resolveActiveLayerConfig(activeLayout);
+            if (targetLayer != null && targetLayer.isTrackpad()) {
+                setNormalButtonsVisibility(false);
+                buttonsVisible = true;
+                showTrackpadViews(activeLayout, targetLayer);
+                return;
+            }
+            hideTrackpadViews();
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
                 entry.view.setState(currentButtonState);
@@ -843,6 +948,7 @@ public class FloatingButtonService extends Service {
 
     private void hideButtons() {
         boolean wasVisible = buttonsVisible;
+        boolean wasTrackpadVisible = trackpadViewsVisible;
         buttonsVisible = false;
         visibilityTransitionGeneration++;
         final int exitGeneration = visibilityTransitionGeneration;
@@ -854,6 +960,7 @@ public class FloatingButtonService extends Service {
         cancelActiveSwipeTrace();
         cancelPendingMount();
         hideEditSizeBar();
+        hideTrackpadViews();
         currentModifierStates.clear();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
@@ -877,7 +984,7 @@ public class FloatingButtonService extends Service {
             if (entry.view.getParent() != null) {
                 windowManager.updateViewLayout(entry.view, entry.params);
             }
-            if (animateExit) {
+            if (animateExit && !wasTrackpadVisible) {
                 final StatefulButtonView buttonView = entry.view;
                 buttonView.animateExit(() -> {
                     if (!ButtonAnimationPolicy.shouldFinalizeExit(
@@ -934,6 +1041,7 @@ public class FloatingButtonService extends Service {
         latestSwipeTypingModeActive = false;
         cancelPendingMount();
         hideEditSizeBar();
+        hideTrackpadViews();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setModifierPressed(false);
@@ -964,12 +1072,15 @@ public class FloatingButtonService extends Service {
         // PASO 1: Remover todas las vistas flotantes actuales de inmediato.
         removeAllFloatingViews();
 
-        if (items == null || items.isEmpty()) {
+        KeyboardConfig preConfig = configRepository != null ? configRepository.load() : null;
+        KeyboardLayoutConfig preLayout = resolveCurrentLayout(preConfig);
+        boolean trackpadTarget = isTrackpadLayer(preLayout);
+        if ((items == null || items.isEmpty()) && !trackpadTarget) {
             buttonsVisible = false;
             return;
         }
 
-        final ArrayList<Integer> itemsToMount = new ArrayList<>(items);
+        final ArrayList<Integer> itemsToMount = items != null ? new ArrayList<>(items) : new ArrayList<>();
         final boolean shouldAnimateEnter = animateEnter;
         if (OrientationLayoutResolver.shouldDeferMountAfterRemoval(hadVisibleViews)) {
             KeyboardConfig config = configRepository.load();
@@ -1009,6 +1120,8 @@ public class FloatingButtonService extends Service {
         final String viewLayoutId = mountedLayoutId;
 
         StatefulButtonView.State initialState = this.currentButtonState;
+        LayerConfig targetLayer = resolveActiveLayerConfig(activeLayout);
+        boolean trackpadActive = targetLayer != null && targetLayer.isTrackpad();
         final int enterGeneration = visibilityTransitionGeneration;
         int verticalOffset = 0; // Para espaciar los botones verticalmente
         final int OFFSET_INCREMENT = 150; // Espaciado vertical entre botones
@@ -1048,7 +1161,7 @@ public class FloatingButtonService extends Service {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 layout_parms,
-                flagsForState(initialState, true),
+                flagsForState(initialState, !trackpadActive),
                 PixelFormat.TRANSLUCENT
             );
 
@@ -1077,7 +1190,10 @@ public class FloatingButtonService extends Service {
             // MODIFICACIÓN: Se añade el itemNumber para guardar la posición.
             setupDragListener(statefulButton, individualParams, itemNumber, viewOrientation, viewLayoutId);
 
-            if (animateEnter) {
+            if (trackpadActive) {
+                statefulButton.resetAnimationState();
+                statefulButton.setVisibility(View.GONE);
+            } else if (animateEnter) {
                 statefulButton.prepareForEnterAnimation();
             } else {
                 statefulButton.resetAnimationState();
@@ -1090,7 +1206,7 @@ public class FloatingButtonService extends Service {
             // PASO 6: Rastrear la vista y sus parámetros para poder reutilizarla u ocultarla más tarde.
             floatingButtons.add(new FloatingButtonEntry(statefulButton, individualParams, viewOrientation, viewLayoutId));
 
-            if (animateEnter) {
+            if (!trackpadActive && animateEnter) {
                 statefulButton.scheduleEnterAnimation(() -> ButtonAnimationPolicy.shouldStartEnter(
                         enterGeneration,
                         visibilityTransitionGeneration,
@@ -1100,7 +1216,13 @@ public class FloatingButtonService extends Service {
         }
 
         currentItems = new ArrayList<>(items);
-        buttonsVisible = !floatingButtons.isEmpty();
+        if (trackpadActive) {
+            buttonsVisible = true;
+            showTrackpadViews(activeLayout, targetLayer);
+        } else {
+            hideTrackpadViews();
+            buttonsVisible = !floatingButtons.isEmpty();
+        }
     }
     
     /**
@@ -1818,23 +1940,73 @@ public class FloatingButtonService extends Service {
         if (target == null) {
             return;
         }
+        editSelectionTarget = EditSelectionTarget.NORMAL_BUTTON;
         selectedButtonId = buttonId;
+        if (trackpadPanelView != null) {
+            trackpadPanelView.setSelectedForEditing(false);
+        }
+        if (trackpadSwitchButtonView != null) {
+            trackpadSwitchButtonView.setSelectedForEditing(false);
+        }
         for (FloatingButtonEntry entry : floatingButtons) {
             entry.view.setSelectedForEditing(buttonId.equals(entry.view.getButtonValue()));
         }
-        showOrUpdateEditSizeBar(target);
+        showOrUpdateEditSizeBarForNormalButton(target);
     }
 
-    private void positionEditSizeBarForTarget(FloatingButtonEntry target) {
-        if (editSizeBarParams == null || target == null) {
+    private void selectTrackpadPanelForEditing() {
+        if (currentButtonState != StatefulButtonView.State.EDITING
+                || !buttonsVisible
+                || !trackpadPanelAttached
+                || trackpadPanelView == null
+                || trackpadPanelParams == null) {
+            return;
+        }
+        editSelectionTarget = EditSelectionTarget.TRACKPAD_PANEL;
+        selectedButtonId = null;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view != null) {
+                entry.view.setSelectedForEditing(false);
+            }
+        }
+        trackpadPanelView.setSelectedForEditing(true);
+        if (trackpadSwitchButtonView != null) {
+            trackpadSwitchButtonView.setSelectedForEditing(false);
+        }
+        showOrUpdateEditSizeBarForTrackpad();
+    }
+
+    private void selectTrackpadSwitchButtonForEditing() {
+        if (currentButtonState != StatefulButtonView.State.EDITING
+                || !buttonsVisible
+                || !trackpadSwitchButtonAttached
+                || trackpadSwitchButtonView == null
+                || trackpadSwitchButtonParams == null) {
+            return;
+        }
+        editSelectionTarget = EditSelectionTarget.TRACKPAD_SWITCH_BUTTON;
+        selectedButtonId = null;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            if (entry.view != null) {
+                entry.view.setSelectedForEditing(false);
+            }
+        }
+        if (trackpadPanelView != null) {
+            trackpadPanelView.setSelectedForEditing(false);
+        }
+        trackpadSwitchButtonView.setSelectedForEditing(true);
+        showOrUpdateEditSizeBarForTrackpad();
+    }
+
+    private void positionEditSizeBarForBounds(int targetY, int targetHeightPx) {
+        if (editSizeBarParams == null) {
             return;
         }
         float density = getResources().getDisplayMetrics().density;
         int screenHeight = getResources().getDisplayMetrics().heightPixels;
-        int buttonHalfPx = Math.round(target.view.getSizeDp() * density / 2f);
-        int buttonCenterY = target.params.y + buttonHalfPx;
+        int targetCenterY = targetY + (Math.max(0, targetHeightPx) / 2);
 
-        boolean placeAtBottom = buttonCenterY < (screenHeight / 2);
+        boolean placeAtBottom = targetCenterY < (screenHeight / 2);
         int desiredGravity = (placeAtBottom ? Gravity.BOTTOM : Gravity.TOP) | Gravity.START;
         // Margen inferior suficiente para no tapar los botones de acción (Edit ON/OFF) ni el campo de prueba.
         int desiredY = placeAtBottom ? Math.round(164f * density) : 0;
@@ -1848,96 +2020,369 @@ public class FloatingButtonService extends Service {
         }
     }
 
-    private void showOrUpdateEditSizeBar(FloatingButtonEntry target) {
+    private void positionEditSizeBarForTarget(FloatingButtonEntry target) {
+        if (editSizeBarParams == null || target == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        int buttonPx = Math.round(target.view.getSizeDp() * density);
+        positionEditSizeBarForBounds(target.params.y, buttonPx);
+    }
+
+    private void positionEditSizeBarForCurrentSelection() {
+        if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL
+                && trackpadPanelView != null
+                && trackpadPanelParams != null) {
+            positionEditSizeBarForBounds(trackpadPanelParams.y, trackpadPanelView.getPanelHeightPx());
+        } else if (editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON
+                && trackpadSwitchButtonView != null
+                && trackpadSwitchButtonParams != null) {
+            float density = getResources().getDisplayMetrics().density;
+            int btnPx = Math.round(trackpadSwitchButtonView.getSizeDp() * density);
+            positionEditSizeBarForBounds(trackpadSwitchButtonParams.y, btnPx);
+        } else if (editSelectionTarget == EditSelectionTarget.NORMAL_BUTTON && selectedButtonId != null) {
+            positionEditSizeBarForTarget(findFloatingButtonEntry(selectedButtonId));
+        }
+    }
+
+    private void ensureEditSizeBarCreated() {
+        if (editSizeBarView != null) {
+            return;
+        }
+        editSizeBarView = LayoutInflater.from(this).inflate(
+                R.layout.edit_size_bar,
+                new FrameLayout(this),
+                false
+        );
+        selectedButtonLabel = editSizeBarView.findViewById(R.id.textSelectedButton);
+        sizeBadgeView = editSizeBarView.findViewById(R.id.textSizeBadge);
+        sizeSeekBar = editSizeBarView.findViewById(R.id.seekBarButtonSize);
+        editSizeAxisTabs = editSizeBarView.findViewById(R.id.editSizeAxisTabs);
+        tabAxisWidth = editSizeBarView.findViewById(R.id.tabAxisWidth);
+        tabAxisHeight = editSizeBarView.findViewById(R.id.tabAxisHeight);
+        editSizeHintView = editSizeBarView.findViewById(R.id.textResizeHint);
+        View minusButton = editSizeBarView.findViewById(R.id.buttonSizeMinus);
+        View plusButton = editSizeBarView.findViewById(R.id.buttonSizePlus);
+        View closeButton = editSizeBarView.findViewById(R.id.buttonCloseSizeBar);
+
+        if (tabAxisWidth != null) {
+            tabAxisWidth.setOnClickListener(v -> {
+                if (trackpadResizeAxis != TrackpadResizeAxis.WIDTH) {
+                    trackpadResizeAxis = TrackpadResizeAxis.WIDTH;
+                    syncEditSizeBarControls();
+                }
+            });
+        }
+        if (tabAxisHeight != null) {
+            tabAxisHeight.setOnClickListener(v -> {
+                if (trackpadResizeAxis != TrackpadResizeAxis.HEIGHT) {
+                    trackpadResizeAxis = TrackpadResizeAxis.HEIGHT;
+                    syncEditSizeBarControls();
+                }
+            });
+        }
+
+        sizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (updatingSizeControls || !fromUser || editSelectionTarget == EditSelectionTarget.NONE) {
+                    return;
+                }
+                applySizeFromSeekBarProgress(progress, false);
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+                // Sin acción al empezar a deslizar.
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+                if (editSelectionTarget == EditSelectionTarget.NONE) {
+                    return;
+                }
+                applySizeFromSeekBarProgress(seekBar.getProgress(), true);
+            }
+        });
+
+        minusButton.setOnClickListener(v -> adjustSelectedSize(-SIZE_STEP_DP));
+        plusButton.setOnClickListener(v -> adjustSelectedSize(SIZE_STEP_DP));
+        closeButton.setOnClickListener(v -> hideEditSizeBar());
+
+        int layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+        editSizeBarParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                layoutType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT
+        );
+        editSizeBarParams.x = 0;
+        positionEditSizeBarForCurrentSelection();
+        windowManager.addView(editSizeBarView, editSizeBarParams);
+    }
+
+    private void showOrUpdateEditSizeBarForNormalButton(FloatingButtonEntry target) {
         if (currentButtonState != StatefulButtonView.State.EDITING || !buttonsVisible || target == null) {
             return;
         }
-        String buttonId = target.view.getButtonValue();
-        int sizeDp = target.view.getSizeDp();
         editSizeBarGeneration = mountGeneration;
         editSizeBarOrientation = target.orientation;
         editSizeBarLayoutId = target.layoutId;
-        if (editSizeBarView == null) {
-            editSizeBarView = LayoutInflater.from(this).inflate(
-                    R.layout.edit_size_bar,
-                    new FrameLayout(this),
-                    false
-            );
-            selectedButtonLabel = editSizeBarView.findViewById(R.id.textSelectedButton);
-            sizeBadgeView = editSizeBarView.findViewById(R.id.textSizeBadge);
-            sizeSeekBar = editSizeBarView.findViewById(R.id.seekBarButtonSize);
-            View minusButton = editSizeBarView.findViewById(R.id.buttonSizeMinus);
-            View plusButton = editSizeBarView.findViewById(R.id.buttonSizePlus);
-            View closeButton = editSizeBarView.findViewById(R.id.buttonCloseSizeBar);
+        editSizeBarLayerId = activeLayerId;
+        ensureEditSizeBarCreated();
+        positionEditSizeBarForTarget(target);
+        syncEditSizeBarControls();
+    }
 
-            sizeSeekBar.setMax(ButtonConfig.MAX_SIZE_DP - ButtonConfig.MIN_SIZE_DP);
-            sizeSeekBar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                @Override
-                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                    if (updatingSizeControls || !fromUser || selectedButtonId == null) {
-                        return;
-                    }
-                    int newSizeDp = ButtonConfig.clampSizeDp(ButtonConfig.MIN_SIZE_DP + progress);
-                    applySelectedButtonSize(newSizeDp, false);
-                }
-
-                @Override
-                public void onStartTrackingTouch(SeekBar seekBar) {
-                    // Sin acción al empezar a deslizar.
-                }
-
-                @Override
-                public void onStopTrackingTouch(SeekBar seekBar) {
-                    if (selectedButtonId == null) {
-                        return;
-                    }
-                    int finalSizeDp = ButtonConfig.clampSizeDp(
-                            ButtonConfig.MIN_SIZE_DP + seekBar.getProgress()
-                    );
-                    applySelectedButtonSize(finalSizeDp, true);
-                }
-            });
-
-            minusButton.setOnClickListener(v -> adjustSelectedButtonSize(-SIZE_STEP_DP));
-            plusButton.setOnClickListener(v -> adjustSelectedButtonSize(SIZE_STEP_DP));
-            closeButton.setOnClickListener(v -> hideEditSizeBar());
-
-            int layoutType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                    : WindowManager.LayoutParams.TYPE_PHONE;
-            editSizeBarParams = new WindowManager.LayoutParams(
-                    WindowManager.LayoutParams.MATCH_PARENT,
-                    WindowManager.LayoutParams.WRAP_CONTENT,
-                    layoutType,
-                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-                    PixelFormat.TRANSLUCENT
-            );
-            editSizeBarParams.x = 0;
-            positionEditSizeBarForTarget(target);
-            windowManager.addView(editSizeBarView, editSizeBarParams);
-        } else {
-            positionEditSizeBarForTarget(target);
+    private void showOrUpdateEditSizeBarForTrackpad() {
+        if (currentButtonState != StatefulButtonView.State.EDITING || !buttonsVisible) {
+            return;
         }
+        editSizeBarGeneration = mountGeneration;
+        editSizeBarOrientation = trackpadMountedOrientation;
+        editSizeBarLayoutId = trackpadMountedLayoutId;
+        editSizeBarLayerId = trackpadMountedLayerId;
+        ensureEditSizeBarCreated();
+        positionEditSizeBarForCurrentSelection();
+        syncEditSizeBarControls();
+    }
 
-        int clampedSizeDp = ButtonConfig.clampSizeDp(sizeDp);
+    private void styleAxisTab(TextView tab, boolean active) {
+        if (tab == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(8f * density);
+        if (active) {
+            bg.setColor(0xFF6750A4);
+            bg.setStroke(Math.max(1, Math.round(density)), 0xFF6750A4);
+            tab.setTextColor(0xFFFFFFFF);
+        } else {
+            bg.setColor(0xFFF7F7F9);
+            bg.setStroke(Math.max(1, Math.round(density)), 0xFFD5DBE3);
+            tab.setTextColor(0xFF1C1B1F);
+        }
+        tab.setBackground(bg);
+    }
+
+    private int resolveTrackpadMaxWidthDp() {
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        int screenWidthDp = Math.round(getResources().getDisplayMetrics().widthPixels / density);
+        int screenBound = Math.max(TrackpadPanelConfig.MIN_WIDTH_DP, screenWidthDp - 16);
+        return Math.min(TrackpadPanelConfig.MAX_WIDTH_DP, screenBound);
+    }
+
+    private int resolveTrackpadMaxHeightDp() {
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        int screenHeightDp = Math.round(getResources().getDisplayMetrics().heightPixels / density);
+        int screenBound = Math.max(TrackpadPanelConfig.MIN_HEIGHT_DP, screenHeightDp - 48);
+        return Math.min(TrackpadPanelConfig.MAX_HEIGHT_DP, screenBound);
+    }
+
+    private void syncEditSizeBarControls() {
+        if (editSizeBarView == null || sizeSeekBar == null || selectedButtonLabel == null || sizeBadgeView == null) {
+            return;
+        }
         updatingSizeControls = true;
-        selectedButtonLabel.setText(getString(R.string.edit_size_selected_button, buttonId));
-        sizeBadgeView.setText(getString(R.string.edit_size_dp_value, clampedSizeDp));
-        sizeSeekBar.setProgress(clampedSizeDp - ButtonConfig.MIN_SIZE_DP);
+        if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL && trackpadPanelView != null) {
+            if (editSizeAxisTabs != null) {
+                editSizeAxisTabs.setVisibility(View.VISIBLE);
+            }
+            styleAxisTab(tabAxisWidth, trackpadResizeAxis == TrackpadResizeAxis.WIDTH);
+            styleAxisTab(tabAxisHeight, trackpadResizeAxis == TrackpadResizeAxis.HEIGHT);
+            int widthDp = trackpadPanelView.getPanelWidthDp();
+            int heightDp = trackpadPanelView.getPanelHeightDp();
+            selectedButtonLabel.setText(R.string.trackpad_panel_edit_title);
+            sizeBadgeView.setText(getString(R.string.trackpad_panel_size_format, widthDp, heightDp));
+            if (editSizeHintView != null) {
+                editSizeHintView.setText(R.string.edit_size_trackpad_hint);
+            }
+            if (trackpadResizeAxis == TrackpadResizeAxis.WIDTH) {
+                int maxW = resolveTrackpadMaxWidthDp();
+                sizeSeekBar.setMax(Math.max(1, maxW - TrackpadPanelConfig.MIN_WIDTH_DP));
+                sizeSeekBar.setProgress(Math.max(0, Math.min(sizeSeekBar.getMax(), widthDp - TrackpadPanelConfig.MIN_WIDTH_DP)));
+            } else {
+                int maxH = resolveTrackpadMaxHeightDp();
+                sizeSeekBar.setMax(Math.max(1, maxH - TrackpadPanelConfig.MIN_HEIGHT_DP));
+                sizeSeekBar.setProgress(Math.max(0, Math.min(sizeSeekBar.getMax(), heightDp - TrackpadPanelConfig.MIN_HEIGHT_DP)));
+            }
+        } else if (editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON && trackpadSwitchButtonView != null) {
+            if (editSizeAxisTabs != null) {
+                editSizeAxisTabs.setVisibility(View.GONE);
+            }
+            int clampedSizeDp = ButtonConfig.clampSizeDp(trackpadSwitchButtonView.getSizeDp());
+            selectedButtonLabel.setText(R.string.trackpad_switch_button_edit_title);
+            sizeBadgeView.setText(getString(R.string.edit_size_dp_value, clampedSizeDp));
+            if (editSizeHintView != null) {
+                editSizeHintView.setText(R.string.edit_size_trackpad_hint);
+            }
+            sizeSeekBar.setMax(ButtonConfig.MAX_SIZE_DP - ButtonConfig.MIN_SIZE_DP);
+            sizeSeekBar.setProgress(clampedSizeDp - ButtonConfig.MIN_SIZE_DP);
+        } else if (editSelectionTarget == EditSelectionTarget.NORMAL_BUTTON && selectedButtonId != null) {
+            FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
+            if (target != null) {
+                if (editSizeAxisTabs != null) {
+                    editSizeAxisTabs.setVisibility(View.GONE);
+                }
+                int clampedSizeDp = ButtonConfig.clampSizeDp(target.view.getSizeDp());
+                selectedButtonLabel.setText(getString(R.string.edit_size_selected_button, selectedButtonId));
+                sizeBadgeView.setText(getString(R.string.edit_size_dp_value, clampedSizeDp));
+                if (editSizeHintView != null) {
+                    editSizeHintView.setText(R.string.edit_size_hint);
+                }
+                sizeSeekBar.setMax(ButtonConfig.MAX_SIZE_DP - ButtonConfig.MIN_SIZE_DP);
+                sizeSeekBar.setProgress(clampedSizeDp - ButtonConfig.MIN_SIZE_DP);
+            }
+        }
         updatingSizeControls = false;
     }
 
-    private void adjustSelectedButtonSize(int deltaDp) {
-        if (currentButtonState != StatefulButtonView.State.EDITING || selectedButtonId == null) {
+    private void applySizeFromSeekBarProgress(int progress, boolean persist) {
+        if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL && trackpadPanelView != null) {
+            if (trackpadResizeAxis == TrackpadResizeAxis.WIDTH) {
+                int requested = Math.min(resolveTrackpadMaxWidthDp(), TrackpadPanelConfig.MIN_WIDTH_DP + progress);
+                applyTrackpadPanelSize(requested, trackpadPanelView.getPanelHeightDp(), persist);
+            } else {
+                int requested = Math.min(resolveTrackpadMaxHeightDp(), TrackpadPanelConfig.MIN_HEIGHT_DP + progress);
+                applyTrackpadPanelSize(trackpadPanelView.getPanelWidthDp(), requested, persist);
+            }
+        } else if (editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON) {
+            int newSizeDp = ButtonConfig.clampSizeDp(ButtonConfig.MIN_SIZE_DP + progress);
+            applyTrackpadSwitchButtonSize(newSizeDp, persist);
+        } else if (editSelectionTarget == EditSelectionTarget.NORMAL_BUTTON && selectedButtonId != null) {
+            int newSizeDp = ButtonConfig.clampSizeDp(ButtonConfig.MIN_SIZE_DP + progress);
+            applySelectedButtonSize(newSizeDp, persist);
+        }
+    }
+
+    private void adjustSelectedSize(int deltaDp) {
+        if (currentButtonState != StatefulButtonView.State.EDITING) {
             return;
         }
-        FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
-        if (target == null) {
+        if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL && trackpadPanelView != null) {
+            if (trackpadResizeAxis == TrackpadResizeAxis.WIDTH) {
+                int requested = Math.min(
+                        resolveTrackpadMaxWidthDp(),
+                        TrackpadPanelConfig.clampWidthDp(trackpadPanelView.getPanelWidthDp() + deltaDp)
+                );
+                applyTrackpadPanelSize(requested, trackpadPanelView.getPanelHeightDp(), true);
+            } else {
+                int requested = Math.min(
+                        resolveTrackpadMaxHeightDp(),
+                        TrackpadPanelConfig.clampHeightDp(trackpadPanelView.getPanelHeightDp() + deltaDp)
+                );
+                applyTrackpadPanelSize(trackpadPanelView.getPanelWidthDp(), requested, true);
+            }
+        } else if (editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON && trackpadSwitchButtonView != null) {
+            int newSizeDp = ButtonConfig.clampSizeDp(trackpadSwitchButtonView.getSizeDp() + deltaDp);
+            applyTrackpadSwitchButtonSize(newSizeDp, true);
+        } else if (editSelectionTarget == EditSelectionTarget.NORMAL_BUTTON && selectedButtonId != null) {
+            FloatingButtonEntry target = findFloatingButtonEntry(selectedButtonId);
+            if (target == null) {
+                return;
+            }
+            int newSizeDp = ButtonConfig.clampSizeDp(target.view.getSizeDp() + deltaDp);
+            applySelectedButtonSize(newSizeDp, true);
+        }
+    }
+
+    private void applyTrackpadPanelSize(int requestedWidthDp, int requestedHeightDp, boolean persist) {
+        if (currentButtonState != StatefulButtonView.State.EDITING
+                || editSelectionTarget != EditSelectionTarget.TRACKPAD_PANEL
+                || editSizeBarGeneration != mountGeneration
+                || trackpadPanelView == null
+                || trackpadPanelParams == null) {
             return;
         }
-        int newSizeDp = ButtonConfig.clampSizeDp(target.view.getSizeDp() + deltaDp);
-        applySelectedButtonSize(newSizeDp, true);
+        int newWidthDp = Math.min(resolveTrackpadMaxWidthDp(), TrackpadPanelConfig.clampWidthDp(requestedWidthDp));
+        int newHeightDp = Math.min(resolveTrackpadMaxHeightDp(), TrackpadPanelConfig.clampHeightDp(requestedHeightDp));
+        int oldWidthPx = trackpadPanelView.getPanelWidthPx();
+        int oldHeightPx = trackpadPanelView.getPanelHeightPx();
+
+        trackpadPanelView.setPanelSizeDp(newWidthDp, newHeightDp);
+        int newWidthPx = trackpadPanelView.getPanelWidthPx();
+        int newHeightPx = trackpadPanelView.getPanelHeightPx();
+
+        int screenWidth = getResources().getDisplayMetrics().widthPixels;
+        int screenHeight = getResources().getDisplayMetrics().heightPixels;
+        trackpadPanelParams.width = newWidthPx;
+        trackpadPanelParams.height = newHeightPx;
+        trackpadPanelParams.x = TrackpadPointerController.clampViewPosition(
+                trackpadPanelParams.x - ((newWidthPx - oldWidthPx) / 2),
+                newWidthPx,
+                screenWidth
+        );
+        trackpadPanelParams.y = TrackpadPointerController.clampViewPosition(
+                trackpadPanelParams.y - ((newHeightPx - oldHeightPx) / 2),
+                newHeightPx,
+                screenHeight
+        );
+        if (trackpadPanelView.getParent() != null && windowManager != null) {
+            windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
+        }
+        syncEditSizeBarControls();
+        if (persist) {
+            saveTrackpadPanelGeometry(
+                    trackpadPanelParams.x,
+                    trackpadPanelParams.y,
+                    newWidthDp,
+                    newHeightDp,
+                    editSizeBarOrientation,
+                    editSizeBarLayoutId,
+                    editSizeBarLayerId,
+                    editSizeBarGeneration
+            );
+        }
+    }
+
+    private void applyTrackpadSwitchButtonSize(int requestedSizeDp, boolean persist) {
+        if (currentButtonState != StatefulButtonView.State.EDITING
+                || editSelectionTarget != EditSelectionTarget.TRACKPAD_SWITCH_BUTTON
+                || editSizeBarGeneration != mountGeneration
+                || trackpadSwitchButtonView == null
+                || trackpadSwitchButtonParams == null) {
+            return;
+        }
+        int oldSizeDp = trackpadSwitchButtonView.getSizeDp();
+        int newSizeDp = ButtonConfig.clampSizeDp(requestedSizeDp);
+        if (newSizeDp != oldSizeDp) {
+            float density = getResources().getDisplayMetrics().density;
+            int oldSizePx = Math.round(oldSizeDp * density);
+            int newSizePx = Math.round(newSizeDp * density);
+            int screenWidth = getResources().getDisplayMetrics().widthPixels;
+            int screenHeight = getResources().getDisplayMetrics().heightPixels;
+            trackpadSwitchButtonParams.x = TrackpadPointerController.clampViewPosition(
+                    trackpadSwitchButtonParams.x - ((newSizePx - oldSizePx) / 2),
+                    newSizePx,
+                    screenWidth
+            );
+            trackpadSwitchButtonParams.y = TrackpadPointerController.clampViewPosition(
+                    trackpadSwitchButtonParams.y - ((newSizePx - oldSizePx) / 2),
+                    newSizePx,
+                    screenHeight
+            );
+            trackpadSwitchButtonView.setSizeDp(newSizeDp);
+            if (trackpadSwitchButtonView.getParent() != null && windowManager != null) {
+                windowManager.updateViewLayout(trackpadSwitchButtonView, trackpadSwitchButtonParams);
+            }
+        }
+        syncEditSizeBarControls();
+        if (persist) {
+            saveTrackpadSwitchButtonGeometry(
+                    trackpadSwitchButtonParams.x,
+                    trackpadSwitchButtonParams.y,
+                    newSizeDp,
+                    editSizeBarOrientation,
+                    editSizeBarLayoutId,
+                    editSizeBarLayerId,
+                    editSizeBarGeneration
+            );
+        }
     }
 
     private void applySelectedButtonSize(int requestedSizeDp, boolean persist) {
@@ -2021,13 +2466,21 @@ public class FloatingButtonService extends Service {
 
     private void hideEditSizeBar() {
         selectedButtonId = null;
+        editSelectionTarget = EditSelectionTarget.NONE;
         editSizeBarGeneration = -1;
         editSizeBarOrientation = null;
         editSizeBarLayoutId = null;
+        editSizeBarLayerId = null;
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setSelectedForEditing(false);
             }
+        }
+        if (trackpadPanelView != null) {
+            trackpadPanelView.setSelectedForEditing(false);
+        }
+        if (trackpadSwitchButtonView != null) {
+            trackpadSwitchButtonView.setSelectedForEditing(false);
         }
         if (editSizeBarView != null) {
             removeViewSafelyImmediate(editSizeBarView);
@@ -2036,7 +2489,632 @@ public class FloatingButtonService extends Service {
             selectedButtonLabel = null;
             sizeBadgeView = null;
             sizeSeekBar = null;
+            editSizeAxisTabs = null;
+            tabAxisWidth = null;
+            tabAxisHeight = null;
+            editSizeHintView = null;
         }
+    }
+
+    private void showTrackpadViews(KeyboardLayoutConfig layout, LayerConfig layer) {
+        hideTrackpadViews();
+        if (windowManager == null || layout == null || layer == null || !layer.isTrackpad()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
+            return;
+        }
+
+        int screenWidth = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int screenHeight = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        int overlayType = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                : WindowManager.LayoutParams.TYPE_PHONE;
+
+        Orientation viewOrientation = layout.getOrientation();
+        String viewLayoutId = layout.getId();
+        String viewLayerId = layer.getId();
+        trackpadMountedOrientation = viewOrientation;
+        trackpadMountedLayoutId = viewLayoutId;
+        trackpadMountedLayerId = viewLayerId;
+
+        // 1. Panel táctil traslúcido
+        TrackpadPanelConfig panelConfig = layer.getTrackpadPanel() != null
+                ? layer.getTrackpadPanel()
+                : TrackpadPanelConfig.defaultConfig();
+        int clampedPanelWidthDp = Math.min(
+                resolveTrackpadMaxWidthDp(),
+                TrackpadPanelConfig.clampWidthDp(panelConfig.getWidthDp())
+        );
+        int clampedPanelHeightDp = Math.min(
+                resolveTrackpadMaxHeightDp(),
+                TrackpadPanelConfig.clampHeightDp(panelConfig.getHeightDp())
+        );
+        TrackpadPanelView panelView = new TrackpadPanelView(this);
+        panelView.setState(currentButtonState);
+        panelView.applyStyle(layout.getDefaultStyle());
+        panelView.setPanelSizeDp(clampedPanelWidthDp, clampedPanelHeightDp);
+        panelView.setSelectedForEditing(false);
+
+        int panelW = panelView.getPanelWidthPx();
+        int panelH = panelView.getPanelHeightPx();
+        WindowManager.LayoutParams panelParams = new WindowManager.LayoutParams(
+                panelW,
+                panelH,
+                overlayType,
+                flagsForState(currentButtonState, true),
+                PixelFormat.TRANSLUCENT
+        );
+        panelParams.gravity = Gravity.TOP | Gravity.START;
+        panelParams.windowAnimations = 0;
+        panelParams.x = TrackpadPointerController.clampViewPosition(panelConfig.getX(), panelW, screenWidth);
+        panelParams.y = TrackpadPointerController.clampViewPosition(panelConfig.getY(), panelH, screenHeight);
+        setupTrackpadPanelTouchListener(panelView, panelParams, viewOrientation, viewLayoutId, viewLayerId);
+
+        try {
+            windowManager.addView(panelView, panelParams);
+            trackpadPanelView = panelView;
+            trackpadPanelParams = panelParams;
+            trackpadPanelAttached = true;
+            viewCreationCount++;
+        } catch (RuntimeException e) {
+            hideTrackpadViews();
+            return;
+        }
+
+        // 2. Botón único de cambio de capa
+        ButtonConfig switchConfig = layer.getTrackpadSwitchButton() != null
+                ? layer.getTrackpadSwitchButton()
+                : LayerConfig.defaultTrackpadSwitchButton();
+        String switchButtonId = switchConfig.getId();
+        StatefulButtonView switchView = new StatefulButtonView(this, switchButtonId, currentButtonState);
+        switchView.applyStyle(layout.resolveStyle(switchConfig));
+        int switchSizeDp = ButtonConfig.clampSizeDp(switchConfig.getSizeDp());
+        switchView.setSizeDp(switchSizeDp);
+        refreshTrackpadSwitchButtonView(switchView, layout, layer);
+        View innerButton = switchView.findViewById(R.id.stateful_button);
+        if (innerButton != null) {
+            innerButton.setClickable(false);
+        }
+
+        int switchSizePx = Math.max(1, Math.round(switchSizeDp * density));
+        WindowManager.LayoutParams switchParams = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                flagsForState(currentButtonState, true),
+                PixelFormat.TRANSLUCENT
+        );
+        switchParams.gravity = Gravity.TOP | Gravity.START;
+        switchParams.windowAnimations = 0;
+        switchParams.x = TrackpadPointerController.clampViewPosition(switchConfig.getX(), switchSizePx, screenWidth);
+        switchParams.y = TrackpadPointerController.clampViewPosition(switchConfig.getY(), switchSizePx, screenHeight);
+        setupTrackpadSwitchTouchListener(switchView, switchParams, viewOrientation, viewLayoutId, viewLayerId);
+
+        try {
+            windowManager.addView(switchView, switchParams);
+            trackpadSwitchButtonView = switchView;
+            trackpadSwitchButtonParams = switchParams;
+            trackpadSwitchButtonAttached = true;
+            viewCreationCount++;
+        } catch (RuntimeException e) {
+            hideTrackpadViews();
+            return;
+        }
+
+        // 3. Flechita del mouse flotante (solo en WORKING; en EDITING se oculta para no estorbar)
+        if (currentButtonState == StatefulButtonView.State.WORKING) {
+            int realScreenWidth = readRealScreenDimension(true);
+            int realScreenHeight = readRealScreenDimension(false);
+            pointerController.setScreenBounds(realScreenWidth, realScreenHeight);
+            pointerController.centerPointer();
+
+            MousePointerOverlayView ptrView = new MousePointerOverlayView(this);
+            WindowManager.LayoutParams ptrParams = new WindowManager.LayoutParams(
+                    ptrView.getPointerWidthPx(),
+                    ptrView.getPointerHeightPx(),
+                    overlayType,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                    PixelFormat.TRANSLUCENT
+            );
+            ptrParams.gravity = Gravity.TOP | Gravity.START;
+            ptrParams.windowAnimations = 0;
+            ptrParams.x = pointerController.getPointerXInt();
+            ptrParams.y = pointerController.getPointerYInt();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                ptrParams.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
+            try {
+                windowManager.addView(ptrView, ptrParams);
+                mousePointerView = ptrView;
+                mousePointerParams = ptrParams;
+                mousePointerAttached = true;
+                viewCreationCount++;
+            } catch (RuntimeException e) {
+                mousePointerView = null;
+                mousePointerParams = null;
+                mousePointerAttached = false;
+            }
+        }
+
+        trackpadViewsVisible = trackpadPanelAttached && trackpadSwitchButtonAttached;
+    }
+
+    private void refreshTrackpadSwitchButtonView(
+            StatefulButtonView switchView,
+            KeyboardLayoutConfig layout,
+            LayerConfig layer
+    ) {
+        if (switchView == null || layout == null || layer == null) {
+            return;
+        }
+        String switchId = switchView.getButtonValue();
+        KeyAction configured = layer.getAction(switchId, GestureType.CLICK);
+        boolean hasValidTarget = configured != null
+                && configured.getType() == ActionType.LAYER_SWITCH
+                && layout.findLayerById(configured.getValue()) != null;
+        if (hasValidTarget) {
+            switchView.refreshForLayer(layout, layer.getId());
+            return;
+        }
+        // Si el botón único aún no tiene acción asignada explícitamente, mostrarlo con estilo
+        // de cambio de capa hacia la capa base (fiel al mockup y nunca atrapa al usuario).
+        KeyboardLayoutConfig previewLayout = layout.copy();
+        LayerConfig previewLayer = previewLayout.findLayerById(layer.getId());
+        String baseId = previewLayout.getBaseLayerId();
+        if (previewLayer != null && baseId != null && !baseId.isEmpty()) {
+            previewLayer.setAction(switchId, GestureType.CLICK, KeyAction.layerSwitch(baseId));
+            switchView.refreshForLayer(previewLayout, previewLayer.getId());
+        } else {
+            switchView.refreshForLayer(layout, layer.getId());
+            switchView.setButtonText(getString(R.string.trackpad_switch_default_label));
+        }
+    }
+
+    private void hideTrackpadViews() {
+        if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL
+                || editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON) {
+            hideEditSizeBar();
+        }
+        if (mousePointerView != null) {
+            removeViewSafelyImmediate(mousePointerView);
+            mousePointerView = null;
+        }
+        mousePointerParams = null;
+        mousePointerAttached = false;
+
+        if (trackpadSwitchButtonView != null) {
+            removeViewSafelyImmediate(trackpadSwitchButtonView);
+            trackpadSwitchButtonView = null;
+        }
+        trackpadSwitchButtonParams = null;
+        trackpadSwitchButtonAttached = false;
+
+        if (trackpadPanelView != null) {
+            removeViewSafelyImmediate(trackpadPanelView);
+            trackpadPanelView = null;
+        }
+        trackpadPanelParams = null;
+        trackpadPanelAttached = false;
+
+        trackpadViewsVisible = false;
+        trackpadMountedOrientation = null;
+        trackpadMountedLayoutId = null;
+        trackpadMountedLayerId = null;
+    }
+
+    private void reclampTrackpadViewsToScreen() {
+        if (windowManager == null) {
+            return;
+        }
+        int screenWidth = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int screenHeight = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+
+        if (trackpadPanelAttached && trackpadPanelView != null && trackpadPanelParams != null) {
+            int clampedWidthDp = Math.min(
+                    resolveTrackpadMaxWidthDp(),
+                    TrackpadPanelConfig.clampWidthDp(trackpadPanelView.getPanelWidthDp())
+            );
+            int clampedHeightDp = Math.min(
+                    resolveTrackpadMaxHeightDp(),
+                    TrackpadPanelConfig.clampHeightDp(trackpadPanelView.getPanelHeightDp())
+            );
+            if (clampedWidthDp != trackpadPanelView.getPanelWidthDp()
+                    || clampedHeightDp != trackpadPanelView.getPanelHeightDp()) {
+                trackpadPanelView.setPanelSizeDp(clampedWidthDp, clampedHeightDp);
+                trackpadPanelParams.width = trackpadPanelView.getPanelWidthPx();
+                trackpadPanelParams.height = trackpadPanelView.getPanelHeightPx();
+            }
+            trackpadPanelParams.x = TrackpadPointerController.clampViewPosition(
+                    trackpadPanelParams.x,
+                    trackpadPanelView.getPanelWidthPx(),
+                    screenWidth
+            );
+            trackpadPanelParams.y = TrackpadPointerController.clampViewPosition(
+                    trackpadPanelParams.y,
+                    trackpadPanelView.getPanelHeightPx(),
+                    screenHeight
+            );
+            if (trackpadPanelView.getParent() != null) {
+                try {
+                    windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
+                } catch (IllegalArgumentException e) {
+                    // Vista ya desadjuntada.
+                }
+            }
+        }
+        if (trackpadSwitchButtonAttached && trackpadSwitchButtonView != null && trackpadSwitchButtonParams != null) {
+            int switchPx = Math.max(1, Math.round(trackpadSwitchButtonView.getSizeDp() * density));
+            trackpadSwitchButtonParams.x = TrackpadPointerController.clampViewPosition(
+                    trackpadSwitchButtonParams.x,
+                    switchPx,
+                    screenWidth
+            );
+            trackpadSwitchButtonParams.y = TrackpadPointerController.clampViewPosition(
+                    trackpadSwitchButtonParams.y,
+                    switchPx,
+                    screenHeight
+            );
+            if (trackpadSwitchButtonView.getParent() != null) {
+                try {
+                    windowManager.updateViewLayout(trackpadSwitchButtonView, trackpadSwitchButtonParams);
+                } catch (IllegalArgumentException e) {
+                    // Vista ya desadjuntada.
+                }
+            }
+        }
+        if (mousePointerAttached && mousePointerView != null && mousePointerParams != null) {
+            int realScreenWidth = readRealScreenDimension(true);
+            int realScreenHeight = readRealScreenDimension(false);
+            pointerController.setScreenBounds(realScreenWidth, realScreenHeight);
+            updateMousePointerLayout();
+        }
+    }
+
+    private int readRealScreenDimension(boolean width) {
+        try {
+            if (windowManager != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    Rect bounds = windowManager.getCurrentWindowMetrics().getBounds();
+                    return Math.max(1, width ? bounds.width() : bounds.height());
+                }
+                DisplayMetrics metrics = readLegacyRealMetrics(windowManager);
+                if (metrics != null) {
+                    return Math.max(1, width ? metrics.widthPixels : metrics.heightPixels);
+                }
+            }
+            DisplayMetrics resMetrics = getResources().getDisplayMetrics();
+            return Math.max(1, width ? resMetrics.widthPixels : resMetrics.heightPixels);
+        } catch (RuntimeException e) {
+            DisplayMetrics resMetrics = getResources().getDisplayMetrics();
+            return Math.max(1, width ? resMetrics.widthPixels : resMetrics.heightPixels);
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static DisplayMetrics readLegacyRealMetrics(WindowManager wm) {
+        Display display = wm.getDefaultDisplay();
+        if (display == null) {
+            return null;
+        }
+        DisplayMetrics metrics = new DisplayMetrics();
+        display.getRealMetrics(metrics);
+        return metrics;
+    }
+
+    private void updateMousePointerLayout() {
+        if (!mousePointerAttached || mousePointerView == null || mousePointerParams == null || windowManager == null) {
+            return;
+        }
+        int nextX = pointerController.getPointerXInt();
+        int nextY = pointerController.getPointerYInt();
+        if (mousePointerParams.x == nextX && mousePointerParams.y == nextY) {
+            return;
+        }
+        mousePointerParams.x = nextX;
+        mousePointerParams.y = nextY;
+        if (mousePointerView.getParent() != null) {
+            try {
+                windowManager.updateViewLayout(mousePointerView, mousePointerParams);
+            } catch (IllegalArgumentException e) {
+                // La vista fue desadjuntada en paralelo.
+            }
+        }
+    }
+
+    private void setupTrackpadPanelTouchListener(
+            final TrackpadPanelView panelView,
+            final WindowManager.LayoutParams panelParams,
+            final Orientation viewOrientation,
+            final String viewLayoutId,
+            final String viewLayerId
+    ) {
+        panelView.setOnTouchListener(new View.OnTouchListener() {
+            private int initialX;
+            private int initialY;
+            private float initialTouchX;
+            private float initialTouchY;
+            private float lastTouchX;
+            private float lastTouchY;
+            private long startTime;
+            private int touchGeneration = -1;
+            private boolean isMoving = false;
+            private static final int MAX_CLICK_DURATION = 200;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (!buttonsVisible || !trackpadPanelAttached) {
+                    return false;
+                }
+                final StatefulButtonView.State state = currentButtonState;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initialX = panelParams.x;
+                        initialY = panelParams.y;
+                        initialTouchX = event.getRawX();
+                        initialTouchY = event.getRawY();
+                        lastTouchX = initialTouchX;
+                        lastTouchY = initialTouchY;
+                        startTime = System.currentTimeMillis();
+                        touchGeneration = mountGeneration;
+                        isMoving = false;
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (state == StatefulButtonView.State.EDITING) {
+                            if (touchGeneration != mountGeneration) {
+                                return true;
+                            }
+                            float dx = event.getRawX() - initialTouchX;
+                            float dy = event.getRawY() - initialTouchY;
+                            if (Math.abs(dx) > touchSlopPx || Math.abs(dy) > touchSlopPx) {
+                                isMoving = true;
+                                int screenW = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+                                int screenH = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+                                panelParams.x = TrackpadPointerController.clampViewPosition(
+                                        initialX + Math.round(dx),
+                                        panelView.getPanelWidthPx(),
+                                        screenW
+                                );
+                                panelParams.y = TrackpadPointerController.clampViewPosition(
+                                        initialY + Math.round(dy),
+                                        panelView.getPanelHeightPx(),
+                                        screenH
+                                );
+                                if (panelView.getParent() != null && windowManager != null) {
+                                    windowManager.updateViewLayout(panelView, panelParams);
+                                }
+                            }
+                            return true;
+                        } else {
+                            float rawX = event.getRawX();
+                            float rawY = event.getRawY();
+                            float stepDx = rawX - lastTouchX;
+                            float stepDy = rawY - lastTouchY;
+                            lastTouchX = rawX;
+                            lastTouchY = rawY;
+                            if (pointerController.moveBy(stepDx, stepDy)) {
+                                updateMousePointerLayout();
+                            }
+                            return true;
+                        }
+                    case MotionEvent.ACTION_UP:
+                        if (state == StatefulButtonView.State.EDITING) {
+                            if (touchGeneration != mountGeneration) {
+                                isMoving = false;
+                                return true;
+                            }
+                            long duration = System.currentTimeMillis() - startTime;
+                            float dx = event.getRawX() - initialTouchX;
+                            float dy = event.getRawY() - initialTouchY;
+                            if (!isMoving
+                                    && duration < MAX_CLICK_DURATION
+                                    && Math.abs(dx) < touchSlopPx
+                                    && Math.abs(dy) < touchSlopPx) {
+                                selectTrackpadPanelForEditing();
+                            } else if (isMoving) {
+                                saveTrackpadPanelGeometry(
+                                        panelParams.x,
+                                        panelParams.y,
+                                        panelView.getPanelWidthDp(),
+                                        panelView.getPanelHeightDp(),
+                                        viewOrientation,
+                                        viewLayoutId,
+                                        viewLayerId,
+                                        touchGeneration
+                                );
+                                if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL) {
+                                    positionEditSizeBarForCurrentSelection();
+                                }
+                            }
+                            isMoving = false;
+                            return true;
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        isMoving = false;
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+    }
+
+    private void setupTrackpadSwitchTouchListener(
+            final StatefulButtonView switchView,
+            final WindowManager.LayoutParams switchParams,
+            final Orientation viewOrientation,
+            final String viewLayoutId,
+            final String viewLayerId
+    ) {
+        switchView.setOnTouchListener(new View.OnTouchListener() {
+            private int initialX;
+            private int initialY;
+            private float initialTouchX;
+            private float initialTouchY;
+            private long startTime;
+            private int touchGeneration = -1;
+            private boolean isMoving = false;
+            private static final int MAX_CLICK_DURATION = 250;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (!buttonsVisible || !trackpadSwitchButtonAttached) {
+                    return false;
+                }
+                final StatefulButtonView.State state = currentButtonState;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initialX = switchParams.x;
+                        initialY = switchParams.y;
+                        initialTouchX = event.getRawX();
+                        initialTouchY = event.getRawY();
+                        startTime = System.currentTimeMillis();
+                        touchGeneration = mountGeneration;
+                        isMoving = false;
+                        if (ButtonHapticPolicy.shouldTriggerKeyTap(
+                                state,
+                                buttonsVisible,
+                                hapticFeedbackEnabled,
+                                event.getAction()
+                        )) {
+                            switchView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (state == StatefulButtonView.State.EDITING) {
+                            if (touchGeneration != mountGeneration) {
+                                return true;
+                            }
+                            float dx = event.getRawX() - initialTouchX;
+                            float dy = event.getRawY() - initialTouchY;
+                            if (Math.abs(dx) > touchSlopPx || Math.abs(dy) > touchSlopPx) {
+                                isMoving = true;
+                                float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+                                int sizePx = Math.max(1, Math.round(switchView.getSizeDp() * density));
+                                int screenW = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+                                int screenH = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+                                switchParams.x = TrackpadPointerController.clampViewPosition(
+                                        initialX + Math.round(dx),
+                                        sizePx,
+                                        screenW
+                                );
+                                switchParams.y = TrackpadPointerController.clampViewPosition(
+                                        initialY + Math.round(dy),
+                                        sizePx,
+                                        screenH
+                                );
+                                if (switchView.getParent() != null && windowManager != null) {
+                                    windowManager.updateViewLayout(switchView, switchParams);
+                                }
+                            }
+                            return true;
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        float dx = event.getRawX() - initialTouchX;
+                        float dy = event.getRawY() - initialTouchY;
+                        boolean withinSlop = Math.abs(dx) < touchSlopPx && Math.abs(dy) < touchSlopPx;
+                        if (state == StatefulButtonView.State.WORKING) {
+                            if (withinSlop) {
+                                switchView.performClickAction();
+                            }
+                            return true;
+                        } else if (state == StatefulButtonView.State.EDITING) {
+                            if (touchGeneration != mountGeneration) {
+                                isMoving = false;
+                                return true;
+                            }
+                            long duration = System.currentTimeMillis() - startTime;
+                            if (!isMoving && duration < MAX_CLICK_DURATION && withinSlop) {
+                                selectTrackpadSwitchButtonForEditing();
+                            } else if (isMoving) {
+                                saveTrackpadSwitchButtonGeometry(
+                                        switchParams.x,
+                                        switchParams.y,
+                                        switchView.getSizeDp(),
+                                        viewOrientation,
+                                        viewLayoutId,
+                                        viewLayerId,
+                                        touchGeneration
+                                );
+                                if (editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON) {
+                                    positionEditSizeBarForCurrentSelection();
+                                }
+                            }
+                            isMoving = false;
+                            return true;
+                        }
+                        return false;
+                    case MotionEvent.ACTION_CANCEL:
+                        isMoving = false;
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+    }
+
+    private void saveTrackpadPanelGeometry(
+            int x,
+            int y,
+            int widthDp,
+            int heightDp,
+            Orientation targetOrientation,
+            String targetLayoutId,
+            String targetLayerId,
+            int expectedGeneration
+    ) {
+        if (configRepository == null
+                || targetOrientation == null
+                || targetLayerId == null
+                || expectedGeneration != mountGeneration) {
+            return;
+        }
+        configRepository.updateTrackpadPanel(
+                targetOrientation,
+                targetLayoutId,
+                targetLayerId,
+                x,
+                y,
+                widthDp,
+                heightDp
+        );
+    }
+
+    private void saveTrackpadSwitchButtonGeometry(
+            int x,
+            int y,
+            int sizeDp,
+            Orientation targetOrientation,
+            String targetLayoutId,
+            String targetLayerId,
+            int expectedGeneration
+    ) {
+        if (configRepository == null
+                || targetOrientation == null
+                || targetLayerId == null
+                || expectedGeneration != mountGeneration) {
+            return;
+        }
+        int clamped = ButtonConfig.clampSizeDp(sizeDp);
+        configRepository.updateTrackpadSwitchButton(
+                targetOrientation,
+                targetLayoutId,
+                targetLayerId,
+                x,
+                y,
+                clamped,
+                clamped
+        );
     }
     
     /**
@@ -2273,7 +3351,7 @@ public class FloatingButtonService extends Service {
             }
             KeyboardConfig config = configRepository.load();
             syncAnimationPreference(config);
-            if (floatingButtons.isEmpty()) {
+            if (floatingButtons.isEmpty() && trackpadPanelView == null) {
                 return;
             }
             KeyboardLayoutConfig activeLayout = resolveCurrentLayout(config);
@@ -2282,6 +3360,11 @@ public class FloatingButtonService extends Service {
                 if (!floatingButtonAnimationEnabled && buttonsVisible) {
                     entry.view.resetAnimationState();
                 }
+            }
+            if (trackpadPanelView != null) {
+                trackpadPanelView.applyStyle(
+                        activeLayout != null ? activeLayout.getDefaultStyle() : ButtonStyle.defaultTranslucent()
+                );
             }
         }
     }
@@ -2350,6 +3433,12 @@ public class FloatingButtonService extends Service {
                     + " visibles=" + (buttonsVisible ? "si" : "no")
                     + " trazo=" + (swipeTypingModeActive ? "si" : "no")
                     + " estela=" + (swipeTrailOverlayAttached ? "si" : "no"));
+            writer.println("SugarType-trackpad: visible=" + (trackpadViewsVisible ? "si" : "no")
+                    + " panel=" + (trackpadPanelAttached ? "si" : "no")
+                    + " boton=" + (trackpadSwitchButtonAttached ? "si" : "no")
+                    + " puntero=" + (mousePointerAttached ? "si" : "no")
+                    + " x=" + pointerController.getPointerXInt()
+                    + " y=" + pointerController.getPointerYInt());
         }
     }
 }

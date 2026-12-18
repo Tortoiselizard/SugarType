@@ -1,0 +1,168 @@
+package com.example.customkeyboardsystemlevel;
+
+/**
+ * Controla en memoria la posición del puntero de mouse para la capa Trackpad (SUG-100).
+ * Lógica pura sin dependencias de Android para facilitar pruebas unitarias y lectura
+ * exacta de coordenadas desde SUG-101.
+ */
+public final class TrackpadPointerController {
+
+    public static final float DEFAULT_SENSITIVITY = 1.6f;
+    public static final float MIN_SENSITIVITY = 0.25f;
+    public static final float MAX_SENSITIVITY = 5.0f;
+
+    private int screenWidthPx;
+    private int screenHeightPx;
+    private float pointerX;
+    private float pointerY;
+    private float sensitivity = DEFAULT_SENSITIVITY;
+    private boolean initialized = false;
+
+    public TrackpadPointerController() {
+        this(1, 1);
+        this.initialized = false;
+    }
+
+    public TrackpadPointerController(int screenWidthPx, int screenHeightPx) {
+        this.screenWidthPx = Math.max(1, screenWidthPx);
+        this.screenHeightPx = Math.max(1, screenHeightPx);
+        centerPointer();
+    }
+
+    /**
+     * Actualiza las dimensiones de pantalla. Si aún no estaba inicializado, centra el puntero.
+     * Si ya había una posición válida y cambió el tamaño (p. ej. rotación), reescala
+     * proporcionalmente y acota dentro de los nuevos bordes.
+     */
+    public void setScreenBounds(int widthPx, int heightPx) {
+        int safeWidth = Math.max(1, widthPx);
+        int safeHeight = Math.max(1, heightPx);
+        if (!initialized) {
+            this.screenWidthPx = safeWidth;
+            this.screenHeightPx = safeHeight;
+            centerPointer();
+            return;
+        }
+        int previousWidth = this.screenWidthPx;
+        int previousHeight = this.screenHeightPx;
+        this.screenWidthPx = safeWidth;
+        this.screenHeightPx = safeHeight;
+        if (previousWidth > 1 && previousHeight > 1
+                && (previousWidth != safeWidth || previousHeight != safeHeight)) {
+            float ratioX = pointerX / (previousWidth - 1f);
+            float ratioY = pointerY / (previousHeight - 1f);
+            pointerX = ratioX * (safeWidth - 1f);
+            pointerY = ratioY * (safeHeight - 1f);
+        }
+        clampPointer();
+    }
+
+    public void centerPointer() {
+        this.pointerX = (screenWidthPx - 1) / 2f;
+        this.pointerY = (screenHeightPx - 1) / 2f;
+        this.initialized = true;
+        clampPointer();
+    }
+
+    public void reset() {
+        this.initialized = false;
+        this.pointerX = (screenWidthPx - 1) / 2f;
+        this.pointerY = (screenHeightPx - 1) / 2f;
+    }
+
+    public boolean moveBy(float deltaX, float deltaY) {
+        if (!Float.isFinite(deltaX) || !Float.isFinite(deltaY)) {
+            return false;
+        }
+        if (!initialized) {
+            centerPointer();
+        }
+        float previousX = pointerX;
+        float previousY = pointerY;
+        pointerX += deltaX * sensitivity;
+        pointerY += deltaY * sensitivity;
+        clampPointer();
+        return pointerX != previousX || pointerY != previousY;
+    }
+
+    public void setPosition(float x, float y) {
+        if (!Float.isFinite(x) || !Float.isFinite(y)) {
+            return;
+        }
+        this.pointerX = x;
+        this.pointerY = y;
+        this.initialized = true;
+        clampPointer();
+    }
+
+    public float getPointerX() {
+        return pointerX;
+    }
+
+    public float getPointerY() {
+        return pointerY;
+    }
+
+    public int getPointerXInt() {
+        return Math.max(0, Math.min(screenWidthPx - 1, Math.round(pointerX)));
+    }
+
+    public int getPointerYInt() {
+        return Math.max(0, Math.min(screenHeightPx - 1, Math.round(pointerY)));
+    }
+
+    public int getScreenWidthPx() {
+        return screenWidthPx;
+    }
+
+    public int getScreenHeightPx() {
+        return screenHeightPx;
+    }
+
+    public float getSensitivity() {
+        return sensitivity;
+    }
+
+    public void setSensitivity(float sensitivity) {
+        if (!Float.isFinite(sensitivity)) {
+            return;
+        }
+        this.sensitivity = Math.max(MIN_SENSITIVITY, Math.min(MAX_SENSITIVITY, sensitivity));
+    }
+
+    public boolean isInitialized() {
+        return initialized;
+    }
+
+    private void clampPointer() {
+        float maxX = Math.max(0f, screenWidthPx - 1f);
+        float maxY = Math.max(0f, screenHeightPx - 1f);
+        if (pointerX < 0f) {
+            pointerX = 0f;
+        } else if (pointerX > maxX) {
+            pointerX = maxX;
+        }
+        if (pointerY < 0f) {
+            pointerY = 0f;
+        } else if (pointerY > maxY) {
+            pointerY = maxY;
+        }
+    }
+
+    /**
+     * Acota la coordenada X o Y de una vista flotante (panel trackpad o botón de capa)
+     * dentro del área visible de la pantalla para que un valor guardado o importado
+     * fuera de rango nunca deje la vista inaccesible (nota de seguridad SUG-97).
+     */
+    public static int clampViewPosition(int rawPos, int viewSizePx, int screenSizePx) {
+        if (screenSizePx <= 0) {
+            return Math.max(0, rawPos);
+        }
+        int safeViewSize = Math.max(0, viewSizePx);
+        int maxPos = Math.max(0, screenSizePx - safeViewSize);
+        if (rawPos < 0) {
+            return 0;
+        }
+        return Math.min(maxPos, rawPos);
+    }
+}

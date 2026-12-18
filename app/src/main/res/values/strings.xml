@@ -192,4 +192,14 @@
 
     <string name="pointer_accessibility_service_label">SugarType Puntero</string>
     <string name="pointer_accessibility_service_description">Permite a SugarType ejecutar clics, arrastres y gestos del sistema (Atrás, Inicio y Notificaciones) desde la capa Trackpad. No lee texto, contraseñas ni contenido de otras apps.</string>
+
+    <string name="trackpad_panel_title">Trackpad</string>
+    <string name="trackpad_panel_hint">Desliza para mover la flecha</string>
+    <string name="trackpad_panel_edit_title">Panel Trackpad</string>
+    <string name="trackpad_panel_size_format">%1$d × %2$d dp</string>
+    <string name="trackpad_switch_button_edit_title">Botón de capa</string>
+    <string name="trackpad_switch_default_label">Capa Base</string>
+    <string name="edit_size_axis_width">Ancho</string>
+    <string name="edit_size_axis_height">Alto</string>
+    <string name="edit_size_trackpad_hint">Arrastra el panel o el botón para moverlos. El cambio se guarda al salir.</string>
 </resources>

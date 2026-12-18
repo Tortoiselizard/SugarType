@@ -1,5 +1,6 @@
 package com.example.customkeyboardsystemlevel;
 
+import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.GestureType;
 import com.example.customkeyboardsystemlevel.config.KeyAction;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
@@ -51,6 +52,46 @@ public final class ActiveLayerController {
             return active;
         }
         return activeLayout.getBaseLayer();
+    }
+
+    public boolean isActiveLayerTrackpad() {
+        LayerConfig active = getActiveLayer();
+        return active != null && active.isTrackpad();
+    }
+
+    /**
+     * Resuelve el id de la capa destino del botón único de salida de una capa Trackpad.
+     * Si el botón tiene una acción LAYER_SWITCH apuntando a una capa existente, usa esa;
+     * de lo contrario cae en la capa base para que el usuario nunca quede atrapado.
+     */
+    public String resolveTrackpadSwitchTargetLayerId() {
+        if (activeLayout == null) {
+            return "";
+        }
+        LayerConfig active = getActiveLayer();
+        if (active != null) {
+            KeyAction action = active.getAction(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, GestureType.CLICK);
+            if (action != null && action.getType() == ActionType.LAYER_SWITCH) {
+                String targetId = action.getValue();
+                if (targetId != null && !targetId.trim().isEmpty()
+                        && !targetId.trim().equals(active.getId())
+                        && activeLayout.findLayerById(targetId.trim()) != null) {
+                    return targetId.trim();
+                }
+            }
+        }
+        return safeBaseLayerId(activeLayout);
+    }
+
+    /**
+     * Cambia desde la capa Trackpad hacia su capa destino (o capa base como respaldo).
+     */
+    public boolean switchFromTrackpadToTarget() {
+        String targetId = resolveTrackpadSwitchTargetLayerId();
+        if (targetId == null || targetId.isEmpty()) {
+            return false;
+        }
+        return switchToLayer(targetId);
     }
 
     /**

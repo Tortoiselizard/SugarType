@@ -44,4 +44,14 @@
 
     <color name="layout_active_badge_bg">#163322</color>
     <color name="layout_active_badge_text">#81C784</color>
+
+    <color name="layer_trackpad_bg">#103533</color>
+    <color name="layer_trackpad_text">#80CBC4</color>
+    <color name="layer_trackpad_border">#26A69A</color>
+    <color name="layer_normal_badge_bg">#262D38</color>
+    <color name="layer_normal_badge_text">#9AA6B8</color>
+    <color name="layer_chip_tag_selected_bg">#40381E72</color>
+    <color name="trackpad_warn_bg">#3B260B</color>
+    <color name="trackpad_warn_text">#FCD34D</color>
+    <color name="trackpad_warn_border">#D97706</color>
 </resources>

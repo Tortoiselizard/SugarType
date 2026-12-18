@@ -18,16 +18,21 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.core.content.ContextCompat;
 
+import com.example.customkeyboardsystemlevel.config.LayerType;
 import com.google.android.material.button.MaterialButton;
 
 /**
  * Diálogos reutilizables para crear, renombrar y eliminar capas
- * siguiendo el estilo visual aprobado en Mockups/sug-49-gestionar-capas.html.
+ * siguiendo el estilo visual aprobado en los mockups del proyecto.
  */
 public final class LayerDialogHelper {
 
     public interface OnLayerNameConfirmedListener {
         void onConfirmed(@NonNull String cleanName);
+    }
+
+    public interface OnLayerCreatedListener {
+        void onConfirmed(@NonNull String cleanName, @NonNull LayerType layerType);
     }
 
     public interface OnLayerDeleteConfirmedListener {
@@ -41,12 +46,20 @@ public final class LayerDialogHelper {
             @NonNull Context context,
             @NonNull OnLayerNameConfirmedListener listener
     ) {
+        return showCreateDialog(context, (cleanName, layerType) -> listener.onConfirmed(cleanName));
+    }
+
+    public static Dialog showCreateDialog(
+            @NonNull Context context,
+            @NonNull OnLayerCreatedListener listener
+    ) {
         return showNameDialog(
                 context,
                 context.getString(R.string.layer_dialog_create_title),
                 context.getString(R.string.layer_dialog_create_subtitle),
                 context.getString(R.string.layer_dialog_create_confirm),
                 "",
+                true,
                 listener
         );
     }
@@ -62,7 +75,8 @@ public final class LayerDialogHelper {
                 context.getString(R.string.layer_dialog_rename_subtitle),
                 context.getString(R.string.layer_dialog_rename_confirm),
                 currentName,
-                listener
+                false,
+                (cleanName, layerType) -> listener.onConfirmed(cleanName)
         );
     }
 
@@ -77,6 +91,7 @@ public final class LayerDialogHelper {
 
         TextView titleView = content.findViewById(R.id.textViewLayerDialogTitle);
         TextView subtitleView = content.findViewById(R.id.textViewLayerDialogSubtitle);
+        View typeSection = content.findViewById(R.id.layerTypeSection);
         EditText inputView = content.findViewById(R.id.editTextLayerName);
         TextView errorView = content.findViewById(R.id.textViewLayerNameError);
         MaterialButton cancelButton = content.findViewById(R.id.buttonLayerDialogCancel);
@@ -84,6 +99,9 @@ public final class LayerDialogHelper {
 
         titleView.setText(R.string.layer_dialog_delete_title);
         subtitleView.setText(context.getString(R.string.layer_dialog_delete_message, layerName));
+        if (typeSection != null) {
+            typeSection.setVisibility(View.GONE);
+        }
         inputView.setVisibility(View.GONE);
         errorView.setVisibility(View.GONE);
 
@@ -111,7 +129,8 @@ public final class LayerDialogHelper {
             @NonNull String subtitle,
             @NonNull String confirmLabel,
             @NonNull String initialValue,
-            @NonNull OnLayerNameConfirmedListener listener
+            boolean showTypeSelector,
+            @NonNull OnLayerCreatedListener listener
     ) {
         Dialog dialog = createStyledDialog(context);
         View content = LayoutInflater.from(context).inflate(R.layout.dialog_layer_name, null, false);
@@ -119,6 +138,11 @@ public final class LayerDialogHelper {
 
         TextView titleView = content.findViewById(R.id.textViewLayerDialogTitle);
         TextView subtitleView = content.findViewById(R.id.textViewLayerDialogSubtitle);
+        View typeSection = content.findViewById(R.id.layerTypeSection);
+        View optionNormal = content.findViewById(R.id.optionLayerTypeNormal);
+        View optionTrackpad = content.findViewById(R.id.optionLayerTypeTrackpad);
+        TextView normalTitleView = content.findViewById(R.id.textViewLayerTypeNormalTitle);
+        TextView trackpadTitleView = content.findViewById(R.id.textViewLayerTypeTrackpadTitle);
         EditText inputView = content.findViewById(R.id.editTextLayerName);
         TextView errorView = content.findViewById(R.id.textViewLayerNameError);
         MaterialButton cancelButton = content.findViewById(R.id.buttonLayerDialogCancel);
@@ -127,6 +151,38 @@ public final class LayerDialogHelper {
         titleView.setText(title);
         subtitleView.setText(subtitle);
         confirmButton.setText(confirmLabel);
+
+        final LayerType[] selectedType = {LayerType.NORMAL};
+        if (typeSection != null) {
+            typeSection.setVisibility(showTypeSelector ? View.VISIBLE : View.GONE);
+        }
+        if (showTypeSelector && optionNormal != null && optionTrackpad != null
+                && normalTitleView != null && trackpadTitleView != null) {
+            Runnable applyTypeStyles = () -> {
+                boolean isTrackpad = selectedType[0] == LayerType.TRACKPAD;
+                optionNormal.setSelected(!isTrackpad);
+                optionTrackpad.setSelected(isTrackpad);
+                optionNormal.setBackground(makeTypeOptionBackground(context, !isTrackpad, false));
+                optionTrackpad.setBackground(makeTypeOptionBackground(context, isTrackpad, true));
+                normalTitleView.setTextColor(ContextCompat.getColor(context, R.color.style_text_main));
+                trackpadTitleView.setTextColor(ContextCompat.getColor(
+                        context,
+                        isTrackpad ? R.color.layer_trackpad_text : R.color.style_text_main
+                ));
+                inputView.setHint(isTrackpad
+                        ? R.string.layer_dialog_trackpad_name_hint
+                        : R.string.layer_dialog_name_hint);
+            };
+            applyTypeStyles.run();
+            optionNormal.setOnClickListener(v -> {
+                selectedType[0] = LayerType.NORMAL;
+                applyTypeStyles.run();
+            });
+            optionTrackpad.setOnClickListener(v -> {
+                selectedType[0] = LayerType.TRACKPAD;
+                applyTypeStyles.run();
+            });
+        }
 
         inputView.setBackground(makeInputBackground(context));
         inputView.setText(initialValue);
@@ -160,7 +216,7 @@ public final class LayerDialogHelper {
                 return;
             }
             dialog.dismiss();
-            listener.onConfirmed(clean);
+            listener.onConfirmed(clean, selectedType[0]);
         });
 
         dialog.setContentView(content);
@@ -168,6 +224,27 @@ public final class LayerDialogHelper {
         configureDialogWindowWidth(context, dialog);
         inputView.requestFocus();
         return dialog;
+    }
+
+    private static GradientDrawable makeTypeOptionBackground(
+            Context context,
+            boolean isSelected,
+            boolean isTrackpadOption
+    ) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.RECTANGLE);
+        bg.setCornerRadius(dpToPx(context, 12));
+        int strokeWidth = Math.max(1, Math.round(1.5f * context.getResources().getDisplayMetrics().density));
+        if (isSelected) {
+            int bgColorRes = isTrackpadOption ? R.color.layer_trackpad_bg : R.color.style_tonal_bg;
+            int strokeColorRes = isTrackpadOption ? R.color.layer_trackpad_border : R.color.style_primary;
+            bg.setColor(ContextCompat.getColor(context, bgColorRes));
+            bg.setStroke(strokeWidth, ContextCompat.getColor(context, strokeColorRes));
+        } else {
+            bg.setColor(ContextCompat.getColor(context, R.color.style_surface_bg));
+            bg.setStroke(strokeWidth, ContextCompat.getColor(context, R.color.style_border_soft));
+        }
+        return bg;
     }
 
     private static Dialog createStyledDialog(Context context) {

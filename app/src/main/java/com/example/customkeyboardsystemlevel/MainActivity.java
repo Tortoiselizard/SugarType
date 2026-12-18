@@ -24,6 +24,7 @@ import android.text.Spanned;
 import android.text.style.ForegroundColorSpan;
 import android.text.style.StyleSpan;
 import android.util.TypedValue;
+import android.view.Gravity;
 import android.view.Menu;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
@@ -43,6 +44,7 @@ import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
 import com.example.customkeyboardsystemlevel.config.LayerConfig;
 import com.example.customkeyboardsystemlevel.config.LayerManager;
+import com.example.customkeyboardsystemlevel.config.LayerType;
 import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
@@ -153,6 +155,7 @@ public class MainActivity extends AppCompatActivity {
 
         styleLayoutsCardContainer();
         styleLayersBarContainer();
+        styleTrackpadPanelCard();
 
         binding.buttonOrientationPortrait.setOnClickListener(v -> selectOrientation(Orientation.PORTRAIT));
         binding.buttonOrientationLandscape.setOnClickListener(v -> selectOrientation(Orientation.LANDSCAPE));
@@ -161,6 +164,9 @@ public class MainActivity extends AppCompatActivity {
 
         binding.buttonAddLayer.setOnClickListener(v -> openCreateLayerDialog());
         binding.buttonLayerMenu.setOnClickListener(this::showLayerOptionsMenu);
+        binding.buttonOpenAccessibilitySettings.setOnClickListener(
+                v -> AccessibilityPermissionHelper.openAccessibilitySettings(this)
+        );
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
@@ -737,6 +743,71 @@ public class MainActivity extends AppCompatActivity {
         binding.layersBar.setBackground(barBg);
     }
 
+    private void styleTrackpadPanelCard() {
+        GradientDrawable cardBg = new GradientDrawable();
+        cardBg.setShape(GradientDrawable.RECTANGLE);
+        cardBg.setColor(ContextCompat.getColor(this, R.color.style_surface_bg));
+        cardBg.setCornerRadius(dpToPx(14));
+        cardBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
+        binding.trackpadPanelCard.setBackground(cardBg);
+
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.RECTANGLE);
+        badgeBg.setColor(ContextCompat.getColor(this, R.color.layer_trackpad_bg));
+        badgeBg.setCornerRadius(dpToPx(999));
+        badgeBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.layer_trackpad_border));
+        binding.textViewTrackpadBadge.setBackground(badgeBg);
+    }
+
+    private void refreshTrackpadAccessibilityUi() {
+        if (binding == null) {
+            return;
+        }
+        boolean enabled = AccessibilityPermissionHelper.isAccessibilityServiceEnabled(this);
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setShape(GradientDrawable.RECTANGLE);
+        boxBg.setCornerRadius(dpToPx(12));
+        if (enabled) {
+            boxBg.setColor(ContextCompat.getColor(this, R.color.layout_active_badge_bg));
+            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.layout_active_badge_text));
+            binding.accessibilityStatusBox.setBackground(boxBg);
+            binding.textViewAccessibilityStatus.setText(R.string.trackpad_accessibility_status_on);
+            binding.textViewAccessibilityStatus.setTextColor(
+                    ContextCompat.getColor(this, R.color.layout_active_badge_text)
+            );
+            binding.textViewAccessibilityDescription.setText(R.string.trackpad_accessibility_desc_on);
+            binding.buttonOpenAccessibilitySettings.setVisibility(View.GONE);
+        } else {
+            boxBg.setColor(ContextCompat.getColor(this, R.color.trackpad_warn_bg));
+            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.trackpad_warn_border));
+            binding.accessibilityStatusBox.setBackground(boxBg);
+            binding.textViewAccessibilityStatus.setText(R.string.trackpad_accessibility_status_off);
+            binding.textViewAccessibilityStatus.setTextColor(
+                    ContextCompat.getColor(this, R.color.trackpad_warn_text)
+            );
+            binding.textViewAccessibilityDescription.setText(R.string.trackpad_accessibility_desc_off);
+            binding.buttonOpenAccessibilitySettings.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void updateLayerContentVisibility(LayerConfig currentLayer) {
+        boolean isTrackpad = currentLayer != null && currentLayer.isTrackpad();
+        if (isTrackpad) {
+            binding.recyclerViewList.setVisibility(View.GONE);
+            binding.trackpadLayerContainer.setVisibility(View.VISIBLE);
+            refreshTrackpadAccessibilityUi();
+        } else {
+            binding.trackpadLayerContainer.setVisibility(View.GONE);
+            binding.recyclerViewList.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private String getLayerTypeLabel(LayerType type) {
+        return type == LayerType.TRACKPAD
+                ? getString(R.string.layer_type_trackpad)
+                : getString(R.string.layer_type_normal);
+    }
+
     private void refreshLayersUi() {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
@@ -763,11 +834,12 @@ public class MainActivity extends AppCompatActivity {
         for (int i = 0; i < layers.size(); i++) {
             LayerConfig layer = layers.get(i);
             boolean isSelected = layer.getId().equals(selectedLayerId);
-            TextView chip = buildLayerChip(layer, isSelected, i < layers.size() - 1);
+            View chip = buildLayerChip(layer, isSelected, i < layers.size() - 1);
             binding.layerChipsContainer.addView(chip);
         }
 
         String layerName = currentLayer != null ? currentLayer.getName() : "";
+        LayerType layerType = currentLayer != null ? currentLayer.getType() : LayerType.NORMAL;
         String prefix = getString(R.string.layer_editing_prefix);
         SpannableStringBuilder contextText = new SpannableStringBuilder(prefix);
         contextText.append(" ");
@@ -785,36 +857,80 @@ public class MainActivity extends AppCompatActivity {
                 contextText.length(),
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
         );
+        contextText.append(" ");
+        contextText.append(getString(R.string.layer_editing_type_suffix, getLayerTypeLabel(layerType)));
         binding.textViewEditingLayer.setText(contextText);
 
         int layerCount = layers.size();
         binding.textViewLayerCount.setText(layerCount == 1
                 ? getString(R.string.layer_count_single)
                 : getString(R.string.layer_count_multiple, layerCount));
+
+        updateLayerContentVisibility(currentLayer);
     }
 
-    private TextView buildLayerChip(LayerConfig layer, boolean isSelected, boolean addEndMargin) {
-        TextView chip = new TextView(this);
-        chip.setText(layer.getName());
-        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
-        chip.setTypeface(Typeface.DEFAULT_BOLD);
-        chip.setSingleLine(true);
+    private View buildLayerChip(LayerConfig layer, boolean isSelected, boolean addEndMargin) {
+        boolean isTrackpad = layer.isTrackpad();
+
+        LinearLayout chip = new LinearLayout(this);
+        chip.setOrientation(LinearLayout.HORIZONTAL);
+        chip.setGravity(Gravity.CENTER_VERTICAL);
         chip.setClickable(true);
         chip.setFocusable(true);
-        chip.setPadding(dpToPx(12), dpToPx(6), dpToPx(12), dpToPx(6));
+        chip.setPadding(dpToPx(11), dpToPx(6), dpToPx(11), dpToPx(6));
 
         GradientDrawable chipBg = new GradientDrawable();
         chipBg.setShape(GradientDrawable.RECTANGLE);
         chipBg.setCornerRadius(dpToPx(18));
         if (isSelected) {
             chipBg.setColor(ContextCompat.getColor(this, R.color.style_primary));
-            chip.setTextColor(ContextCompat.getColor(this, R.color.style_on_primary));
         } else {
             chipBg.setColor(ContextCompat.getColor(this, R.color.style_sheet_bg));
-            chipBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.style_border_soft));
-            chip.setTextColor(ContextCompat.getColor(this, R.color.style_text_main));
+            int strokeColor = isTrackpad ? R.color.layer_trackpad_border : R.color.style_border_soft;
+            chipBg.setStroke(dpToPx(1), ContextCompat.getColor(this, strokeColor));
         }
         chip.setBackground(chipBg);
+
+        TextView nameView = new TextView(this);
+        nameView.setText(layer.getName());
+        nameView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        nameView.setTypeface(Typeface.DEFAULT_BOLD);
+        nameView.setSingleLine(true);
+        nameView.setTextColor(ContextCompat.getColor(
+                this,
+                isSelected ? R.color.style_on_primary : R.color.style_text_main
+        ));
+        chip.addView(nameView);
+
+        TextView typeBadge = new TextView(this);
+        typeBadge.setText(getLayerTypeLabel(layer.getType()));
+        typeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        typeBadge.setTypeface(Typeface.DEFAULT_BOLD);
+        typeBadge.setSingleLine(true);
+        typeBadge.setPadding(dpToPx(6), dpToPx(1), dpToPx(6), dpToPx(1));
+
+        GradientDrawable badgeBg = new GradientDrawable();
+        badgeBg.setShape(GradientDrawable.RECTANGLE);
+        badgeBg.setCornerRadius(dpToPx(999));
+        if (isSelected) {
+            badgeBg.setColor(ContextCompat.getColor(this, R.color.layer_chip_tag_selected_bg));
+            typeBadge.setTextColor(ContextCompat.getColor(this, R.color.style_on_primary));
+        } else if (isTrackpad) {
+            badgeBg.setColor(ContextCompat.getColor(this, R.color.layer_trackpad_bg));
+            typeBadge.setTextColor(ContextCompat.getColor(this, R.color.layer_trackpad_text));
+        } else {
+            badgeBg.setColor(ContextCompat.getColor(this, R.color.layer_normal_badge_bg));
+            typeBadge.setTextColor(ContextCompat.getColor(this, R.color.layer_normal_badge_text));
+        }
+        typeBadge.setBackground(badgeBg);
+
+        LinearLayout.LayoutParams badgeLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        );
+        badgeLp.setMarginStart(dpToPx(5));
+        typeBadge.setLayoutParams(badgeLp);
+        chip.addView(typeBadge);
 
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -838,8 +954,13 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void openCreateLayerDialog() {
-        LayerDialogHelper.showCreateDialog(this, cleanName -> {
-            LayerConfig created = configRepository.addLayer(selectedOrientation, selectedLayoutId, cleanName);
+        LayerDialogHelper.showCreateDialog(this, (cleanName, layerType) -> {
+            LayerConfig created = configRepository.addLayer(
+                    selectedOrientation,
+                    selectedLayoutId,
+                    cleanName,
+                    layerType
+            );
             if (created == null) {
                 return;
             }
@@ -849,7 +970,11 @@ public class MainActivity extends AppCompatActivity {
             binding.layersScrollView.post(() -> binding.layersScrollView.fullScroll(View.FOCUS_RIGHT));
             Toast.makeText(
                     this,
-                    getString(R.string.layer_toast_created, created.getName()),
+                    getString(
+                            R.string.layer_toast_created_with_type,
+                            created.getName(),
+                            getLayerTypeLabel(created.getType())
+                    ),
                     Toast.LENGTH_SHORT
             ).show();
         });
@@ -1136,6 +1261,9 @@ public class MainActivity extends AppCompatActivity {
                         FloatingButtonService.isEditingActive()
                 )
         );
+        if (binding != null && binding.trackpadLayerContainer.getVisibility() == View.VISIBLE) {
+            refreshTrackpadAccessibilityUi();
+        }
     }
 
     @Override

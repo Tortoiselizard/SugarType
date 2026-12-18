@@ -189,4 +189,7 @@
     <string name="layout_toast_renamed">Distribución renombrada a «%1$s»</string>
     <string name="layout_toast_deleted">Distribución «%1$s» eliminada</string>
     <string name="layout_toast_min_one">Debe quedar al menos 1 distribución por orientación</string>
+
+    <string name="pointer_accessibility_service_label">SugarType Puntero</string>
+    <string name="pointer_accessibility_service_description">Permite a SugarType ejecutar clics, arrastres y gestos del sistema (Atrás, Inicio y Notificaciones) desde la capa Trackpad. No lee texto, contraseñas ni contenido de otras apps.</string>
 </resources>

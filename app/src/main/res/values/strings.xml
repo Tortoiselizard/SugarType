@@ -173,4 +173,7 @@
     <string name="layout_toast_renamed">Distribución renombrada a «%1$s»</string>
     <string name="layout_toast_deleted">Distribución «%1$s» eliminada</string>
     <string name="layout_toast_min_one">Debe quedar al menos 1 distribución por orientación</string>
+
+    <string name="pointer_accessibility_service_label">SugarType Puntero (Prueba)</string>
+    <string name="pointer_accessibility_service_description">Servicio experimental de SugarType para probar puntero flotante, clics, arrastres y gestos globales. No lee texto ni contenido de otras apps.</string>
 </resources>

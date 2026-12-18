@@ -149,4 +149,22 @@ public class SuggestionDisplayPolicyTest {
         assertTrue("Mediana demasiado lenta: " + medianMs + " ms", medianMs < 5.0);
         assertTrue("P90 demasiado lento: " + p90Ms + " ms", p90Ms < 5.0);
     }
+
+    @Test
+    public void calculatesCapsuleWidthAndHalfHeightCornerRadiusForSuggestionButtons() {
+        assertEquals(144, SuggestionDisplayPolicy.calculateButtonWidthDp(60, true));
+        assertEquals(60, SuggestionDisplayPolicy.calculateButtonWidthDp(60, false));
+        assertEquals(96, SuggestionDisplayPolicy.calculateButtonWidthDp(40, true));
+        assertEquals(40, SuggestionDisplayPolicy.calculateButtonWidthDp(40, false));
+        assertEquals(192, SuggestionDisplayPolicy.calculateButtonWidthDp(80, true));
+        assertEquals(80, SuggestionDisplayPolicy.calculateButtonWidthDp(80, false));
+        assertEquals(0, SuggestionDisplayPolicy.calculateButtonWidthDp(0, true));
+
+        assertEquals(30.0f, SuggestionDisplayPolicy.calculateCapsuleCornerRadius(60.0f), 0.001f);
+        assertEquals(90.0f, SuggestionDisplayPolicy.calculateCapsuleCornerRadius(180.0f), 0.001f);
+        assertEquals(0.0f, SuggestionDisplayPolicy.calculateCapsuleCornerRadius(-10.0f), 0.001f);
+
+        assertEquals(12, SuggestionDisplayPolicy.calculateHorizontalPaddingDp(true));
+        assertEquals(0, SuggestionDisplayPolicy.calculateHorizontalPaddingDp(false));
+    }
 }

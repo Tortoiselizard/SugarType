@@ -2424,12 +2424,20 @@ public class FloatingButtonService extends Service {
         int newSizeDp = ButtonConfig.clampSizeDp(requestedSizeDp);
         if (newSizeDp != oldSizeDp) {
             float density = getResources().getDisplayMetrics().density;
-            int oldSizePx = Math.round(oldSizeDp * density);
-            int newSizePx = Math.round(newSizeDp * density);
-            int deltaHalfPx = (newSizePx - oldSizePx) / 2;
+            boolean isSuggestion = target.view.isSuggestionAction();
+            int oldWidthPx = Math.round(
+                    SuggestionDisplayPolicy.calculateButtonWidthDp(oldSizeDp, isSuggestion) * density
+            );
+            int newWidthPx = Math.round(
+                    SuggestionDisplayPolicy.calculateButtonWidthDp(newSizeDp, isSuggestion) * density
+            );
+            int oldHeightPx = Math.round(oldSizeDp * density);
+            int newHeightPx = Math.round(newSizeDp * density);
+            int deltaHalfWidthPx = (newWidthPx - oldWidthPx) / 2;
+            int deltaHalfHeightPx = (newHeightPx - oldHeightPx) / 2;
 
-            target.params.x = Math.max(0, target.params.x - deltaHalfPx);
-            target.params.y = Math.max(0, target.params.y - deltaHalfPx);
+            target.params.x = Math.max(0, target.params.x - deltaHalfWidthPx);
+            target.params.y = Math.max(0, target.params.y - deltaHalfHeightPx);
             target.view.setSizeDp(newSizeDp);
             if (target.view.getParent() != null) {
                 windowManager.updateViewLayout(target.view, target.params);

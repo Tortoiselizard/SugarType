@@ -259,6 +259,9 @@ public class StatefulButtonView extends FrameLayout {
     public void setSizeDp(int sizeDp) {
         this.sizeDp = ButtonConfig.clampSizeDp(sizeDp);
         applySize();
+        if (suggestionAction) {
+            updateButtonState();
+        }
     }
 
     public int getSizeDp() {
@@ -389,18 +392,20 @@ public class StatefulButtonView extends FrameLayout {
         if (button == null) {
             return;
         }
-        int sizePx = Math.round(dpToPx(getContext(), sizeDp));
+        int heightPx = Math.round(dpToPx(getContext(), sizeDp));
+        int widthDp = SuggestionDisplayPolicy.calculateButtonWidthDp(sizeDp, suggestionAction);
+        int widthPx = Math.round(dpToPx(getContext(), widthDp));
         ViewGroup.LayoutParams lp = button.getLayoutParams();
         if (lp != null) {
-            lp.width = sizePx;
-            lp.height = sizePx;
+            lp.width = widthPx;
+            lp.height = heightPx;
             button.setLayoutParams(lp);
         }
         if (hintsOverlay != null) {
             ViewGroup.LayoutParams hintLp = hintsOverlay.getLayoutParams();
             if (hintLp != null) {
-                hintLp.width = sizePx;
-                hintLp.height = sizePx;
+                hintLp.width = widthPx;
+                hintLp.height = heightPx;
                 hintsOverlay.setLayoutParams(hintLp);
             }
         }
@@ -412,13 +417,14 @@ public class StatefulButtonView extends FrameLayout {
         if (button == null) {
             return;
         }
+        int horizontalPaddingDp = SuggestionDisplayPolicy.calculateHorizontalPaddingDp(suggestionAction);
+        int horizontalPaddingPx = horizontalPaddingDp > 0
+                ? Math.round(dpToPx(getContext(), horizontalPaddingDp))
+                : 0;
         if (SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
                 suggestionAction,
                 currentState == State.EDITING
         )) {
-            int horizontalPaddingPx = Math.round(
-                    dpToPx(getContext(), SuggestionDisplayPolicy.SUGGESTION_HORIZONTAL_PADDING_DP)
-            );
             button.setSingleLine(true);
             button.setMaxLines(1);
             button.setEllipsize(TextUtils.TruncateAt.END);
@@ -427,7 +433,7 @@ public class StatefulButtonView extends FrameLayout {
             button.setSingleLine(false);
             button.setMaxLines(Integer.MAX_VALUE);
             button.setEllipsize(null);
-            button.setPadding(0, 0, 0, 0);
+            button.setPadding(horizontalPaddingPx, 0, horizontalPaddingPx, 0);
         }
     }
 
@@ -535,7 +541,7 @@ public class StatefulButtonView extends FrameLayout {
             hintsOverlay.setHints(directionalHints);
         }
         applyTextPresentation();
-        applyTextSize();
+        applySize();
         updateButtonLabel();
         updateButtonState();
     }
@@ -750,7 +756,7 @@ public class StatefulButtonView extends FrameLayout {
         float density = getResources().getDisplayMetrics().density;
 
         GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.OVAL);
+        applyButtonShape(background, density, 0);
 
         boolean hasModifier = hasAnyModifier();
 
@@ -881,6 +887,18 @@ public class StatefulButtonView extends FrameLayout {
         }
     }
 
+    private void applyButtonShape(GradientDrawable drawable, float density, int insetPx) {
+        if (suggestionAction) {
+            drawable.setShape(GradientDrawable.RECTANGLE);
+            float effectiveHeightPx = Math.max(0f, (sizeDp * density) - (2f * insetPx));
+            drawable.setCornerRadius(
+                    SuggestionDisplayPolicy.calculateCapsuleCornerRadius(effectiveHeightPx)
+            );
+        } else {
+            drawable.setShape(GradientDrawable.OVAL);
+        }
+    }
+
     private Drawable buildModifierDrawable(
             int fillColor,
             int borderColor,
@@ -889,18 +907,19 @@ public class StatefulButtonView extends FrameLayout {
             int glowInsetDp,
             float density
     ) {
+        int insetPx = Math.max(1, Math.round(glowInsetDp * density));
+
         GradientDrawable glow = new GradientDrawable();
-        glow.setShape(GradientDrawable.OVAL);
+        applyButtonShape(glow, density, 0);
         glow.setColor(glowColor);
 
         GradientDrawable circle = new GradientDrawable();
-        circle.setShape(GradientDrawable.OVAL);
+        applyButtonShape(circle, density, insetPx);
         circle.setColor(fillColor);
         int strokePx = Math.max(1, Math.round(borderWidthDp * density));
         circle.setStroke(strokePx, borderColor);
 
         LayerDrawable layers = new LayerDrawable(new Drawable[]{glow, circle});
-        int insetPx = Math.max(1, Math.round(glowInsetDp * density));
         layers.setLayerInset(1, insetPx, insetPx, insetPx, insetPx);
         return layers;
     }

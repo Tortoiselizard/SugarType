@@ -8,7 +8,9 @@ import java.util.EnumMap;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
 
 public class KeyboardConfigSerializerTest {
 
@@ -70,5 +72,44 @@ public class KeyboardConfigSerializerTest {
         assertEquals(100, btn.getX());
         assertEquals(200, btn.getY());
         assertEquals(SuggestionAnchorEdge.LEFT, btn.getSuggestionAnchorEdge());
+        assertFalse(restored.isFloatingBallEnabled());
+    }
+
+    @Test
+    public void roundTripsFloatingBallEnabledFlag() {
+        LayerConfig base = new LayerConfig("base", "Base");
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 40, 200)),
+                Collections.singletonList(base),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+
+        KeyboardConfig enabledConfig = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(layout),
+                activeIds,
+                true,
+                true,
+                true
+        );
+        KeyboardConfig restoredEnabled = KeyboardConfigSerializer.fromJson(
+                KeyboardConfigSerializer.toJson(enabledConfig)
+        );
+        assertTrue(restoredEnabled.isFloatingBallEnabled());
+        assertEquals(enabledConfig, restoredEnabled);
+
+        KeyboardConfig disabledConfig = enabledConfig.copy();
+        disabledConfig.setFloatingBallEnabled(false);
+        KeyboardConfig restoredDisabled = KeyboardConfigSerializer.fromJson(
+                KeyboardConfigSerializer.toJson(disabledConfig)
+        );
+        assertFalse(restoredDisabled.isFloatingBallEnabled());
+        assertEquals(disabledConfig, restoredDisabled);
     }
 }

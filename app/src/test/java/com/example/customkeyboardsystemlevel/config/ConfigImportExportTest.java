@@ -1025,6 +1025,48 @@ public class ConfigImportExportTest {
         assertEquals(savedBefore, storage.getConfigJson());
     }
 
+    @Test
+    public void roundTripsAndValidatesFloatingBallEnabled() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig original = buildRichConfig();
+        original.setFloatingBallEnabled(true);
+        String exported = ConfigImportExport.exportConfig(original);
+        ConfigImportExport.ImportResult imported = repo.importConfigJson(exported);
+        assertTrue(imported.isSuccess());
+        assertTrue(repo.load().isFloatingBallEnabled());
+
+        original.setFloatingBallEnabled(false);
+        ConfigImportExport.ImportResult importedOff = repo.importConfigJson(
+                ConfigImportExport.exportConfig(original)
+        );
+        assertTrue(importedOff.isSuccess());
+        assertFalse(repo.load().isFloatingBallEnabled());
+
+        // Archivo viejo sin floatingBallEnabled pasa y queda apagado por defecto
+        String legacyJson = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"buttons\": [{\"id\": \"1\", \"x\": 30, \"y\": 120, \"widthDp\": 60, \"heightDp\": 60}],"
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        ConfigImportExport.ImportResult legacyResult = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(legacyResult.isSuccess());
+        assertFalse(legacyResult.getConfig().isFloatingBallEnabled());
+
+        // Tipo inválido se rechaza sin alterar lo guardado
+        String savedBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+        String invalidString = "{\"schemaVersion\": 1, \"floatingBallEnabled\": \"si\","
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        String invalidNumber = "{\"schemaVersion\": 1, \"floatingBallEnabled\": 1,"
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        assertRejected(repo, invalidString, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, invalidNumber, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedBefore, storage.getConfigJson());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

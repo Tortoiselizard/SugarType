@@ -11,12 +11,14 @@ public final class KeyboardConfig {
     public static final int CURRENT_SCHEMA_VERSION = 1;
     public static final boolean DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED = true;
     public static final boolean DEFAULT_USER_WORD_LEARNING_ENABLED = true;
+    public static final boolean DEFAULT_FLOATING_BALL_ENABLED = false;
 
     private final int schemaVersion;
     private final List<KeyboardLayoutConfig> layouts;
     private final Map<Orientation, String> activeLayoutIds;
     private boolean floatingButtonAnimationEnabled;
     private boolean userWordLearningEnabled;
+    private boolean floatingBallEnabled;
 
     public KeyboardConfig(
             int schemaVersion,
@@ -54,6 +56,24 @@ public final class KeyboardConfig {
             boolean floatingButtonAnimationEnabled,
             boolean userWordLearningEnabled
     ) {
+        this(
+                schemaVersion,
+                layouts,
+                activeLayoutIds,
+                floatingButtonAnimationEnabled,
+                userWordLearningEnabled,
+                DEFAULT_FLOATING_BALL_ENABLED
+        );
+    }
+
+    public KeyboardConfig(
+            int schemaVersion,
+            List<KeyboardLayoutConfig> layouts,
+            Map<Orientation, String> activeLayoutIds,
+            boolean floatingButtonAnimationEnabled,
+            boolean userWordLearningEnabled,
+            boolean floatingBallEnabled
+    ) {
         this.schemaVersion = schemaVersion > 0 ? schemaVersion : CURRENT_SCHEMA_VERSION;
         this.layouts = new ArrayList<>();
         if (layouts != null) {
@@ -73,6 +93,7 @@ public final class KeyboardConfig {
         }
         this.floatingButtonAnimationEnabled = floatingButtonAnimationEnabled;
         this.userWordLearningEnabled = userWordLearningEnabled;
+        this.floatingBallEnabled = floatingBallEnabled;
     }
 
     public int getSchemaVersion() {
@@ -93,6 +114,14 @@ public final class KeyboardConfig {
 
     public void setUserWordLearningEnabled(boolean userWordLearningEnabled) {
         this.userWordLearningEnabled = userWordLearningEnabled;
+    }
+
+    public boolean isFloatingBallEnabled() {
+        return floatingBallEnabled;
+    }
+
+    public void setFloatingBallEnabled(boolean floatingBallEnabled) {
+        this.floatingBallEnabled = floatingBallEnabled;
     }
 
     public List<KeyboardLayoutConfig> getLayouts() {
@@ -211,7 +240,8 @@ public final class KeyboardConfig {
                 layouts,
                 activeLayoutIds,
                 floatingButtonAnimationEnabled,
-                userWordLearningEnabled
+                userWordLearningEnabled,
+                floatingBallEnabled
         );
     }
 
@@ -227,6 +257,7 @@ public final class KeyboardConfig {
         return schemaVersion == that.schemaVersion
                 && floatingButtonAnimationEnabled == that.floatingButtonAnimationEnabled
                 && userWordLearningEnabled == that.userWordLearningEnabled
+                && floatingBallEnabled == that.floatingBallEnabled
                 && Objects.equals(layouts, that.layouts)
                 && Objects.equals(activeLayoutIds, that.activeLayoutIds);
     }
@@ -237,6 +268,7 @@ public final class KeyboardConfig {
                 schemaVersion,
                 floatingButtonAnimationEnabled,
                 userWordLearningEnabled,
+                floatingBallEnabled,
                 layouts,
                 activeLayoutIds
         );

@@ -41,7 +41,8 @@ public final class ButtonStyleEditorDialog {
         void onGeneralStyleSaved(
                 ButtonStyle style,
                 boolean animationEnabled,
-                boolean userWordLearningEnabled
+                boolean userWordLearningEnabled,
+                boolean floatingBallEnabled
         );
     }
 
@@ -98,6 +99,7 @@ public final class ButtonStyleEditorDialog {
     private int draftBorderWidthDp;
     private boolean draftAnimationEnabled;
     private boolean draftUserWordLearningEnabled;
+    private boolean draftFloatingBallEnabled;
     private boolean updatingControls = false;
 
     private StatefulButtonView previewButton;
@@ -113,6 +115,8 @@ public final class ButtonStyleEditorDialog {
     private SwitchCompat switchButtonAnimation;
     private View cardWordLearningToggle;
     private SwitchCompat switchWordLearning;
+    private View cardFloatingBallToggle;
+    private SwitchCompat switchFloatingBall;
 
     private ButtonStyleEditorDialog(
             Context context,
@@ -123,6 +127,7 @@ public final class ButtonStyleEditorDialog {
             boolean showGeneralPreferences,
             boolean initialAnimationEnabled,
             boolean initialUserWordLearningEnabled,
+            boolean initialFloatingBallEnabled,
             @Nullable OnStyleSavedListener listener,
             @Nullable OnGeneralStyleSavedListener generalListener,
             @Nullable OnUseGeneralStyleListener useGeneralListener
@@ -134,6 +139,7 @@ public final class ButtonStyleEditorDialog {
         this.showGeneralPreferences = showGeneralPreferences;
         this.draftAnimationEnabled = initialAnimationEnabled;
         this.draftUserWordLearningEnabled = initialUserWordLearningEnabled;
+        this.draftFloatingBallEnabled = initialFloatingBallEnabled;
         this.listener = listener;
         this.generalListener = generalListener;
         this.useGeneralListener = useGeneralListener;
@@ -159,6 +165,7 @@ public final class ButtonStyleEditorDialog {
             ButtonStyle initialStyle,
             boolean initialAnimationEnabled,
             boolean initialUserWordLearningEnabled,
+            boolean initialFloatingBallEnabled,
             OnGeneralStyleSavedListener listener
     ) {
         ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
@@ -170,6 +177,7 @@ public final class ButtonStyleEditorDialog {
                 true,
                 initialAnimationEnabled,
                 initialUserWordLearningEnabled,
+                initialFloatingBallEnabled,
                 null,
                 listener,
                 null
@@ -193,6 +201,7 @@ public final class ButtonStyleEditorDialog {
                 false,
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
+                KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED,
                 listener,
                 null,
                 null
@@ -226,6 +235,7 @@ public final class ButtonStyleEditorDialog {
                 false,
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
+                KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED,
                 saveListener,
                 null,
                 useGeneralListener
@@ -327,6 +337,8 @@ public final class ButtonStyleEditorDialog {
         switchButtonAnimation = contentView.findViewById(R.id.switchButtonAnimation);
         cardWordLearningToggle = contentView.findViewById(R.id.cardWordLearningToggle);
         switchWordLearning = contentView.findViewById(R.id.switchWordLearning);
+        cardFloatingBallToggle = contentView.findViewById(R.id.cardFloatingBallToggle);
+        switchFloatingBall = contentView.findViewById(R.id.switchFloatingBall);
 
         if (showGeneralPreferences) {
             cardAnimationToggle.setVisibility(View.VISIBLE);
@@ -346,9 +358,19 @@ public final class ButtonStyleEditorDialog {
                 draftUserWordLearningEnabled = isChecked;
             });
             cardWordLearningToggle.setOnClickListener(v -> switchWordLearning.toggle());
+
+            cardFloatingBallToggle.setVisibility(View.VISIBLE);
+            switchFloatingBall.setOnCheckedChangeListener((buttonView, isChecked) -> {
+                if (updatingControls) {
+                    return;
+                }
+                draftFloatingBallEnabled = isChecked;
+            });
+            cardFloatingBallToggle.setOnClickListener(v -> switchFloatingBall.toggle());
         } else {
             cardAnimationToggle.setVisibility(View.GONE);
             cardWordLearningToggle.setVisibility(View.GONE);
+            cardFloatingBallToggle.setVisibility(View.GONE);
         }
 
         MaterialButton resetButton = contentView.findViewById(R.id.buttonResetStyle);
@@ -400,6 +422,7 @@ public final class ButtonStyleEditorDialog {
                 loadDraftFromStyle(ButtonStyle.defaultTranslucent());
                 draftAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
                 draftUserWordLearningEnabled = KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED;
+                draftFloatingBallEnabled = KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED;
                 renderAll();
             });
         }
@@ -412,7 +435,8 @@ public final class ButtonStyleEditorDialog {
                 generalListener.onGeneralStyleSaved(
                         draftStyle,
                         draftAnimationEnabled,
-                        draftUserWordLearningEnabled
+                        draftUserWordLearningEnabled,
+                        draftFloatingBallEnabled
                 );
             } else if (listener != null) {
                 listener.onStyleSaved(draftStyle);
@@ -457,6 +481,9 @@ public final class ButtonStyleEditorDialog {
             }
             if (showGeneralPreferences && switchWordLearning != null) {
                 switchWordLearning.setChecked(draftUserWordLearningEnabled);
+            }
+            if (showGeneralPreferences && switchFloatingBall != null) {
+                switchFloatingBall.setChecked(draftFloatingBallEnabled);
             }
         } finally {
             updatingControls = false;

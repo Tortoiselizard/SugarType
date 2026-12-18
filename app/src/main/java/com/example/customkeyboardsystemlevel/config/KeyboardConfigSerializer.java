@@ -14,6 +14,7 @@ public final class KeyboardConfigSerializer {
     static final String KEY_SCHEMA_VERSION = "schemaVersion";
     static final String KEY_FLOATING_BUTTON_ANIMATION_ENABLED = "floatingButtonAnimationEnabled";
     static final String KEY_USER_WORD_LEARNING_ENABLED = "userWordLearningEnabled";
+    static final String KEY_FLOATING_BALL_ENABLED = "floatingBallEnabled";
     static final String KEY_ACTIVE_LAYOUT_IDS = "activeLayoutIds";
     static final String KEY_LAYOUTS = "layouts";
 
@@ -77,6 +78,7 @@ public final class KeyboardConfigSerializer {
         root.put(KEY_SCHEMA_VERSION, config.getSchemaVersion());
         root.put(KEY_FLOATING_BUTTON_ANIMATION_ENABLED, config.isFloatingButtonAnimationEnabled());
         root.put(KEY_USER_WORD_LEARNING_ENABLED, config.isUserWordLearningEnabled());
+        root.put(KEY_FLOATING_BALL_ENABLED, config.isFloatingBallEnabled());
 
         JSONObject activeIdsObj = new JSONObject();
         for (Map.Entry<Orientation, String> entry : config.getActiveLayoutIds().entrySet()) {
@@ -107,6 +109,10 @@ public final class KeyboardConfigSerializer {
             boolean userWordLearningEnabled = root.optBoolean(
                     KEY_USER_WORD_LEARNING_ENABLED,
                     KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED
+            );
+            boolean floatingBallEnabled = root.optBoolean(
+                    KEY_FLOATING_BALL_ENABLED,
+                    KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED
             );
 
             Map<Orientation, String> activeLayoutIds = new EnumMap<>(Orientation.class);
@@ -139,7 +145,8 @@ public final class KeyboardConfigSerializer {
                     layouts,
                     activeLayoutIds,
                     floatingButtonAnimationEnabled,
-                    userWordLearningEnabled
+                    userWordLearningEnabled,
+                    floatingBallEnabled
             );
         } catch (JSONException e) {
             throw new IllegalArgumentException("Failed to parse keyboard configuration JSON", e);

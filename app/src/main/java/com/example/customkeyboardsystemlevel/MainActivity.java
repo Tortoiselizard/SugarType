@@ -179,6 +179,7 @@ public class MainActivity extends AppCompatActivity {
         refreshSelectedLayout();
         sendDataListBroadcast();
         checkOverlayPermission();
+        FloatingBallService.syncWithConfig(this);
     }
 
     @Override
@@ -396,6 +397,7 @@ public class MainActivity extends AppCompatActivity {
                 currentStyle,
                 config.isFloatingButtonAnimationEnabled(),
                 config.isUserWordLearningEnabled(),
+                config.isFloatingBallEnabled(),
                 this::saveGeneralStyle
         );
     }
@@ -403,7 +405,8 @@ public class MainActivity extends AppCompatActivity {
     private void saveGeneralStyle(
             ButtonStyle newStyle,
             boolean animationEnabled,
-            boolean userWordLearningEnabled
+            boolean userWordLearningEnabled,
+            boolean floatingBallEnabled
     ) {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
@@ -413,9 +416,19 @@ public class MainActivity extends AppCompatActivity {
         activeLayout.setDefaultStyle(newStyle);
         config.setFloatingButtonAnimationEnabled(animationEnabled);
         config.setUserWordLearningEnabled(userWordLearningEnabled);
+        config.setFloatingBallEnabled(floatingBallEnabled);
         configRepository.save(config);
         adapter.notifyDataSetChanged();
         LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));
+        if (floatingBallEnabled && !FloatingBallService.canDrawOverlays(this)) {
+            Toast.makeText(
+                    this,
+                    R.string.floating_ball_overlay_permission_needed,
+                    Toast.LENGTH_LONG
+            ).show();
+            checkOverlayPermission();
+        }
+        FloatingBallService.syncWithConfig(this);
     }
 
     private void openButtonStyleEditor(int itemNumber) {
@@ -1214,6 +1227,7 @@ public class MainActivity extends AppCompatActivity {
         selectedLayerId = null;
         refreshSelectedLayout(false);
         sendConfigImportedBroadcast();
+        FloatingBallService.syncWithConfig(this);
         Toast.makeText(this, R.string.backup_import_success, Toast.LENGTH_SHORT).show();
     }
 
@@ -1244,6 +1258,7 @@ public class MainActivity extends AppCompatActivity {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 if (Settings.canDrawOverlays(this)) {
                     Toast.makeText(this, "Permiso concedido para superponer apps.", Toast.LENGTH_SHORT).show();
+                    FloatingBallService.syncWithConfig(this);
                 } else {
                     Toast.makeText(this, "Permiso denegado. El botón flotante no funcionará.", Toast.LENGTH_LONG).show();
                 }
@@ -1273,6 +1288,7 @@ public class MainActivity extends AppCompatActivity {
         if (binding != null && binding.trackpadLayerContainer.getVisibility() == View.VISIBLE) {
             refreshTrackpadAccessibilityUi();
         }
+        FloatingBallService.syncWithConfig(this);
     }
 
     @Override

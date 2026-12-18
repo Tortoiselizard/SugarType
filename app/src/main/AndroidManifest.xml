@@ -41,6 +41,11 @@
             android:exported="false"/>
 
         <service
+            android:name=".FloatingBallService"
+            android:enabled="true"
+            android:exported="false"/>
+
+        <service
             android:name=".PointerAccessibilityService"
             android:label="@string/pointer_accessibility_service_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"

@@ -645,6 +645,7 @@ public class CustomKeyboardApp extends InputMethodService {
         KeyboardConfig config = configRepository.load();
         boolean previousLearningEnabled = userWordLearningEnabled;
         userWordLearningEnabled = config.isUserWordLearningEnabled();
+        FloatingBallService.syncWithConfig(this);
         KeyboardLayoutConfig activeLayout = KeyboardConfigRepository.resolveActiveLayout(
                 config,
                 targetOrientation

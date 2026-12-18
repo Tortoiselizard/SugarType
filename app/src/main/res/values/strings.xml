@@ -202,4 +202,5 @@
     <string name="edit_size_axis_width">Ancho</string>
     <string name="edit_size_axis_height">Alto</string>
     <string name="edit_size_trackpad_hint">Arrastra el panel o el botón para moverlos. El cambio se guarda al salir.</string>
+    <string name="trackpad_accessibility_required_toast">Activa Accesibilidad de SugarType para usar clics y gestos</string>
 </resources>

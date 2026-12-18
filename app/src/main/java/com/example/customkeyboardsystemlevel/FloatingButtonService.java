@@ -13,6 +13,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.view.Display;
@@ -26,6 +27,7 @@ import android.view.WindowManager;
 import android.widget.FrameLayout;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
@@ -144,8 +146,30 @@ public class FloatingButtonService extends Service {
     private WindowManager.LayoutParams swipeTrailOverlayParams = null;
     private boolean swipeTrailOverlayAttached = false;
 
-    // Vistas y estado de la capa Trackpad (SUG-100)
+    // Vistas y estado de la capa Trackpad (SUG-100 / SUG-101)
+    private static final long TRACKPAD_DRAG_MIN_DURATION_MS = 180L;
+    private static final long TRACKPAD_DRAG_MAX_DURATION_MS = 600L;
+    private static final long TRACKPAD_A11Y_NOTICE_COOLDOWN_MS = 3500L;
+    private static final long TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS = 45L;
+    private static final long TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS = 140L;
+    private static final float TRACKPAD_PASSTHROUGH_MARGIN_DP = 6f;
     private final TrackpadPointerController pointerController = new TrackpadPointerController();
+    private TrackpadGestureController trackpadGestureController = null;
+    private Runnable pendingTrackpadClickRunnable = null;
+    private boolean trackpadPassthroughActive = false;
+    private Runnable trackpadPassthroughDispatchRunnable = null;
+    private Runnable trackpadPassthroughRestoreRunnable = null;
+    private final float[] trackpadPanelScreenRect = new float[4];
+    private final int[] trackpadPanelLocationTmp = new int[2];
+    private boolean trackpadAccessibilityDragActive = false;
+    private float trackpadDragStartX = 0f;
+    private float trackpadDragStartY = 0f;
+    private long trackpadDragStartMs = 0L;
+    private long lastTrackpadA11yNoticeMs = 0L;
+    private Toast trackpadA11yToast = null;
+    private String lastTrackpadGesture = "-";
+    private int trackpadGestureSeq = 0;
+    private int trackpadA11yNoticeCount = 0;
     private TrackpadPanelView trackpadPanelView = null;
     private WindowManager.LayoutParams trackpadPanelParams = null;
     private boolean trackpadPanelAttached = false;
@@ -2678,6 +2702,7 @@ public class FloatingButtonService extends Service {
     }
 
     private void hideTrackpadViews() {
+        cancelTrackpadGestures();
         if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL
                 || editSelectionTarget == EditSelectionTarget.TRACKPAD_SWITCH_BUTTON) {
             hideEditSizeBar();
@@ -2829,6 +2854,346 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private void cancelPendingTrackpadClick() {
+        if (pendingTrackpadClickRunnable != null) {
+            mainHandler.removeCallbacks(pendingTrackpadClickRunnable);
+            pendingTrackpadClickRunnable = null;
+        }
+    }
+
+    private void cancelTrackpadGestures() {
+        cancelPendingTrackpadClick();
+        cancelTrackpadPassthrough(true);
+        if (trackpadGestureController != null) {
+            trackpadGestureController.reset();
+            trackpadGestureController = null;
+        }
+        if (trackpadAccessibilityDragActive) {
+            trackpadAccessibilityDragActive = false;
+            PointerAccessibilityService.cancelDrag();
+        }
+    }
+
+    private boolean getTrackpadPanelScreenRect(float[] outRect) {
+        if (!trackpadPanelAttached || trackpadPanelView == null || outRect == null || outRect.length < 4) {
+            return false;
+        }
+        int width = trackpadPanelView.getWidth() > 0
+                ? trackpadPanelView.getWidth()
+                : trackpadPanelView.getPanelWidthPx();
+        int height = trackpadPanelView.getHeight() > 0
+                ? trackpadPanelView.getHeight()
+                : trackpadPanelView.getPanelHeightPx();
+        if (width <= 0 || height <= 0) {
+            return false;
+        }
+        trackpadPanelView.getLocationOnScreen(trackpadPanelLocationTmp);
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        float marginPx = Math.max(8f, TRACKPAD_PASSTHROUGH_MARGIN_DP * density);
+        outRect[0] = trackpadPanelLocationTmp[0] - marginPx;
+        outRect[1] = trackpadPanelLocationTmp[1] - marginPx;
+        outRect[2] = trackpadPanelLocationTmp[0] + width + marginPx;
+        outRect[3] = trackpadPanelLocationTmp[1] + height + marginPx;
+        return true;
+    }
+
+    private boolean doesTrackpadGestureTouchPanel(
+            float startX,
+            float startY,
+            float endX,
+            float endY
+    ) {
+        if (!getTrackpadPanelScreenRect(trackpadPanelScreenRect)) {
+            return false;
+        }
+        return TrackpadGestureController.doesSegmentIntersectRect(
+                startX,
+                startY,
+                endX,
+                endY,
+                trackpadPanelScreenRect[0],
+                trackpadPanelScreenRect[1],
+                trackpadPanelScreenRect[2],
+                trackpadPanelScreenRect[3]
+        );
+    }
+
+    private void setTrackpadPanelTouchable(boolean touchable) {
+        if (!trackpadPanelAttached || trackpadPanelView == null
+                || trackpadPanelParams == null || windowManager == null) {
+            return;
+        }
+        int baseFlags = flagsForState(currentButtonState, buttonsVisible);
+        int desiredFlags = touchable
+                ? baseFlags
+                : (baseFlags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+        if (trackpadPanelParams.flags == desiredFlags) {
+            return;
+        }
+        trackpadPanelParams.flags = desiredFlags;
+        if (trackpadPanelView.getParent() != null) {
+            try {
+                windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
+            } catch (IllegalArgumentException e) {
+                // Vista ya desadjuntada.
+            }
+        }
+    }
+
+    private void cancelTrackpadPassthrough(boolean restoreTouchable) {
+        if (trackpadPassthroughDispatchRunnable != null) {
+            mainHandler.removeCallbacks(trackpadPassthroughDispatchRunnable);
+            trackpadPassthroughDispatchRunnable = null;
+        }
+        if (trackpadPassthroughRestoreRunnable != null) {
+            mainHandler.removeCallbacks(trackpadPassthroughRestoreRunnable);
+            trackpadPassthroughRestoreRunnable = null;
+        }
+        trackpadPassthroughActive = false;
+        if (restoreTouchable) {
+            setTrackpadPanelTouchable(true);
+        }
+    }
+
+    /**
+     * Despacha un clic o arrastre de Accesibilidad. Si el gesto cae sobre o cruza el propio
+     * {@link TrackpadPanelView}, lo vuelve temporalmente {@code FLAG_NOT_TOUCHABLE} para que
+     * el gesto atraviese el panel traslúcido hasta la app de detrás sin realimentar el panel
+     * (evita bucles de clics, movimientos duplicados o gestos de borde falsos).
+     */
+    private void dispatchTrackpadAccessibilityGesture(
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            final long gestureDurationMs,
+            final Runnable dispatchAction
+    ) {
+        if (!doesTrackpadGestureTouchPanel(startX, startY, endX, endY)) {
+            dispatchAction.run();
+            return;
+        }
+        cancelTrackpadPassthrough(false);
+        trackpadPassthroughActive = true;
+        setTrackpadPanelTouchable(false);
+
+        final long restoreDelayMs = Math.max(1L, gestureDurationMs)
+                + TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS;
+        trackpadPassthroughDispatchRunnable = new Runnable() {
+            @Override
+            public void run() {
+                trackpadPassthroughDispatchRunnable = null;
+                if (!trackpadPassthroughActive
+                        || !buttonsVisible
+                        || !trackpadPanelAttached
+                        || currentButtonState != StatefulButtonView.State.WORKING
+                        || !PointerAccessibilityService.isServiceActive()) {
+                    cancelTrackpadPassthrough(true);
+                    return;
+                }
+                dispatchAction.run();
+                trackpadPassthroughRestoreRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        trackpadPassthroughRestoreRunnable = null;
+                        cancelTrackpadPassthrough(true);
+                    }
+                };
+                mainHandler.postDelayed(trackpadPassthroughRestoreRunnable, restoreDelayMs);
+            }
+        };
+        mainHandler.postDelayed(
+                trackpadPassthroughDispatchRunnable,
+                TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS
+        );
+    }
+
+    private void recordTrackpadGesture(String gestureName) {
+        lastTrackpadGesture = gestureName != null ? gestureName : "-";
+        trackpadGestureSeq++;
+    }
+
+    private void showTrackpadAccessibilityRequiredNotice() {
+        long now = SystemClock.uptimeMillis();
+        if (lastTrackpadA11yNoticeMs > 0L
+                && (now - lastTrackpadA11yNoticeMs) < TRACKPAD_A11Y_NOTICE_COOLDOWN_MS) {
+            return;
+        }
+        lastTrackpadA11yNoticeMs = now;
+        trackpadA11yNoticeCount++;
+        if (trackpadA11yToast != null) {
+            trackpadA11yToast.cancel();
+        }
+        trackpadA11yToast = Toast.makeText(
+                this,
+                R.string.trackpad_accessibility_required_toast,
+                Toast.LENGTH_SHORT
+        );
+        trackpadA11yToast.show();
+    }
+
+    private TrackpadGestureController createTrackpadGestureController() {
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        return new TrackpadGestureController(density, new TrackpadGestureController.Listener() {
+            @Override
+            public void onPointerMove(float dx, float dy) {
+                if (pointerController.moveBy(dx, dy)) {
+                    updateMousePointerLayout();
+                }
+            }
+
+            @Override
+            public void onSingleClick() {
+                recordTrackpadGesture("click");
+                if (!PointerAccessibilityService.isServiceActive()) {
+                    showTrackpadAccessibilityRequiredNotice();
+                    return;
+                }
+                final float clickX = pointerController.getPointerX();
+                final float clickY = pointerController.getPointerY();
+                dispatchTrackpadAccessibilityGesture(
+                        clickX,
+                        clickY,
+                        clickX,
+                        clickY,
+                        PointerActionController.DEFAULT_CLICK_DURATION_MS,
+                        new Runnable() {
+                            @Override
+                            public void run() {
+                                PointerAccessibilityService.click(clickX, clickY);
+                            }
+                        }
+                );
+            }
+
+            @Override
+            public void onDragStart() {
+                recordTrackpadGesture("drag_start");
+                if (!PointerAccessibilityService.isServiceActive()) {
+                    trackpadAccessibilityDragActive = false;
+                    showTrackpadAccessibilityRequiredNotice();
+                    return;
+                }
+                // En Android/HyperOS, inyectar un gesto de Accesibilidad mientras el dedo sigue
+                // tocando el panel provoca ACTION_CANCEL sobre TrackpadPanelView. Por eso capturamos
+                // el origen aquí, movemos la flecha en vivo y despachamos el arrastre continuo
+                // completo al soltar el dedo.
+                trackpadDragStartX = pointerController.getPointerX();
+                trackpadDragStartY = pointerController.getPointerY();
+                trackpadDragStartMs = SystemClock.uptimeMillis();
+                trackpadAccessibilityDragActive = true;
+            }
+
+            @Override
+            public void onDragMove(float dx, float dy) {
+                if (pointerController.moveBy(dx, dy)) {
+                    updateMousePointerLayout();
+                }
+            }
+
+            @Override
+            public void onDragEnd() {
+                recordTrackpadGesture("drag_end");
+                if (trackpadAccessibilityDragActive) {
+                    trackpadAccessibilityDragActive = false;
+                    long elapsed = Math.max(0L, SystemClock.uptimeMillis() - trackpadDragStartMs);
+                    final long durationMs = Math.max(
+                            TRACKPAD_DRAG_MIN_DURATION_MS,
+                            Math.min(TRACKPAD_DRAG_MAX_DURATION_MS, elapsed)
+                    );
+                    final float startX = trackpadDragStartX;
+                    final float startY = trackpadDragStartY;
+                    final float endX = pointerController.getPointerX();
+                    final float endY = pointerController.getPointerY();
+                    dispatchTrackpadAccessibilityGesture(
+                            startX,
+                            startY,
+                            endX,
+                            endY,
+                            durationMs,
+                            new Runnable() {
+                                @Override
+                                public void run() {
+                                    PointerAccessibilityService.drag(
+                                            startX,
+                                            startY,
+                                            endX,
+                                            endY,
+                                            durationMs
+                                    );
+                                }
+                            }
+                    );
+                }
+            }
+
+            @Override
+            public void onDragCancel() {
+                recordTrackpadGesture("drag_cancel");
+                if (trackpadAccessibilityDragActive) {
+                    trackpadAccessibilityDragActive = false;
+                    PointerAccessibilityService.cancelDrag();
+                }
+            }
+
+            @Override
+            public void onEdgeGesture(TrackpadGestureController.EdgeGesture gesture) {
+                if (gesture == null) {
+                    return;
+                }
+                switch (gesture) {
+                    case BACK:
+                        recordTrackpadGesture("edge_back");
+                        break;
+                    case HOME:
+                        recordTrackpadGesture("edge_home");
+                        break;
+                    case NOTIFICATIONS:
+                        recordTrackpadGesture("edge_notifications");
+                        break;
+                }
+                if (!PointerAccessibilityService.isServiceActive()) {
+                    showTrackpadAccessibilityRequiredNotice();
+                    return;
+                }
+                switch (gesture) {
+                    case BACK:
+                        PointerAccessibilityService.performBack();
+                        break;
+                    case HOME:
+                        PointerAccessibilityService.performHome();
+                        break;
+                    case NOTIFICATIONS:
+                        PointerAccessibilityService.performNotifications();
+                        break;
+                }
+            }
+
+            @Override
+            public void onSchedulePendingClick(long delayMs) {
+                cancelPendingTrackpadClick();
+                pendingTrackpadClickRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        pendingTrackpadClickRunnable = null;
+                        if (trackpadGestureController != null
+                                && buttonsVisible
+                                && trackpadPanelAttached
+                                && currentButtonState == StatefulButtonView.State.WORKING) {
+                            trackpadGestureController.onPendingClickTimeout(SystemClock.uptimeMillis());
+                        }
+                    }
+                };
+                mainHandler.postDelayed(pendingTrackpadClickRunnable, delayMs);
+            }
+
+            @Override
+            public void onCancelPendingClick() {
+                cancelPendingTrackpadClick();
+            }
+        });
+    }
+
     private void setupTrackpadPanelTouchListener(
             final TrackpadPanelView panelView,
             final WindowManager.LayoutParams panelParams,
@@ -2836,16 +3201,17 @@ public class FloatingButtonService extends Service {
             final String viewLayoutId,
             final String viewLayerId
     ) {
+        final TrackpadGestureController gestureController = createTrackpadGestureController();
+        trackpadGestureController = gestureController;
         panelView.setOnTouchListener(new View.OnTouchListener() {
             private int initialX;
             private int initialY;
             private float initialTouchX;
             private float initialTouchY;
-            private float lastTouchX;
-            private float lastTouchY;
             private long startTime;
             private int touchGeneration = -1;
             private boolean isMoving = false;
+            private int activePointerId = MotionEvent.INVALID_POINTER_ID;
             private static final int MAX_CLICK_DURATION = 200;
 
             @Override
@@ -2854,91 +3220,135 @@ public class FloatingButtonService extends Service {
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
+                if (state == StatefulButtonView.State.WORKING) {
+                    if (trackpadPassthroughActive) {
+                        return false;
+                    }
+                    return handleWorkingTouch(panelView, gestureController, event);
+                }
+                if (trackpadPassthroughActive) {
+                    cancelTrackpadPassthrough(true);
+                }
+                if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID;
+                    gestureController.onCancel();
+                }
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         initialX = panelParams.x;
                         initialY = panelParams.y;
                         initialTouchX = event.getRawX();
                         initialTouchY = event.getRawY();
-                        lastTouchX = initialTouchX;
-                        lastTouchY = initialTouchY;
                         startTime = System.currentTimeMillis();
                         touchGeneration = mountGeneration;
                         isMoving = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        if (state == StatefulButtonView.State.EDITING) {
-                            if (touchGeneration != mountGeneration) {
-                                return true;
-                            }
-                            float dx = event.getRawX() - initialTouchX;
-                            float dy = event.getRawY() - initialTouchY;
-                            if (Math.abs(dx) > touchSlopPx || Math.abs(dy) > touchSlopPx) {
-                                isMoving = true;
-                                int screenW = Math.max(1, getResources().getDisplayMetrics().widthPixels);
-                                int screenH = Math.max(1, getResources().getDisplayMetrics().heightPixels);
-                                panelParams.x = TrackpadPointerController.clampViewPosition(
-                                        initialX + Math.round(dx),
-                                        panelView.getPanelWidthPx(),
-                                        screenW
-                                );
-                                panelParams.y = TrackpadPointerController.clampViewPosition(
-                                        initialY + Math.round(dy),
-                                        panelView.getPanelHeightPx(),
-                                        screenH
-                                );
-                                if (panelView.getParent() != null && windowManager != null) {
-                                    windowManager.updateViewLayout(panelView, panelParams);
-                                }
-                            }
-                            return true;
-                        } else {
-                            float rawX = event.getRawX();
-                            float rawY = event.getRawY();
-                            float stepDx = rawX - lastTouchX;
-                            float stepDy = rawY - lastTouchY;
-                            lastTouchX = rawX;
-                            lastTouchY = rawY;
-                            if (pointerController.moveBy(stepDx, stepDy)) {
-                                updateMousePointerLayout();
-                            }
+                        if (touchGeneration != mountGeneration) {
                             return true;
                         }
+                        float dx = event.getRawX() - initialTouchX;
+                        float dy = event.getRawY() - initialTouchY;
+                        if (Math.abs(dx) > touchSlopPx || Math.abs(dy) > touchSlopPx) {
+                            isMoving = true;
+                            int screenW = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+                            int screenH = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+                            panelParams.x = TrackpadPointerController.clampViewPosition(
+                                    initialX + Math.round(dx),
+                                    panelView.getPanelWidthPx(),
+                                    screenW
+                            );
+                            panelParams.y = TrackpadPointerController.clampViewPosition(
+                                    initialY + Math.round(dy),
+                                    panelView.getPanelHeightPx(),
+                                    screenH
+                            );
+                            if (panelView.getParent() != null && windowManager != null) {
+                                windowManager.updateViewLayout(panelView, panelParams);
+                            }
+                        }
+                        return true;
                     case MotionEvent.ACTION_UP:
-                        if (state == StatefulButtonView.State.EDITING) {
-                            if (touchGeneration != mountGeneration) {
-                                isMoving = false;
-                                return true;
-                            }
-                            long duration = System.currentTimeMillis() - startTime;
-                            float dx = event.getRawX() - initialTouchX;
-                            float dy = event.getRawY() - initialTouchY;
-                            if (!isMoving
-                                    && duration < MAX_CLICK_DURATION
-                                    && Math.abs(dx) < touchSlopPx
-                                    && Math.abs(dy) < touchSlopPx) {
-                                selectTrackpadPanelForEditing();
-                            } else if (isMoving) {
-                                saveTrackpadPanelGeometry(
-                                        panelParams.x,
-                                        panelParams.y,
-                                        panelView.getPanelWidthDp(),
-                                        panelView.getPanelHeightDp(),
-                                        viewOrientation,
-                                        viewLayoutId,
-                                        viewLayerId,
-                                        touchGeneration
-                                );
-                                if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL) {
-                                    positionEditSizeBarForCurrentSelection();
-                                }
-                            }
+                        if (touchGeneration != mountGeneration) {
                             isMoving = false;
                             return true;
                         }
+                        long duration = System.currentTimeMillis() - startTime;
+                        float upDx = event.getRawX() - initialTouchX;
+                        float upDy = event.getRawY() - initialTouchY;
+                        if (!isMoving
+                                && duration < MAX_CLICK_DURATION
+                                && Math.abs(upDx) < touchSlopPx
+                                && Math.abs(upDy) < touchSlopPx) {
+                            selectTrackpadPanelForEditing();
+                        } else if (isMoving) {
+                            saveTrackpadPanelGeometry(
+                                    panelParams.x,
+                                    panelParams.y,
+                                    panelView.getPanelWidthDp(),
+                                    panelView.getPanelHeightDp(),
+                                    viewOrientation,
+                                    viewLayoutId,
+                                    viewLayerId,
+                                    touchGeneration
+                            );
+                            if (editSelectionTarget == EditSelectionTarget.TRACKPAD_PANEL) {
+                                positionEditSizeBarForCurrentSelection();
+                            }
+                        }
+                        isMoving = false;
                         return true;
                     case MotionEvent.ACTION_CANCEL:
                         isMoving = false;
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+
+            private boolean handleWorkingTouch(
+                    TrackpadPanelView view,
+                    TrackpadGestureController controller,
+                    MotionEvent event
+            ) {
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        activePointerId = event.getPointerId(0);
+                        float panelW = view.getWidth() > 0 ? view.getWidth() : view.getPanelWidthPx();
+                        float panelH = view.getHeight() > 0 ? view.getHeight() : view.getPanelHeightPx();
+                        controller.onDown(
+                                event.getX(),
+                                event.getY(),
+                                event.getRawX(),
+                                event.getRawY(),
+                                panelW,
+                                panelH,
+                                event.getEventTime()
+                        );
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (activePointerId == MotionEvent.INVALID_POINTER_ID
+                                || event.getPointerId(0) != activePointerId) {
+                            return true;
+                        }
+                        controller.onMove(event.getRawX(), event.getRawY(), event.getEventTime());
+                        return true;
+                    case MotionEvent.ACTION_POINTER_UP:
+                        int pointerIndex = event.getActionIndex();
+                        if (event.getPointerId(pointerIndex) == activePointerId) {
+                            activePointerId = MotionEvent.INVALID_POINTER_ID;
+                            controller.onUp(event.getRawX(), event.getRawY(), event.getEventTime());
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            activePointerId = MotionEvent.INVALID_POINTER_ID;
+                            controller.onUp(event.getRawX(), event.getRawY(), event.getEventTime());
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        activePointerId = MotionEvent.INVALID_POINTER_ID;
+                        controller.onCancel();
                         return false;
                     default:
                         return false;
@@ -3387,6 +3797,11 @@ public class FloatingButtonService extends Service {
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
+        cancelTrackpadGestures();
+        if (trackpadA11yToast != null) {
+            trackpadA11yToast.cancel();
+            trackpadA11yToast = null;
+        }
         if (activeInstanceRef != null && activeInstanceRef.get() == this) {
             activeInstanceRef.clear();
             activeInstanceRef = null;
@@ -3438,7 +3853,11 @@ public class FloatingButtonService extends Service {
                     + " boton=" + (trackpadSwitchButtonAttached ? "si" : "no")
                     + " puntero=" + (mousePointerAttached ? "si" : "no")
                     + " x=" + pointerController.getPointerXInt()
-                    + " y=" + pointerController.getPointerYInt());
+                    + " y=" + pointerController.getPointerYInt()
+                    + " gesto=" + lastTrackpadGesture
+                    + " seq=" + trackpadGestureSeq
+                    + " a11y=" + (PointerAccessibilityService.isServiceActive() ? "si" : "no")
+                    + " aviso=" + trackpadA11yNoticeCount);
         }
     }
 }

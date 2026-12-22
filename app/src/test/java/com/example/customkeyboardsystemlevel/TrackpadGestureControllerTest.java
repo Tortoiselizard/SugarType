@@ -352,4 +352,34 @@ public class TrackpadGestureControllerTest {
         assertFalse(TrackpadGestureController.doesSegmentIntersectRect(
                 Float.NaN, 1900f, 540f, 1900f, 180f, 1672f, 911f, 2150f));
     }
+
+    @Test
+    public void isFingerToolOnlyAcceptsFinger() {
+        // MotionEvent.TOOL_TYPE_FINGER == 1
+        assertTrue(TrackpadGestureController.isFingerTool(TrackpadGestureController.TOOL_TYPE_FINGER));
+        assertTrue(TrackpadGestureController.isFingerTool(1));
+
+        // UNKNOWN (0), STYLUS (2), MOUSE (3), ERASER (4) y valores fuera de rango
+        assertFalse(TrackpadGestureController.isFingerTool(0));
+        assertFalse(TrackpadGestureController.isFingerTool(2));
+        assertFalse(TrackpadGestureController.isFingerTool(3));
+        assertFalse(TrackpadGestureController.isFingerTool(4));
+        assertFalse(TrackpadGestureController.isFingerTool(-1));
+        assertFalse(TrackpadGestureController.isFingerTool(99));
+    }
+
+    @Test
+    public void isNonFingerTapClassifiesClickVsDrag() {
+        // Mismo punto o desplazamiento dentro de touchSlop -> clic
+        assertTrue(TrackpadGestureController.isNonFingerTap(500f, 300f, 500f, 300f, 24f));
+        assertTrue(TrackpadGestureController.isNonFingerTap(500f, 300f, 515f, 315f, 24f));
+        assertTrue(TrackpadGestureController.isNonFingerTap(500f, 300f, 524f, 300f, 24f));
+
+        // Desplazamiento mayor que touchSlop -> arrastre
+        assertFalse(TrackpadGestureController.isNonFingerTap(500f, 300f, 525f, 300f, 24f));
+        assertFalse(TrackpadGestureController.isNonFingerTap(500f, 300f, 380f, 300f, 24f));
+
+        // Valores no finitos se degradan a clic de forma segura
+        assertTrue(TrackpadGestureController.isNonFingerTap(Float.NaN, 300f, 500f, 300f, 24f));
+    }
 }

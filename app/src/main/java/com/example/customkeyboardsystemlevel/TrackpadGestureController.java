@@ -21,6 +21,9 @@ public final class TrackpadGestureController {
     public static final long DEFAULT_MAX_TAP_DURATION_MS = 220L;
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
 
+    /** Coincide con {@code MotionEvent.TOOL_TYPE_FINGER} sin depender de Android. */
+    public static final int TOOL_TYPE_FINGER = 1;
+
     private static final float MAX_EDGE_RATIO_OF_PANEL = 0.25f;
     private static final float INWARD_DIRECTION_TOLERANCE = 0.5f;
 
@@ -478,6 +481,36 @@ public final class TrackpadGestureController {
             }
         }
         return t0 <= t1;
+    }
+
+    /**
+     * Indica si el tipo de herramienta de un {@code MotionEvent} corresponde a un dedo
+     * ({@code MotionEvent.TOOL_TYPE_FINGER}). Usado para que el panel Trackpad en modo WORKING
+     * ignore eventos de mouse, stylus, borrador o desconocidos (SUG-107).
+     */
+    public static boolean isFingerTool(int toolType) {
+        return toolType == TOOL_TYPE_FINGER;
+    }
+
+    /**
+     * Determina si una secuencia no-dedo (mouse/stylus) sobre el panel corresponde a un clic
+     * (desplazamiento dentro de {@code touchSlopPx}) o a un arrastre (SUG-107).
+     */
+    public static boolean isNonFingerTap(
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            float touchSlopPx
+    ) {
+        if (!Float.isFinite(startX) || !Float.isFinite(startY)
+                || !Float.isFinite(endX) || !Float.isFinite(endY)) {
+            return true;
+        }
+        float slop = (Float.isFinite(touchSlopPx) && touchSlopPx > 0f) ? touchSlopPx : 0f;
+        float dx = endX - startX;
+        float dy = endY - startY;
+        return (dx * dx + dy * dy) <= (slop * slop);
     }
 
     private static float safeDensity(float density) {

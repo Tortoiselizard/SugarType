@@ -168,6 +168,10 @@ public class FloatingButtonService extends Service {
     private static final long TRACKPAD_A11Y_NOTICE_COOLDOWN_MS = 3500L;
     private static final long TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS = 45L;
     private static final long TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS = 140L;
+    private static final long TRACKPAD_NON_FINGER_PRE_DISPATCH_MS = 45L;
+    private static final long TRACKPAD_NON_FINGER_POST_DISPATCH_MARGIN_MS = 45L;
+    private static final long TRACKPAD_NON_FINGER_MIN_DRAG_DURATION_MS = 40L;
+    private static final long TRACKPAD_NON_FINGER_MAX_DRAG_DURATION_MS = 80L;
     private static final float TRACKPAD_PASSTHROUGH_MARGIN_DP = 6f;
     private final TrackpadPointerController pointerController = new TrackpadPointerController();
     private TrackpadGestureController trackpadGestureController = null;
@@ -3163,6 +3167,28 @@ public class FloatingButtonService extends Service {
             final long gestureDurationMs,
             final Runnable dispatchAction
     ) {
+        dispatchTrackpadAccessibilityGesture(
+                startX,
+                startY,
+                endX,
+                endY,
+                gestureDurationMs,
+                TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS,
+                TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS,
+                dispatchAction
+        );
+    }
+
+    private void dispatchTrackpadAccessibilityGesture(
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            final long gestureDurationMs,
+            final long preDispatchMs,
+            final long postDispatchMarginMs,
+            final Runnable dispatchAction
+    ) {
         if (!doesTrackpadGestureTouchPanel(startX, startY, endX, endY)) {
             dispatchAction.run();
             return;
@@ -3172,7 +3198,7 @@ public class FloatingButtonService extends Service {
         setTrackpadPanelTouchable(false);
 
         final long restoreDelayMs = Math.max(1L, gestureDurationMs)
-                + TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS;
+                + Math.max(1L, postDispatchMarginMs);
         trackpadPassthroughDispatchRunnable = new Runnable() {
             @Override
             public void run() {
@@ -3198,8 +3224,72 @@ public class FloatingButtonService extends Service {
         };
         mainHandler.postDelayed(
                 trackpadPassthroughDispatchRunnable,
-                TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS
+                Math.max(1L, preDispatchMs)
         );
+    }
+
+    /**
+     * Reenvía a la app de debajo un toque o arrastre originado por una herramienta no-dedo
+     * (mouse físico, stylus, etc.) sobre el panel Trackpad en modo WORKING, usando una ventana
+     * mínima de {@code FLAG_NOT_TOUCHABLE} para que el primer clic frío llegue a la app de debajo
+     * sin dejar el panel ciego al dedo inmediatamente después (SUG-107).
+     */
+    private void forwardNonFingerTouchThroughPanel(
+            final float startX,
+            final float startY,
+            final float endX,
+            final float endY,
+            long elapsedMs
+    ) {
+        if (!buttonsVisible
+                || !trackpadPanelAttached
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || !PointerAccessibilityService.isServiceActive()) {
+            return;
+        }
+        if (TrackpadGestureController.isNonFingerTap(startX, startY, endX, endY, touchSlopPx)) {
+            dispatchTrackpadAccessibilityGesture(
+                    endX,
+                    endY,
+                    endX,
+                    endY,
+                    PointerActionController.DEFAULT_CLICK_DURATION_MS,
+                    TRACKPAD_NON_FINGER_PRE_DISPATCH_MS,
+                    TRACKPAD_NON_FINGER_POST_DISPATCH_MARGIN_MS,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            PointerAccessibilityService.click(endX, endY);
+                        }
+                    }
+            );
+        } else {
+            final long dragDurationMs = Math.max(
+                    TRACKPAD_NON_FINGER_MIN_DRAG_DURATION_MS,
+                    Math.min(TRACKPAD_NON_FINGER_MAX_DRAG_DURATION_MS, Math.max(0L, elapsedMs))
+            );
+            dispatchTrackpadAccessibilityGesture(
+                    startX,
+                    startY,
+                    endX,
+                    endY,
+                    dragDurationMs,
+                    TRACKPAD_NON_FINGER_PRE_DISPATCH_MS,
+                    TRACKPAD_NON_FINGER_POST_DISPATCH_MARGIN_MS,
+                    new Runnable() {
+                        @Override
+                        public void run() {
+                            PointerAccessibilityService.drag(
+                                    startX,
+                                    startY,
+                                    endX,
+                                    endY,
+                                    dragDurationMs
+                            );
+                        }
+                    }
+            );
+        }
     }
 
     private void recordTrackpadGesture(String gestureName) {
@@ -3406,11 +3496,22 @@ public class FloatingButtonService extends Service {
             private int touchGeneration = -1;
             private boolean isMoving = false;
             private int activePointerId = MotionEvent.INVALID_POINTER_ID;
+            private int nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+            private float nonFingerStartX = 0f;
+            private float nonFingerStartY = 0f;
+            private float nonFingerLastX = 0f;
+            private float nonFingerLastY = 0f;
+            private long nonFingerDownTime = 0L;
             private static final int MAX_CLICK_DURATION = 200;
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
                 if (!buttonsVisible || !trackpadPanelAttached) {
+                    if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        activePointerId = MotionEvent.INVALID_POINTER_ID;
+                        gestureController.onCancel();
+                    }
+                    nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                     return false;
                 }
                 final StatefulButtonView.State state = currentButtonState;
@@ -3427,6 +3528,7 @@ public class FloatingButtonService extends Service {
                     activePointerId = MotionEvent.INVALID_POINTER_ID;
                     gestureController.onCancel();
                 }
+                nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         initialX = panelParams.x;
@@ -3506,47 +3608,166 @@ public class FloatingButtonService extends Service {
                     MotionEvent event
             ) {
                 switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        activePointerId = event.getPointerId(0);
+                    case MotionEvent.ACTION_DOWN: {
+                        int pointerIndex = event.getActionIndex();
+                        if (!TrackpadGestureController.isFingerTool(event.getToolType(pointerIndex))) {
+                            if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
+                                nonFingerPointerId = event.getPointerId(pointerIndex);
+                                nonFingerStartX = resolveRawX(event, pointerIndex);
+                                nonFingerStartY = resolveRawY(event, pointerIndex);
+                                nonFingerLastX = nonFingerStartX;
+                                nonFingerLastY = nonFingerStartY;
+                                nonFingerDownTime = event.getEventTime();
+                                return true;
+                            }
+                            return false;
+                        }
+                        nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                        activePointerId = event.getPointerId(pointerIndex);
                         float panelW = view.getWidth() > 0 ? view.getWidth() : view.getPanelWidthPx();
                         float panelH = view.getHeight() > 0 ? view.getHeight() : view.getPanelHeightPx();
                         controller.onDown(
-                                event.getX(),
-                                event.getY(),
-                                event.getRawX(),
-                                event.getRawY(),
+                                event.getX(pointerIndex),
+                                event.getY(pointerIndex),
+                                resolveRawX(event, pointerIndex),
+                                resolveRawY(event, pointerIndex),
                                 panelW,
                                 panelH,
                                 event.getEventTime()
                         );
                         return true;
-                    case MotionEvent.ACTION_MOVE:
-                        if (activePointerId == MotionEvent.INVALID_POINTER_ID
-                                || event.getPointerId(0) != activePointerId) {
+                    }
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        // Ignora punteros secundarios (incluido mouse) sin cancelar el puntero activo.
+                        return activePointerId != MotionEvent.INVALID_POINTER_ID
+                                || nonFingerPointerId != MotionEvent.INVALID_POINTER_ID;
+                    case MotionEvent.ACTION_MOVE: {
+                        if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int activeIndex = event.findPointerIndex(activePointerId);
+                            if (activeIndex < 0
+                                    || !TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
+                                return false;
+                            }
+                            controller.onMove(
+                                    resolveRawX(event, activeIndex),
+                                    resolveRawY(event, activeIndex),
+                                    event.getEventTime()
+                            );
                             return true;
                         }
-                        controller.onMove(event.getRawX(), event.getRawY(), event.getEventTime());
-                        return true;
-                    case MotionEvent.ACTION_POINTER_UP:
-                        int pointerIndex = event.getActionIndex();
-                        if (event.getPointerId(pointerIndex) == activePointerId) {
-                            activePointerId = MotionEvent.INVALID_POINTER_ID;
-                            controller.onUp(event.getRawX(), event.getRawY(), event.getEventTime());
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int nfIndex = event.findPointerIndex(nonFingerPointerId);
+                            if (nfIndex >= 0) {
+                                nonFingerLastX = resolveRawX(event, nfIndex);
+                                nonFingerLastY = resolveRawY(event, nfIndex);
+                            }
+                            return true;
                         }
-                        return true;
-                    case MotionEvent.ACTION_UP:
+                        return false;
+                    }
+                    case MotionEvent.ACTION_POINTER_UP: {
+                        int pointerIndex = event.getActionIndex();
+                        int pointerId = event.getPointerId(pointerIndex);
+                        if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (pointerId == activePointerId) {
+                                activePointerId = MotionEvent.INVALID_POINTER_ID;
+                                controller.onUp(
+                                        resolveRawX(event, pointerIndex),
+                                        resolveRawY(event, pointerIndex),
+                                        event.getEventTime()
+                                );
+                            }
+                            return true;
+                        }
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (pointerId == nonFingerPointerId) {
+                                float endX = resolveRawX(event, pointerIndex);
+                                float endY = resolveRawY(event, pointerIndex);
+                                long elapsed = event.getEventTime() - nonFingerDownTime;
+                                nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                                forwardNonFingerTouchThroughPanel(
+                                        nonFingerStartX,
+                                        nonFingerStartY,
+                                        endX,
+                                        endY,
+                                        elapsed
+                                );
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int activeIndex = event.findPointerIndex(activePointerId);
+                            activePointerId = MotionEvent.INVALID_POINTER_ID;
+                            if (activeIndex < 0
+                                    || !TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
+                                controller.onCancel();
+                                return false;
+                            }
+                            controller.onUp(
+                                    resolveRawX(event, activeIndex),
+                                    resolveRawY(event, activeIndex),
+                                    event.getEventTime()
+                            );
+                            return true;
+                        }
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int nfIndex = event.findPointerIndex(nonFingerPointerId);
+                            float endX = nfIndex >= 0
+                                    ? resolveRawX(event, nfIndex)
+                                    : nonFingerLastX;
+                            float endY = nfIndex >= 0
+                                    ? resolveRawY(event, nfIndex)
+                                    : nonFingerLastY;
+                            long elapsed = event.getEventTime() - nonFingerDownTime;
+                            nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            forwardNonFingerTouchThroughPanel(
+                                    nonFingerStartX,
+                                    nonFingerStartY,
+                                    endX,
+                                    endY,
+                                    elapsed
+                            );
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_CANCEL: {
+                        nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                         if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
                             activePointerId = MotionEvent.INVALID_POINTER_ID;
-                            controller.onUp(event.getRawX(), event.getRawY(), event.getEventTime());
+                            controller.onCancel();
                         }
-                        return true;
-                    case MotionEvent.ACTION_CANCEL:
-                        activePointerId = MotionEvent.INVALID_POINTER_ID;
-                        controller.onCancel();
                         return false;
+                    }
                     default:
                         return false;
                 }
+            }
+
+            private float resolveRawX(MotionEvent event, int pointerIndex) {
+                if (pointerIndex == 0) {
+                    return event.getRawX();
+                }
+                return event.getRawX() + (event.getX(pointerIndex) - event.getX(0));
+            }
+
+            private float resolveRawY(MotionEvent event, int pointerIndex) {
+                if (pointerIndex == 0) {
+                    return event.getRawY();
+                }
+                return event.getRawY() + (event.getY(pointerIndex) - event.getY(0));
+            }
+        });
+
+        panelView.setOnHoverListener(new View.OnHoverListener() {
+            @Override
+            public boolean onHover(View v, MotionEvent event) {
+                // El panel no consume eventos hover de mouse/stylus ni desactiva el toque de dedo:
+                // cualquier clic no-dedo se reenvía de forma momentánea al soltar en handleWorkingTouch.
+                return false;
             }
         });
     }

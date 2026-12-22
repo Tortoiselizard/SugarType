@@ -150,6 +150,47 @@ public final class TrackpadPointerController {
     }
 
     /**
+     * Mapea una coordenada local del panel Trackpad a una coordenada absoluta en pantalla
+     * (modo mini-pantalla, SUG-109). Siempre acotada a [0..screenW-1, 0..screenH-1].
+     */
+    public static float[] mapPanelToScreen(
+            float localX,
+            float localY,
+            float panelWidthPx,
+            float panelHeightPx,
+            int screenWidthPx,
+            int screenHeightPx
+    ) {
+        float maxX = Math.max(0f, screenWidthPx - 1f);
+        float maxY = Math.max(0f, screenHeightPx - 1f);
+        float ratioX = normalizePanelRatio(localX, panelWidthPx);
+        float ratioY = normalizePanelRatio(localY, panelHeightPx);
+        float screenX = clamp(ratioX * maxX, 0f, maxX);
+        float screenY = clamp(ratioY * maxY, 0f, maxY);
+        return new float[]{screenX, screenY};
+    }
+
+    private static float normalizePanelRatio(float localCoord, float panelSizePx) {
+        if (!Float.isFinite(localCoord) || !Float.isFinite(panelSizePx) || panelSizePx <= 0f) {
+            return 0f;
+        }
+        return clamp(localCoord / panelSizePx, 0f, 1f);
+    }
+
+    private static float clamp(float value, float min, float max) {
+        if (!Float.isFinite(value)) {
+            return min;
+        }
+        if (value < min) {
+            return min;
+        }
+        if (value > max) {
+            return max;
+        }
+        return value;
+    }
+
+    /**
      * Acota la coordenada X o Y de una vista flotante (panel trackpad o botón de capa)
      * dentro del área visible de la pantalla para que un valor guardado o importado
      * fuera de rango nunca deje la vista inaccesible (nota de seguridad SUG-97).

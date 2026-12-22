@@ -141,4 +141,67 @@ public class TrackpadPointerControllerTest {
         assertTrue(activeController.switchToLayer("tp_1"));
         assertEquals("base", activeController.resolveTrackpadSwitchTargetLayerId());
     }
+
+    @Test
+    public void mapPanelToScreenMapsCornersAndCenter() {
+        float panelW = 520f;
+        float panelH = 340f;
+        int screenW = 1080;
+        int screenH = 2400;
+
+        float[] topLeft = TrackpadPointerController.mapPanelToScreen(0f, 0f, panelW, panelH, screenW, screenH);
+        assertEquals(0f, topLeft[0], 0.01f);
+        assertEquals(0f, topLeft[1], 0.01f);
+
+        float[] topRight = TrackpadPointerController.mapPanelToScreen(panelW, 0f, panelW, panelH, screenW, screenH);
+        assertEquals(1079f, topRight[0], 0.01f);
+        assertEquals(0f, topRight[1], 0.01f);
+
+        float[] bottomLeft = TrackpadPointerController.mapPanelToScreen(0f, panelH, panelW, panelH, screenW, screenH);
+        assertEquals(0f, bottomLeft[0], 0.01f);
+        assertEquals(2399f, bottomLeft[1], 0.01f);
+
+        float[] bottomRight = TrackpadPointerController.mapPanelToScreen(panelW, panelH, panelW, panelH, screenW, screenH);
+        assertEquals(1079f, bottomRight[0], 0.01f);
+        assertEquals(2399f, bottomRight[1], 0.01f);
+
+        float[] center = TrackpadPointerController.mapPanelToScreen(panelW / 2f, panelH / 2f, panelW, panelH, screenW, screenH);
+        assertEquals(1079f / 2f, center[0], 0.01f);
+        assertEquals(2399f / 2f, center[1], 0.01f);
+    }
+
+    @Test
+    public void mapPanelToScreenWorksWithAnyPanelSizeAndOrientation() {
+        // Panel pequeño al 25% y 75%
+        float[] small = TrackpadPointerController.mapPanelToScreen(50f, 75f, 200f, 100f, 1001, 2001);
+        assertEquals(250f, small[0], 0.01f);
+        assertEquals(1500f, small[1], 0.01f);
+
+        // Panel grande en pantalla horizontal al 50% y 20%
+        float[] landscape = TrackpadPointerController.mapPanelToScreen(450f, 120f, 900f, 600f, 2401, 1081);
+        assertEquals(1200f, landscape[0], 0.01f);
+        assertEquals(216f, landscape[1], 0.01f);
+    }
+
+    @Test
+    public void mapPanelToScreenClampsOutOfBoundsAndInvalidValues() {
+        int screenW = 1080;
+        int screenH = 2400;
+
+        float[] negative = TrackpadPointerController.mapPanelToScreen(-120f, -80f, 500f, 300f, screenW, screenH);
+        assertEquals(0f, negative[0], 0.01f);
+        assertEquals(0f, negative[1], 0.01f);
+
+        float[] overflow = TrackpadPointerController.mapPanelToScreen(900f, 700f, 500f, 300f, screenW, screenH);
+        assertEquals(1079f, overflow[0], 0.01f);
+        assertEquals(2399f, overflow[1], 0.01f);
+
+        float[] nonFinite = TrackpadPointerController.mapPanelToScreen(Float.NaN, Float.POSITIVE_INFINITY, 500f, 300f, screenW, screenH);
+        assertTrue(nonFinite[0] >= 0f && nonFinite[0] <= 1079f);
+        assertTrue(nonFinite[1] >= 0f && nonFinite[1] <= 2399f);
+
+        float[] invalidPanel = TrackpadPointerController.mapPanelToScreen(50f, 50f, 0f, -10f, screenW, screenH);
+        assertTrue(invalidPanel[0] >= 0f && invalidPanel[0] <= 1079f);
+        assertTrue(invalidPanel[1] >= 0f && invalidPanel[1] <= 2399f);
+    }
 }

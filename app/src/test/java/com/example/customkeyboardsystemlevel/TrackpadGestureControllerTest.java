@@ -21,6 +21,7 @@ public class TrackpadGestureControllerTest {
 
     private static final class RecordingListener implements TrackpadGestureController.Listener {
         final List<String> events = new ArrayList<>();
+        final List<float[]> absoluteMoves = new ArrayList<>();
         float totalMoveDx = 0f;
         float totalMoveDy = 0f;
         float totalDragDx = 0f;
@@ -39,6 +40,17 @@ public class TrackpadGestureControllerTest {
             totalMoveDx += dx;
             totalMoveDy += dy;
             events.add("move");
+        }
+
+        @Override
+        public void onPointerMoveAbsolute(
+                float localX,
+                float localY,
+                float panelWidthPx,
+                float panelHeightPx
+        ) {
+            absoluteMoves.add(new float[]{localX, localY, panelWidthPx, panelHeightPx});
+            events.add("move_abs");
         }
 
         @Override
@@ -381,5 +393,80 @@ public class TrackpadGestureControllerTest {
 
         // Valores no finitos se degradan a clic de forma segura
         assertTrue(TrackpadGestureController.isNonFingerTap(Float.NaN, 300f, 500f, 300f, 24f));
+    }
+
+    @Test
+    public void immediateSwipeBeforeThresholdEmitsAbsoluteMoves() {
+        // Inicia dentro del panel y desliza enseguida (80 ms < 250 ms)
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(330f, 500f, 290f, 170f, 1080L);
+        // Sigue moviendo incluso después de pasar 250 ms desde el down: se mantiene en absoluto hasta soltar
+        controller.onMove(40f, 330f, 0f, 0f, 1320L);
+        controller.onMove(560f, 670f, PANEL_W, PANEL_H, 1380L);
+        controller.onUp(560f, 670f, 1400L);
+
+        assertEquals(3, listener.absoluteMoves.size());
+        assertEquals(290f, listener.absoluteMoves.get(0)[0], 0.001f);
+        assertEquals(170f, listener.absoluteMoves.get(0)[1], 0.001f);
+        assertEquals(PANEL_W, listener.absoluteMoves.get(0)[2], 0.001f);
+        assertEquals(PANEL_H, listener.absoluteMoves.get(0)[3], 0.001f);
+        assertEquals(0f, listener.absoluteMoves.get(1)[0], 0.001f);
+        assertEquals(0f, listener.absoluteMoves.get(1)[1], 0.001f);
+        assertEquals(PANEL_W, listener.absoluteMoves.get(2)[0], 0.001f);
+        assertEquals(PANEL_H, listener.absoluteMoves.get(2)[1], 0.001f);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.singleClicks);
+        assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void delayedSwipeAfterThresholdUsesRelativeMove() {
+        // Espera más de 250 ms antes de superar tapSlop -> movimiento relativo clásico
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(302f, 501f, 262f, 171f, 1100L); // dentro de tapSlop
+        controller.onMove(360f, 520f, 320f, 190f, 1300L); // > 250 ms
+        controller.onMove(410f, 550f, 370f, 220f, 1340L);
+        controller.onUp(410f, 550f, 1380L);
+
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(110f, listener.totalMoveDx, 0.001f);
+        assertEquals(50f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.singleClicks);
+    }
+
+    @Test
+    public void edgeParallelSwipeDegradedImmediatelyUsesAbsoluteMove() {
+        // Toca en el borde izquierdo y desliza paralelo hacia abajo antes de 250 ms
+        controller.onDown(12f, 100f, 52f, 430f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(54f, 520f, 14f, 190f, 1060L);
+        controller.onUp(54f, 520f, 1100L);
+
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.absoluteMoves.size());
+        assertEquals(14f, listener.absoluteMoves.get(0)[0], 0.001f);
+        assertEquals(190f, listener.absoluteMoves.get(0)[1], 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+    }
+
+    @Test
+    public void shortTapAndEdgeGestureUnchangedWithNewOnMove() {
+        // Toque corto con onMove de 5 args
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(304f, 503f, 264f, 173f, 1030L);
+        controller.onUp(304f, 503f, 1080L);
+        controller.onPendingClickTimeout(1300L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.absoluteMoves.size());
+
+        // Gesto de borde izquierdo hacia adentro con onMove de 5 args
+        controller.onDown(12f, 170f, 52f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onMove(140f, 505f, 100f, 175f, 2050L);
+        controller.onUp(140f, 505f, 2080L);
+
+        assertEquals(1, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
+        assertEquals(0, listener.absoluteMoves.size());
     }
 }

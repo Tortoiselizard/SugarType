@@ -20,6 +20,7 @@ public final class TrackpadGestureController {
     public static final float DEFAULT_DOUBLE_TAP_SLOP_DP = 36f;
     public static final long DEFAULT_MAX_TAP_DURATION_MS = 220L;
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
+    public static final long DEFAULT_IMMEDIATE_SWIPE_MAX_MS = 250L;
 
     /** Coincide con {@code MotionEvent.TOOL_TYPE_FINGER} sin depender de Android. */
     public static final int TOOL_TYPE_FINGER = 1;
@@ -42,6 +43,8 @@ public final class TrackpadGestureController {
     public interface Listener {
         void onPointerMove(float dx, float dy);
 
+        void onPointerMoveAbsolute(float localX, float localY, float panelWidthPx, float panelHeightPx);
+
         void onSingleClick();
 
         void onDragStart();
@@ -63,6 +66,7 @@ public final class TrackpadGestureController {
         IDLE,
         FIRST_DOWN,
         MOVING_POINTER,
+        MOVING_POINTER_ABSOLUTE,
         EDGE_TRIGGERED,
         WAITING_DOUBLE_TAP,
         SECOND_DOWN,
@@ -76,6 +80,7 @@ public final class TrackpadGestureController {
     private final float doubleTapSlopPx;
     private final long maxTapDurationMs;
     private final long doubleTapTimeoutMs;
+    private final long immediateSwipeMaxMs;
 
     private State state = State.IDLE;
     private int edgeMask = EDGE_NONE;
@@ -83,6 +88,8 @@ public final class TrackpadGestureController {
     private float downRawY = 0f;
     private float lastRawX = 0f;
     private float lastRawY = 0f;
+    private float downPanelWidthPx = 0f;
+    private float downPanelHeightPx = 0f;
     private long downTimeMs = 0L;
 
     private long firstTapUpTimeMs = 0L;
@@ -97,6 +104,7 @@ public final class TrackpadGestureController {
                 DEFAULT_DOUBLE_TAP_SLOP_DP * safeDensity(density),
                 DEFAULT_MAX_TAP_DURATION_MS,
                 DEFAULT_DOUBLE_TAP_TIMEOUT_MS,
+                DEFAULT_IMMEDIATE_SWIPE_MAX_MS,
                 listener
         );
     }
@@ -110,6 +118,28 @@ public final class TrackpadGestureController {
             long doubleTapTimeoutMs,
             Listener listener
     ) {
+        this(
+                edgeMarginPx,
+                edgeSwipeMinPx,
+                tapSlopPx,
+                doubleTapSlopPx,
+                maxTapDurationMs,
+                doubleTapTimeoutMs,
+                DEFAULT_IMMEDIATE_SWIPE_MAX_MS,
+                listener
+        );
+    }
+
+    public TrackpadGestureController(
+            float edgeMarginPx,
+            float edgeSwipeMinPx,
+            float tapSlopPx,
+            float doubleTapSlopPx,
+            long maxTapDurationMs,
+            long doubleTapTimeoutMs,
+            long immediateSwipeMaxMs,
+            Listener listener
+    ) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener must not be null");
         }
@@ -120,6 +150,7 @@ public final class TrackpadGestureController {
         this.doubleTapSlopPx = Math.max(this.tapSlopPx, sanitizeFinite(doubleTapSlopPx, DEFAULT_DOUBLE_TAP_SLOP_DP));
         this.maxTapDurationMs = Math.max(1L, maxTapDurationMs);
         this.doubleTapTimeoutMs = Math.max(1L, doubleTapTimeoutMs);
+        this.immediateSwipeMaxMs = Math.max(0L, immediateSwipeMaxMs);
     }
 
     public boolean isDragging() {
@@ -140,6 +171,10 @@ public final class TrackpadGestureController {
 
     public long getDoubleTapTimeoutMs() {
         return doubleTapTimeoutMs;
+    }
+
+    public long getImmediateSwipeMaxMs() {
+        return immediateSwipeMaxMs;
     }
 
     public void onDown(
@@ -186,12 +221,30 @@ public final class TrackpadGestureController {
         downRawY = rawY;
         lastRawX = rawX;
         lastRawY = rawY;
+        downPanelWidthPx = (Float.isFinite(panelWidthPx) && panelWidthPx > 0f) ? panelWidthPx : 0f;
+        downPanelHeightPx = (Float.isFinite(panelHeightPx) && panelHeightPx > 0f) ? panelHeightPx : 0f;
         downTimeMs = nowMs;
         edgeMask = resolveEdgeMask(localX, localY, panelWidthPx, panelHeightPx);
         state = State.FIRST_DOWN;
     }
 
     public void onMove(float rawX, float rawY, long nowMs) {
+        onMoveInternal(rawX, rawY, Float.NaN, Float.NaN, nowMs, false);
+    }
+
+    public void onMove(float rawX, float rawY, float localX, float localY, long nowMs) {
+        boolean hasLocal = Float.isFinite(localX) && Float.isFinite(localY);
+        onMoveInternal(rawX, rawY, localX, localY, nowMs, hasLocal);
+    }
+
+    private void onMoveInternal(
+            float rawX,
+            float rawY,
+            float localX,
+            float localY,
+            long nowMs,
+            boolean hasLocal
+    ) {
         if (!Float.isFinite(rawX) || !Float.isFinite(rawY)) {
             return;
         }
@@ -205,11 +258,21 @@ public final class TrackpadGestureController {
 
         switch (state) {
             case FIRST_DOWN:
-                handleFirstDownMove(totalDx, totalDy);
+                handleFirstDownMove(totalDx, totalDy, localX, localY, nowMs, hasLocal);
                 break;
             case MOVING_POINTER:
                 if (stepDx != 0f || stepDy != 0f) {
                     listener.onPointerMove(stepDx, stepDy);
+                }
+                break;
+            case MOVING_POINTER_ABSOLUTE:
+                if (hasLocal) {
+                    listener.onPointerMoveAbsolute(
+                            localX,
+                            localY,
+                            downPanelWidthPx,
+                            downPanelHeightPx
+                    );
                 }
                 break;
             case SECOND_DOWN:
@@ -275,6 +338,7 @@ public final class TrackpadGestureController {
                 listener.onDragEnd();
                 break;
             case MOVING_POINTER:
+            case MOVING_POINTER_ABSOLUTE:
             case EDGE_TRIGGERED:
                 state = State.IDLE;
                 edgeMask = EDGE_NONE;
@@ -308,7 +372,14 @@ public final class TrackpadGestureController {
         }
     }
 
-    private void handleFirstDownMove(float totalDx, float totalDy) {
+    private void handleFirstDownMove(
+            float totalDx,
+            float totalDy,
+            float localX,
+            float localY,
+            long nowMs,
+            boolean hasLocal
+    ) {
         if (edgeMask != EDGE_NONE) {
             EdgeGesture edgeGesture = evaluateEdgeSwipe(edgeMask, totalDx, totalDy);
             if (edgeGesture != null) {
@@ -327,15 +398,38 @@ public final class TrackpadGestureController {
             }
             // Se movió fuera de la dirección de borde: degradar suavemente a movimiento de puntero.
             edgeMask = EDGE_NONE;
-            state = State.MOVING_POINTER;
-            listener.onPointerMove(totalDx, totalDy);
+            startPointerMove(totalDx, totalDy, localX, localY, nowMs, hasLocal);
             return;
         }
 
         if (distance(totalDx, totalDy) > tapSlopPx) {
+            startPointerMove(totalDx, totalDy, localX, localY, nowMs, hasLocal);
+        }
+    }
+
+    private void startPointerMove(
+            float totalDx,
+            float totalDy,
+            float localX,
+            float localY,
+            long nowMs,
+            boolean hasLocal
+    ) {
+        if (shouldStartAbsoluteMove(nowMs, hasLocal)) {
+            state = State.MOVING_POINTER_ABSOLUTE;
+            listener.onPointerMoveAbsolute(localX, localY, downPanelWidthPx, downPanelHeightPx);
+        } else {
             state = State.MOVING_POINTER;
             listener.onPointerMove(totalDx, totalDy);
         }
+    }
+
+    private boolean shouldStartAbsoluteMove(long nowMs, boolean hasLocal) {
+        if (!hasLocal || downPanelWidthPx <= 0f || downPanelHeightPx <= 0f || immediateSwipeMaxMs <= 0L) {
+            return false;
+        }
+        long elapsedSinceDown = nowMs - downTimeMs;
+        return elapsedSinceDown >= 0L && elapsedSinceDown <= immediateSwipeMaxMs;
     }
 
     private int resolveEdgeMask(float localX, float localY, float panelWidthPx, float panelHeightPx) {

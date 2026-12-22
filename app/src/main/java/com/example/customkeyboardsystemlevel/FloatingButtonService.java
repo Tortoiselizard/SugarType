@@ -3327,6 +3327,25 @@ public class FloatingButtonService extends Service {
             }
 
             @Override
+            public void onPointerMoveAbsolute(
+                    float localX,
+                    float localY,
+                    float panelWidthPx,
+                    float panelHeightPx
+            ) {
+                float[] mapped = TrackpadPointerController.mapPanelToScreen(
+                        localX,
+                        localY,
+                        panelWidthPx,
+                        panelHeightPx,
+                        pointerController.getScreenWidthPx(),
+                        pointerController.getScreenHeightPx()
+                );
+                pointerController.setPosition(mapped[0], mapped[1]);
+                updateMousePointerLayout();
+            }
+
+            @Override
             public void onSingleClick() {
                 recordTrackpadGesture("click");
                 if (!PointerAccessibilityService.isServiceActive()) {
@@ -3651,6 +3670,8 @@ public class FloatingButtonService extends Service {
                             controller.onMove(
                                     resolveRawX(event, activeIndex),
                                     resolveRawY(event, activeIndex),
+                                    event.getX(activeIndex),
+                                    event.getY(activeIndex),
                                     event.getEventTime()
                             );
                             return true;

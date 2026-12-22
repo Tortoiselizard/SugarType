@@ -12,6 +12,9 @@ public final class KeyboardConfig {
     public static final boolean DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED = true;
     public static final boolean DEFAULT_USER_WORD_LEARNING_ENABLED = true;
     public static final boolean DEFAULT_FLOATING_BALL_ENABLED = false;
+    public static final int DEFAULT_TRACKPAD_EDGE_STRIP_DP = 24;
+    public static final int MIN_TRACKPAD_EDGE_STRIP_DP = 8;
+    public static final int MAX_TRACKPAD_EDGE_STRIP_DP = 64;
 
     private final int schemaVersion;
     private final List<KeyboardLayoutConfig> layouts;
@@ -19,6 +22,7 @@ public final class KeyboardConfig {
     private boolean floatingButtonAnimationEnabled;
     private boolean userWordLearningEnabled;
     private boolean floatingBallEnabled;
+    private int trackpadEdgeStripDp;
 
     public KeyboardConfig(
             int schemaVersion,
@@ -74,6 +78,26 @@ public final class KeyboardConfig {
             boolean userWordLearningEnabled,
             boolean floatingBallEnabled
     ) {
+        this(
+                schemaVersion,
+                layouts,
+                activeLayoutIds,
+                floatingButtonAnimationEnabled,
+                userWordLearningEnabled,
+                floatingBallEnabled,
+                DEFAULT_TRACKPAD_EDGE_STRIP_DP
+        );
+    }
+
+    public KeyboardConfig(
+            int schemaVersion,
+            List<KeyboardLayoutConfig> layouts,
+            Map<Orientation, String> activeLayoutIds,
+            boolean floatingButtonAnimationEnabled,
+            boolean userWordLearningEnabled,
+            boolean floatingBallEnabled,
+            int trackpadEdgeStripDp
+    ) {
         this.schemaVersion = schemaVersion > 0 ? schemaVersion : CURRENT_SCHEMA_VERSION;
         this.layouts = new ArrayList<>();
         if (layouts != null) {
@@ -94,6 +118,11 @@ public final class KeyboardConfig {
         this.floatingButtonAnimationEnabled = floatingButtonAnimationEnabled;
         this.userWordLearningEnabled = userWordLearningEnabled;
         this.floatingBallEnabled = floatingBallEnabled;
+        this.trackpadEdgeStripDp = clampTrackpadEdgeStripDp(trackpadEdgeStripDp);
+    }
+
+    public static int clampTrackpadEdgeStripDp(int widthDp) {
+        return Math.max(MIN_TRACKPAD_EDGE_STRIP_DP, Math.min(MAX_TRACKPAD_EDGE_STRIP_DP, widthDp));
     }
 
     public int getSchemaVersion() {
@@ -122,6 +151,14 @@ public final class KeyboardConfig {
 
     public void setFloatingBallEnabled(boolean floatingBallEnabled) {
         this.floatingBallEnabled = floatingBallEnabled;
+    }
+
+    public int getTrackpadEdgeStripDp() {
+        return trackpadEdgeStripDp;
+    }
+
+    public void setTrackpadEdgeStripDp(int trackpadEdgeStripDp) {
+        this.trackpadEdgeStripDp = clampTrackpadEdgeStripDp(trackpadEdgeStripDp);
     }
 
     public List<KeyboardLayoutConfig> getLayouts() {
@@ -241,7 +278,8 @@ public final class KeyboardConfig {
                 activeLayoutIds,
                 floatingButtonAnimationEnabled,
                 userWordLearningEnabled,
-                floatingBallEnabled
+                floatingBallEnabled,
+                trackpadEdgeStripDp
         );
     }
 
@@ -258,6 +296,7 @@ public final class KeyboardConfig {
                 && floatingButtonAnimationEnabled == that.floatingButtonAnimationEnabled
                 && userWordLearningEnabled == that.userWordLearningEnabled
                 && floatingBallEnabled == that.floatingBallEnabled
+                && trackpadEdgeStripDp == that.trackpadEdgeStripDp
                 && Objects.equals(layouts, that.layouts)
                 && Objects.equals(activeLayoutIds, that.activeLayoutIds);
     }
@@ -269,6 +308,7 @@ public final class KeyboardConfig {
                 floatingButtonAnimationEnabled,
                 userWordLearningEnabled,
                 floatingBallEnabled,
+                trackpadEdgeStripDp,
                 layouts,
                 activeLayoutIds
         );

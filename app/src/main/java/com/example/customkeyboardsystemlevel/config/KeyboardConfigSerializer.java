@@ -15,6 +15,7 @@ public final class KeyboardConfigSerializer {
     static final String KEY_FLOATING_BUTTON_ANIMATION_ENABLED = "floatingButtonAnimationEnabled";
     static final String KEY_USER_WORD_LEARNING_ENABLED = "userWordLearningEnabled";
     static final String KEY_FLOATING_BALL_ENABLED = "floatingBallEnabled";
+    static final String KEY_TRACKPAD_EDGE_STRIP_DP = "trackpadEdgeStripDp";
     static final String KEY_ACTIVE_LAYOUT_IDS = "activeLayoutIds";
     static final String KEY_LAYOUTS = "layouts";
 
@@ -79,6 +80,7 @@ public final class KeyboardConfigSerializer {
         root.put(KEY_FLOATING_BUTTON_ANIMATION_ENABLED, config.isFloatingButtonAnimationEnabled());
         root.put(KEY_USER_WORD_LEARNING_ENABLED, config.isUserWordLearningEnabled());
         root.put(KEY_FLOATING_BALL_ENABLED, config.isFloatingBallEnabled());
+        root.put(KEY_TRACKPAD_EDGE_STRIP_DP, config.getTrackpadEdgeStripDp());
 
         JSONObject activeIdsObj = new JSONObject();
         for (Map.Entry<Orientation, String> entry : config.getActiveLayoutIds().entrySet()) {
@@ -114,6 +116,12 @@ public final class KeyboardConfigSerializer {
                     KEY_FLOATING_BALL_ENABLED,
                     KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED
             );
+            int trackpadEdgeStripDp = KeyboardConfig.clampTrackpadEdgeStripDp(
+                    root.optInt(
+                            KEY_TRACKPAD_EDGE_STRIP_DP,
+                            KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP
+                    )
+            );
 
             Map<Orientation, String> activeLayoutIds = new EnumMap<>(Orientation.class);
             JSONObject activeIdsObj = root.optJSONObject(KEY_ACTIVE_LAYOUT_IDS);
@@ -146,7 +154,8 @@ public final class KeyboardConfigSerializer {
                     activeLayoutIds,
                     floatingButtonAnimationEnabled,
                     userWordLearningEnabled,
-                    floatingBallEnabled
+                    floatingBallEnabled,
+                    trackpadEdgeStripDp
             );
         } catch (JSONException e) {
             throw new IllegalArgumentException("Failed to parse keyboard configuration JSON", e);

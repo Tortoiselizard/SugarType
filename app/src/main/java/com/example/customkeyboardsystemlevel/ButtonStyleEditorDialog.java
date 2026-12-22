@@ -42,7 +42,8 @@ public final class ButtonStyleEditorDialog {
                 ButtonStyle style,
                 boolean animationEnabled,
                 boolean userWordLearningEnabled,
-                boolean floatingBallEnabled
+                boolean floatingBallEnabled,
+                int trackpadEdgeStripDp
         );
     }
 
@@ -100,6 +101,7 @@ public final class ButtonStyleEditorDialog {
     private boolean draftAnimationEnabled;
     private boolean draftUserWordLearningEnabled;
     private boolean draftFloatingBallEnabled;
+    private int draftTrackpadEdgeStripDp;
     private boolean updatingControls = false;
 
     private StatefulButtonView previewButton;
@@ -117,6 +119,9 @@ public final class ButtonStyleEditorDialog {
     private SwitchCompat switchWordLearning;
     private View cardFloatingBallToggle;
     private SwitchCompat switchFloatingBall;
+    private View cardTrackpadEdgeStrip;
+    private TextView textTrackpadEdgeStripValue;
+    private SeekBar seekBarTrackpadEdgeStrip;
 
     private ButtonStyleEditorDialog(
             Context context,
@@ -128,6 +133,7 @@ public final class ButtonStyleEditorDialog {
             boolean initialAnimationEnabled,
             boolean initialUserWordLearningEnabled,
             boolean initialFloatingBallEnabled,
+            int initialTrackpadEdgeStripDp,
             @Nullable OnStyleSavedListener listener,
             @Nullable OnGeneralStyleSavedListener generalListener,
             @Nullable OnUseGeneralStyleListener useGeneralListener
@@ -140,6 +146,7 @@ public final class ButtonStyleEditorDialog {
         this.draftAnimationEnabled = initialAnimationEnabled;
         this.draftUserWordLearningEnabled = initialUserWordLearningEnabled;
         this.draftFloatingBallEnabled = initialFloatingBallEnabled;
+        this.draftTrackpadEdgeStripDp = KeyboardConfig.clampTrackpadEdgeStripDp(initialTrackpadEdgeStripDp);
         this.listener = listener;
         this.generalListener = generalListener;
         this.useGeneralListener = useGeneralListener;
@@ -166,6 +173,7 @@ public final class ButtonStyleEditorDialog {
             boolean initialAnimationEnabled,
             boolean initialUserWordLearningEnabled,
             boolean initialFloatingBallEnabled,
+            int initialTrackpadEdgeStripDp,
             OnGeneralStyleSavedListener listener
     ) {
         ButtonStyleEditorDialog editor = new ButtonStyleEditorDialog(
@@ -178,6 +186,7 @@ public final class ButtonStyleEditorDialog {
                 initialAnimationEnabled,
                 initialUserWordLearningEnabled,
                 initialFloatingBallEnabled,
+                initialTrackpadEdgeStripDp,
                 null,
                 listener,
                 null
@@ -202,6 +211,7 @@ public final class ButtonStyleEditorDialog {
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
                 KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED,
+                KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP,
                 listener,
                 null,
                 null
@@ -236,6 +246,7 @@ public final class ButtonStyleEditorDialog {
                 KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED,
                 KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED,
                 KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED,
+                KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP,
                 saveListener,
                 null,
                 useGeneralListener
@@ -339,6 +350,9 @@ public final class ButtonStyleEditorDialog {
         switchWordLearning = contentView.findViewById(R.id.switchWordLearning);
         cardFloatingBallToggle = contentView.findViewById(R.id.cardFloatingBallToggle);
         switchFloatingBall = contentView.findViewById(R.id.switchFloatingBall);
+        cardTrackpadEdgeStrip = contentView.findViewById(R.id.cardTrackpadEdgeStrip);
+        textTrackpadEdgeStripValue = contentView.findViewById(R.id.textTrackpadEdgeStripValue);
+        seekBarTrackpadEdgeStrip = contentView.findViewById(R.id.seekBarTrackpadEdgeStrip);
 
         if (showGeneralPreferences) {
             cardAnimationToggle.setVisibility(View.VISIBLE);
@@ -367,10 +381,28 @@ public final class ButtonStyleEditorDialog {
                 draftFloatingBallEnabled = isChecked;
             });
             cardFloatingBallToggle.setOnClickListener(v -> switchFloatingBall.toggle());
+
+            cardTrackpadEdgeStrip.setVisibility(View.VISIBLE);
+            seekBarTrackpadEdgeStrip.setMax(
+                    KeyboardConfig.MAX_TRACKPAD_EDGE_STRIP_DP - KeyboardConfig.MIN_TRACKPAD_EDGE_STRIP_DP
+            );
+            seekBarTrackpadEdgeStrip.setOnSeekBarChangeListener(new SimpleSeekBarListener() {
+                @Override
+                public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                    if (updatingControls || !fromUser) {
+                        return;
+                    }
+                    draftTrackpadEdgeStripDp = KeyboardConfig.clampTrackpadEdgeStripDp(
+                            KeyboardConfig.MIN_TRACKPAD_EDGE_STRIP_DP + progress
+                    );
+                    updateLabelsAndPreview();
+                }
+            });
         } else {
             cardAnimationToggle.setVisibility(View.GONE);
             cardWordLearningToggle.setVisibility(View.GONE);
             cardFloatingBallToggle.setVisibility(View.GONE);
+            cardTrackpadEdgeStrip.setVisibility(View.GONE);
         }
 
         MaterialButton resetButton = contentView.findViewById(R.id.buttonResetStyle);
@@ -423,6 +455,7 @@ public final class ButtonStyleEditorDialog {
                 draftAnimationEnabled = KeyboardConfig.DEFAULT_FLOATING_BUTTON_ANIMATION_ENABLED;
                 draftUserWordLearningEnabled = KeyboardConfig.DEFAULT_USER_WORD_LEARNING_ENABLED;
                 draftFloatingBallEnabled = KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED;
+                draftTrackpadEdgeStripDp = KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP;
                 renderAll();
             });
         }
@@ -436,7 +469,8 @@ public final class ButtonStyleEditorDialog {
                         draftStyle,
                         draftAnimationEnabled,
                         draftUserWordLearningEnabled,
-                        draftFloatingBallEnabled
+                        draftFloatingBallEnabled,
+                        draftTrackpadEdgeStripDp
                 );
             } else if (listener != null) {
                 listener.onStyleSaved(draftStyle);
@@ -485,6 +519,11 @@ public final class ButtonStyleEditorDialog {
             if (showGeneralPreferences && switchFloatingBall != null) {
                 switchFloatingBall.setChecked(draftFloatingBallEnabled);
             }
+            if (showGeneralPreferences && seekBarTrackpadEdgeStrip != null) {
+                seekBarTrackpadEdgeStrip.setProgress(
+                        draftTrackpadEdgeStripDp - KeyboardConfig.MIN_TRACKPAD_EDGE_STRIP_DP
+                );
+            }
         } finally {
             updatingControls = false;
         }
@@ -506,6 +545,12 @@ public final class ButtonStyleEditorDialog {
             textBorderWidthValue.setText(context.getString(
                     R.string.style_editor_dp_value,
                     draftBorderWidthDp
+            ));
+        }
+        if (showGeneralPreferences && textTrackpadEdgeStripValue != null) {
+            textTrackpadEdgeStripValue.setText(context.getString(
+                    R.string.style_editor_dp_value,
+                    draftTrackpadEdgeStripDp
             ));
         }
         previewButton.applyStyle(buildDraftStyle());

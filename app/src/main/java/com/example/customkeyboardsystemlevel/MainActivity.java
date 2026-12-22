@@ -398,6 +398,7 @@ public class MainActivity extends AppCompatActivity {
                 config.isFloatingButtonAnimationEnabled(),
                 config.isUserWordLearningEnabled(),
                 config.isFloatingBallEnabled(),
+                config.getTrackpadEdgeStripDp(),
                 this::saveGeneralStyle
         );
     }
@@ -406,7 +407,8 @@ public class MainActivity extends AppCompatActivity {
             ButtonStyle newStyle,
             boolean animationEnabled,
             boolean userWordLearningEnabled,
-            boolean floatingBallEnabled
+            boolean floatingBallEnabled,
+            int trackpadEdgeStripDp
     ) {
         KeyboardConfig config = configRepository.load();
         KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
@@ -417,6 +419,7 @@ public class MainActivity extends AppCompatActivity {
         config.setFloatingButtonAnimationEnabled(animationEnabled);
         config.setUserWordLearningEnabled(userWordLearningEnabled);
         config.setFloatingBallEnabled(floatingBallEnabled);
+        config.setTrackpadEdgeStripDp(trackpadEdgeStripDp);
         configRepository.save(config);
         adapter.notifyDataSetChanged();
         LocalBroadcastManager.getInstance(this).sendBroadcast(new Intent(ACTION_STYLE_UPDATE));

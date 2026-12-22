@@ -204,4 +204,54 @@ public class TrackpadPointerControllerTest {
         assertTrue(invalidPanel[0] >= 0f && invalidPanel[0] <= 1079f);
         assertTrue(invalidPanel[1] >= 0f && invalidPanel[1] <= 2399f);
     }
+
+    @Test
+    public void computeEdgeStripBoundsSurroundsCenteredPanel() {
+        int[] bounds = TrackpadPointerController.computeEdgeStripBounds(
+                200, 1000, 500, 300, 60, 1080, 2400
+        );
+        assertEquals(140, bounds[0]);
+        assertEquals(940, bounds[1]);
+        assertEquals(620, bounds[2]);
+        assertEquals(420, bounds[3]);
+    }
+
+    @Test
+    public void computeEdgeStripBoundsClampsToScreenEdgesWithoutNegatives() {
+        // Pegado al borde superior izquierdo (0, 0)
+        int[] topLeft = TrackpadPointerController.computeEdgeStripBounds(
+                0, 0, 500, 300, 80, 1080, 2400
+        );
+        assertEquals(0, topLeft[0]);
+        assertEquals(0, topLeft[1]);
+        assertEquals(580, topLeft[2]);
+        assertEquals(380, topLeft[3]);
+
+        // Pegado al borde inferior derecho
+        int[] bottomRight = TrackpadPointerController.computeEdgeStripBounds(
+                580, 2100, 500, 300, 80, 1080, 2400
+        );
+        assertEquals(500, bottomRight[0]);
+        assertEquals(2020, bottomRight[1]);
+        assertEquals(580, bottomRight[2]);
+        assertEquals(380, bottomRight[3]);
+
+        // Franja más grande que toda la pantalla
+        int[] oversized = TrackpadPointerController.computeEdgeStripBounds(
+                100, 100, 900, 2200, 500, 1080, 2400
+        );
+        assertEquals(0, oversized[0]);
+        assertEquals(0, oversized[1]);
+        assertEquals(1080, oversized[2]);
+        assertEquals(2400, oversized[3]);
+
+        // Valores negativos o cero no producen dimensiones negativas
+        int[] safeNegative = TrackpadPointerController.computeEdgeStripBounds(
+                -50, -50, 200, 200, -20, 1080, 2400
+        );
+        assertTrue(safeNegative[0] >= 0);
+        assertTrue(safeNegative[1] >= 0);
+        assertTrue(safeNegative[2] >= 0);
+        assertTrue(safeNegative[3] >= 0);
+    }
 }

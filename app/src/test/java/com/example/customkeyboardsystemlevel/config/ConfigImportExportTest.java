@@ -1067,6 +1067,54 @@ public class ConfigImportExportTest {
         assertEquals(savedBefore, storage.getConfigJson());
     }
 
+    @Test
+    public void roundTripsAndValidatesTrackpadEdgeStripDp() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig original = buildRichConfig();
+        original.setTrackpadEdgeStripDp(44);
+        String exported = ConfigImportExport.exportConfig(original);
+        assertTrue(exported.contains("\"trackpadEdgeStripDp\": 44"));
+        ConfigImportExport.ImportResult imported = repo.importConfigJson(exported);
+        assertTrue(imported.isSuccess());
+        assertEquals(44, imported.getConfig().getTrackpadEdgeStripDp());
+        assertEquals(44, repo.load().getTrackpadEdgeStripDp());
+
+        // Archivo viejo sin trackpadEdgeStripDp carga con 24 dp
+        String legacyJson = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"buttons\": [{\"id\": \"1\", \"x\": 30, \"y\": 120, \"widthDp\": 60, \"heightDp\": 60}],"
+                + " \"layers\": [{\"id\": \"base\"}]}]}";
+        ConfigImportExport.ImportResult legacyResult = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(legacyResult.isSuccess());
+        assertEquals(24, legacyResult.getConfig().getTrackpadEdgeStripDp());
+
+        // Valores fuera de rango se recortan a [8, 64]
+        String lowJson = "{\"schemaVersion\": 1, \"trackpadEdgeStripDp\": 2,"
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]}]}";
+        ConfigImportExport.ImportResult lowResult = ConfigImportExport.parseAndValidate(lowJson);
+        assertTrue(lowResult.isSuccess());
+        assertEquals(KeyboardConfig.MIN_TRACKPAD_EDGE_STRIP_DP, lowResult.getConfig().getTrackpadEdgeStripDp());
+
+        String highJson = "{\"schemaVersion\": 1, \"trackpadEdgeStripDp\": 200,"
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]}]}";
+        ConfigImportExport.ImportResult highResult = ConfigImportExport.parseAndValidate(highJson);
+        assertTrue(highResult.isSuccess());
+        assertEquals(KeyboardConfig.MAX_TRACKPAD_EDGE_STRIP_DP, highResult.getConfig().getTrackpadEdgeStripDp());
+
+        // Tipo inválido se rechaza sin alterar lo guardado
+        String savedBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+        String invalidString = "{\"schemaVersion\": 1, \"trackpadEdgeStripDp\": \"24\","
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]}]}";
+        String invalidBool = "{\"schemaVersion\": 1, \"trackpadEdgeStripDp\": true,"
+                + " \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\", \"layers\": [{\"id\": \"base\"}]}]}";
+        assertRejected(repo, invalidString, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, invalidBool, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedBefore, storage.getConfigJson());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

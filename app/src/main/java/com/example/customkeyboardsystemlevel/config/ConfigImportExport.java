@@ -177,6 +177,16 @@ public final class ConfigImportExport {
                 KeyboardConfig.DEFAULT_FLOATING_BALL_ENABLED
         );
 
+        if (!isValidOptionalInt(root, KeyboardConfigSerializer.KEY_TRACKPAD_EDGE_STRIP_DP)) {
+            return ImportResult.error(ErrorCode.INVALID_STRUCTURE, MSG_INVALID_STRUCTURE);
+        }
+        int trackpadEdgeStripDp = KeyboardConfig.clampTrackpadEdgeStripDp(
+                root.optInt(
+                        KeyboardConfigSerializer.KEY_TRACKPAD_EDGE_STRIP_DP,
+                        KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP
+                )
+        );
+
         Object rawLayouts = root.opt(KeyboardConfigSerializer.KEY_LAYOUTS);
         if (!(rawLayouts instanceof JSONArray)) {
             return ImportResult.error(ErrorCode.NO_VALID_LAYOUTS, MSG_NO_VALID_LAYOUTS);
@@ -238,7 +248,8 @@ public final class ConfigImportExport {
                 rawActiveIds,
                 floatingButtonAnimationEnabled,
                 userWordLearningEnabled,
-                floatingBallEnabled
+                floatingBallEnabled,
+                trackpadEdgeStripDp
         );
         return ImportResult.ok(normalized);
     }
@@ -436,7 +447,8 @@ public final class ConfigImportExport {
             Map<Orientation, String> rawActiveIds,
             boolean floatingButtonAnimationEnabled,
             boolean userWordLearningEnabled,
-            boolean floatingBallEnabled
+            boolean floatingBallEnabled,
+            int trackpadEdgeStripDp
     ) {
         LegacyConfigMigrator migrator = new LegacyConfigMigrator();
         KeyboardConfig defaults = null;
@@ -475,7 +487,8 @@ public final class ConfigImportExport {
                 normalizedActiveIds,
                 floatingButtonAnimationEnabled,
                 userWordLearningEnabled,
-                floatingBallEnabled
+                floatingBallEnabled,
+                trackpadEdgeStripDp
         );
     }
 

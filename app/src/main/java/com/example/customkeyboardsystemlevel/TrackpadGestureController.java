@@ -12,9 +12,9 @@ package com.example.customkeyboardsystemlevel;
  *  - Toque corto (<= {@link #DEFAULT_MAX_TAP_DURATION_MS} y dentro de {@code tapSlopPx}):
  *    clic simple en la posición actual del cursor tras una ventana corta para descartar doble toque.
  *  - Doble toque manteniendo el dedo y arrastrando (arrastre continuo).
- *  - Gestos desde los bordes del panel (izquierdo/derecho -> Atrás, inferior -> Inicio,
- *    superior -> Notificaciones), exigiendo que el toque nazca en la franja de borde y
- *    se deslice hacia adentro.
+ *
+ * Los antiguos gestos de borde interior de 18 dp fueron reemplazados por la franja exterior
+ * configurable (SUG-114).
  */
 public final class TrackpadGestureController {
 
@@ -28,15 +28,6 @@ public final class TrackpadGestureController {
 
     /** Coincide con {@code MotionEvent.TOOL_TYPE_FINGER} sin depender de Android. */
     public static final int TOOL_TYPE_FINGER = 1;
-
-    private static final float MAX_EDGE_RATIO_OF_PANEL = 0.25f;
-    private static final float INWARD_DIRECTION_TOLERANCE = 0.5f;
-
-    private static final int EDGE_NONE = 0;
-    private static final int EDGE_LEFT = 1;
-    private static final int EDGE_RIGHT = 1 << 1;
-    private static final int EDGE_TOP = 1 << 2;
-    private static final int EDGE_BOTTOM = 1 << 3;
 
     public enum EdgeGesture {
         BACK,
@@ -71,7 +62,6 @@ public final class TrackpadGestureController {
         FIRST_DOWN,
         MOVING_POINTER,
         MOVING_POINTER_ABSOLUTE,
-        EDGE_TRIGGERED,
         WAITING_DOUBLE_TAP,
         SECOND_DOWN,
         DRAGGING
@@ -87,7 +77,6 @@ public final class TrackpadGestureController {
     private final long immediateSwipeMaxMs;
 
     private State state = State.IDLE;
-    private int edgeMask = EDGE_NONE;
     private float downRawX = 0f;
     private float downRawY = 0f;
     private float lastRawX = 0f;
@@ -209,7 +198,6 @@ public final class TrackpadGestureController {
 
         if (state == State.DRAGGING) {
             state = State.IDLE;
-            edgeMask = EDGE_NONE;
             listener.onDragCancel();
         } else if (state == State.WAITING_DOUBLE_TAP) {
             listener.onCancelPendingClick();
@@ -223,7 +211,6 @@ public final class TrackpadGestureController {
                 lastRawX = rawX;
                 lastRawY = rawY;
                 downTimeMs = nowMs;
-                edgeMask = EDGE_NONE;
                 state = State.SECOND_DOWN;
                 return;
             }
@@ -240,7 +227,6 @@ public final class TrackpadGestureController {
         downPanelWidthPx = (Float.isFinite(panelWidthPx) && panelWidthPx > 0f) ? panelWidthPx : 0f;
         downPanelHeightPx = (Float.isFinite(panelHeightPx) && panelHeightPx > 0f) ? panelHeightPx : 0f;
         downTimeMs = nowMs;
-        edgeMask = resolveEdgeMask(localX, localY, panelWidthPx, panelHeightPx);
         state = State.FIRST_DOWN;
     }
 
@@ -305,7 +291,6 @@ public final class TrackpadGestureController {
                     listener.onDragMove(stepDx, stepDy);
                 }
                 break;
-            case EDGE_TRIGGERED:
             case IDLE:
             case WAITING_DOUBLE_TAP:
             default:
@@ -321,19 +306,9 @@ public final class TrackpadGestureController {
             case FIRST_DOWN:
                 float totalDx = effectiveX - downRawX;
                 float totalDy = effectiveY - downRawY;
-                if (edgeMask != EDGE_NONE) {
-                    EdgeGesture edgeGesture = evaluateEdgeSwipe(edgeMask, totalDx, totalDy);
-                    if (edgeGesture != null) {
-                        edgeMask = EDGE_NONE;
-                        state = State.IDLE;
-                        listener.onEdgeGesture(edgeGesture);
-                        return;
-                    }
-                }
                 // Toque rápido (<= maxTapDurationMs) y dentro del margen (tapSlopPx) -> clic en la flechita.
                 long duration = nowMs - downTimeMs;
                 boolean withinSlop = distance(totalDx, totalDy) <= tapSlopPx;
-                edgeMask = EDGE_NONE;
                 if (duration >= 0L && duration <= maxTapDurationMs && withinSlop) {
                     firstTapUpTimeMs = nowMs;
                     firstTapRawX = effectiveX;
@@ -346,19 +321,15 @@ public final class TrackpadGestureController {
                 break;
             case SECOND_DOWN:
                 state = State.IDLE;
-                edgeMask = EDGE_NONE;
                 listener.onSingleClick();
                 break;
             case DRAGGING:
                 state = State.IDLE;
-                edgeMask = EDGE_NONE;
                 listener.onDragEnd();
                 break;
             case MOVING_POINTER:
             case MOVING_POINTER_ABSOLUTE:
-            case EDGE_TRIGGERED:
                 state = State.IDLE;
-                edgeMask = EDGE_NONE;
                 break;
             case IDLE:
             case WAITING_DOUBLE_TAP:
@@ -381,7 +352,6 @@ public final class TrackpadGestureController {
     public void reset() {
         State previous = state;
         state = State.IDLE;
-        edgeMask = EDGE_NONE;
         if (previous == State.DRAGGING) {
             listener.onDragCancel();
         } else if (previous == State.WAITING_DOUBLE_TAP) {
@@ -397,28 +367,6 @@ public final class TrackpadGestureController {
             long nowMs,
             boolean hasLocal
     ) {
-        if (edgeMask != EDGE_NONE) {
-            EdgeGesture edgeGesture = evaluateEdgeSwipe(edgeMask, totalDx, totalDy);
-            if (edgeGesture != null) {
-                edgeMask = EDGE_NONE;
-                state = State.EDGE_TRIGGERED;
-                listener.onEdgeGesture(edgeGesture);
-                return;
-            }
-            if (distance(totalDx, totalDy) <= tapSlopPx) {
-                return;
-            }
-            if (isMovingInwardForAnyEdge(edgeMask, totalDx, totalDy)) {
-                // Mantiene en espera mientras avanza hacia el interior para no mover la flecha
-                // antes de confirmar el gesto de borde.
-                return;
-            }
-            // Se movió fuera de la dirección de borde: degradar suavemente a movimiento de puntero.
-            edgeMask = EDGE_NONE;
-            startPointerMove(totalDx, totalDy, localX, localY, nowMs, hasLocal);
-            return;
-        }
-
         if (distance(totalDx, totalDy) > tapSlopPx) {
             startPointerMove(totalDx, totalDy, localX, localY, nowMs, hasLocal);
         }
@@ -447,65 +395,6 @@ public final class TrackpadGestureController {
         }
         long elapsedSinceDown = nowMs - downTimeMs;
         return elapsedSinceDown >= 0L && elapsedSinceDown < immediateSwipeMaxMs;
-    }
-
-    private int resolveEdgeMask(float localX, float localY, float panelWidthPx, float panelHeightPx) {
-        if (!Float.isFinite(panelWidthPx) || !Float.isFinite(panelHeightPx)
-                || panelWidthPx <= 0f || panelHeightPx <= 0f) {
-            return EDGE_NONE;
-        }
-        float maxAllowed = Math.min(panelWidthPx, panelHeightPx) * MAX_EDGE_RATIO_OF_PANEL;
-        float effectiveMargin = Math.min(edgeMarginPx, maxAllowed);
-        if (effectiveMargin <= 0f) {
-            return EDGE_NONE;
-        }
-        int mask = EDGE_NONE;
-        if (localX <= effectiveMargin) {
-            mask |= EDGE_LEFT;
-        }
-        if (localX >= panelWidthPx - effectiveMargin) {
-            mask |= EDGE_RIGHT;
-        }
-        if (localY <= effectiveMargin) {
-            mask |= EDGE_TOP;
-        }
-        if (localY >= panelHeightPx - effectiveMargin) {
-            mask |= EDGE_BOTTOM;
-        }
-        return mask;
-    }
-
-    private EdgeGesture evaluateEdgeSwipe(int mask, float dx, float dy) {
-        float absDx = Math.abs(dx);
-        float absDy = Math.abs(dy);
-        if ((mask & EDGE_LEFT) != 0 && dx >= edgeSwipeMinPx && absDx > absDy) {
-            return EdgeGesture.BACK;
-        }
-        if ((mask & EDGE_RIGHT) != 0 && -dx >= edgeSwipeMinPx && absDx > absDy) {
-            return EdgeGesture.BACK;
-        }
-        if ((mask & EDGE_BOTTOM) != 0 && -dy >= edgeSwipeMinPx && absDy > absDx) {
-            return EdgeGesture.HOME;
-        }
-        if ((mask & EDGE_TOP) != 0 && dy >= edgeSwipeMinPx && absDy > absDx) {
-            return EdgeGesture.NOTIFICATIONS;
-        }
-        return null;
-    }
-
-    private boolean isMovingInwardForAnyEdge(int mask, float dx, float dy) {
-        float absDx = Math.abs(dx);
-        float absDy = Math.abs(dy);
-        if ((mask & EDGE_LEFT) != 0 && dx > 0f && dx >= absDy * INWARD_DIRECTION_TOLERANCE) {
-            return true;
-        }
-        if ((mask & EDGE_RIGHT) != 0 && dx < 0f && -dx >= absDy * INWARD_DIRECTION_TOLERANCE) {
-            return true;
-        }
-        if ((mask & EDGE_BOTTOM) != 0 && dy < 0f && -dy >= absDx * INWARD_DIRECTION_TOLERANCE) {
-            return true;
-        }
-        return (mask & EDGE_TOP) != 0 && dy > 0f && dy >= absDx * INWARD_DIRECTION_TOLERANCE;
     }
 
     private static float distance(float dx, float dy) {

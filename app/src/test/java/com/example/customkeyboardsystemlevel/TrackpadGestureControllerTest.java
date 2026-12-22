@@ -231,52 +231,49 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void leftEdgeInwardSwipeTriggersBack() {
+    public void leftEdgeInwardSwipeMovesPointerWithoutLegacyEdgeGesture() {
         controller.onDown(12f, 170f, 52f, 500f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(140f, 505f, 1050L);
         controller.onUp(140f, 505f, 1080L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(88f, listener.totalMoveDx, 0.001f);
+        assertEquals(5f, listener.totalMoveDy, 0.001f);
         assertEquals(0, listener.singleClicks);
     }
 
     @Test
-    public void rightEdgeInwardSwipeTriggersBack() {
+    public void rightEdgeInwardSwipeMovesPointerWithoutLegacyEdgeGesture() {
         controller.onDown(PANEL_W - 10f, 170f, 550f, 500f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(460f, 495f, 1050L);
         controller.onUp(460f, 495f, 1080L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(-90f, listener.totalMoveDx, 0.001f);
     }
 
     @Test
-    public void bottomEdgeUpwardSwipeTriggersHome() {
+    public void bottomEdgeUpwardSwipeMovesPointerWithoutLegacyEdgeGesture() {
         controller.onDown(260f, PANEL_H - 12f, 300f, 668f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(305f, 570f, 1050L);
         controller.onUp(305f, 570f, 1080L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.HOME, listener.edgeGestures.get(0));
-        assertEquals(0f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(-98f, listener.totalMoveDy, 0.001f);
     }
 
     @Test
-    public void topEdgeDownwardSwipeTriggersNotifications() {
+    public void topEdgeDownwardSwipeMovesPointerWithoutLegacyEdgeGesture() {
         controller.onDown(260f, 10f, 300f, 350f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(295f, 440f, 1050L);
         controller.onUp(295f, 440f, 1080L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.NOTIFICATIONS, listener.edgeGestures.get(0));
-        assertEquals(0f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(90f, listener.totalMoveDy, 0.001f);
     }
 
     @Test
-    public void edgeTapWithoutInwardSwipeDoesNotTriggerEdgeGesture() {
+    public void edgeTapWithoutInwardSwipeFiresSingleClick() {
         controller.onDown(10f, 170f, 50f, 500f, PANEL_W, PANEL_H, 1000L);
         controller.onUp(52f, 500f, 1060L);
         controller.onPendingClickTimeout(1300L);
@@ -286,8 +283,8 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void edgeParallelSwipeDegradesToPointerMoveWithoutEdgeGesture() {
-        // Toca en el borde izquierdo pero desliza hacia abajo (paralelo al borde, no hacia adentro)
+    public void edgeParallelSwipeMovesPointerWithoutEdgeGesture() {
+        // Toca cerca del borde izquierdo y desliza hacia abajo
         controller.onDown(12f, 100f, 52f, 430f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(54f, 520f, 1050L);
         controller.onUp(54f, 520f, 1090L);
@@ -297,20 +294,18 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void topLeftCornerDisambiguatesBySwipeDirection() {
-        // Esquina superior izquierda -> deslizar a la derecha = BACK
+    public void topLeftCornerSwipesMovePointerWithoutLegacyEdgeGesture() {
         controller.onDown(10f, 10f, 50f, 350f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(140f, 355f, 1050L);
         controller.onUp(140f, 355f, 1080L);
 
-        // Esquina superior izquierda -> deslizar hacia abajo = NOTIFICATIONS
         controller.onDown(10f, 10f, 50f, 350f, PANEL_W, PANEL_H, 2000L);
         controller.onMove(55f, 440f, 2050L);
         controller.onUp(55f, 440f, 2080L);
 
-        assertEquals(2, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(TrackpadGestureController.EdgeGesture.NOTIFICATIONS, listener.edgeGestures.get(1));
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(95f, listener.totalMoveDx, 0.001f);
+        assertEquals(95f, listener.totalMoveDy, 0.001f);
     }
 
     @Test
@@ -450,7 +445,7 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void shortTapAndEdgeGestureUnchangedWithNewOnMove() {
+    public void shortTapAndBorderSwipeWorkWithFiveArgOnMove() {
         // Toque corto con onMove de 5 args
         controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
         controller.onMove(304f, 503f, 264f, 173f, 1030L);
@@ -460,14 +455,13 @@ public class TrackpadGestureControllerTest {
         assertEquals(1, listener.singleClicks);
         assertEquals(0, listener.absoluteMoves.size());
 
-        // Gesto de borde izquierdo hacia adentro con onMove de 5 args
+        // Deslizar desde cerca del borde izquierdo con onMove de 5 args mueve en modo absoluto
         controller.onDown(12f, 170f, 52f, 500f, PANEL_W, PANEL_H, 2000L);
         controller.onMove(140f, 505f, 100f, 175f, 2050L);
         controller.onUp(140f, 505f, 2080L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.absoluteMoves.size());
     }
 
     @Test
@@ -548,16 +542,16 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void customSystemTouchSlopPreservesEdgeGesturesAndDoubleTapDrag() {
+    public void customSystemTouchSlopPreservesBorderMoveAndDoubleTapDrag() {
         TrackpadGestureController custom = new TrackpadGestureController(DENSITY, 24f, listener);
 
-        // Gesto de borde izquierdo -> BACK
+        // Deslizar cerca del borde izquierdo -> mueve puntero sin disparar gesto de borde
         custom.onDown(12f, 170f, 52f, 500f, PANEL_W, PANEL_H, 1000L);
         custom.onMove(140f, 505f, 100f, 175f, 1060L);
         custom.onUp(140f, 505f, 1090L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.absoluteMoves.size());
 
         // Doble toque con arrastre sigue emitiendo drag continuo
         custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
@@ -583,5 +577,19 @@ public class TrackpadGestureControllerTest {
         assertEquals(expectedDefault, zero.getTapSlopPx(), 0.001f);
         assertEquals(expectedDefault, negative.getTapSlopPx(), 0.001f);
         assertEquals(expectedDefault, nan.getTapSlopPx(), 0.001f);
+    }
+
+    @Test
+    public void swipeStartingNearPanelBorderMovesPointerInsteadOfLegacyEdgeGesture() {
+        // SUG-114: la franja interior de 18 dp se eliminó; deslizar desde el borde del panel
+        // mueve el puntero normalmente y no dispara EdgeGesture.
+        controller.onDown(10f, 170f, 50f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(140f, 505f, 100f, 175f, 1060L);
+        controller.onUp(140f, 505f, 1090L);
+
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.absoluteMoves.size());
+        assertEquals(100f, listener.absoluteMoves.get(0)[0], 0.001f);
+        assertEquals(175f, listener.absoluteMoves.get(0)[1], 0.001f);
     }
 }

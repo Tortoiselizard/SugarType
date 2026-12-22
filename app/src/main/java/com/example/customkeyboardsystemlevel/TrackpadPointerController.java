@@ -206,4 +206,38 @@ public final class TrackpadPointerController {
         }
         return Math.min(maxPos, rawPos);
     }
+
+    /**
+     * Calcula el rectángulo {@code {x, y, width, height}} de la franja invisible exterior que
+     * rodea al panel Trackpad con margen {@code stripWidthPx} a cada lado, recortado al
+     * rectángulo de la pantalla {@code [0, screenWidthPx] x [0, screenHeightPx]} sin valores
+     * negativos (SUG-114).
+     */
+    public static int[] computeEdgeStripBounds(
+            int panelX,
+            int panelY,
+            int panelWidthPx,
+            int panelHeightPx,
+            int stripWidthPx,
+            int screenWidthPx,
+            int screenHeightPx
+    ) {
+        int safeScreenW = Math.max(0, screenWidthPx);
+        int safeScreenH = Math.max(0, screenHeightPx);
+        int safePanelW = Math.max(0, panelWidthPx);
+        int safePanelH = Math.max(0, panelHeightPx);
+        int safeStrip = Math.max(0, stripWidthPx);
+
+        long rawLeft = (long) panelX - safeStrip;
+        long rawTop = (long) panelY - safeStrip;
+        long rawRight = (long) panelX + safePanelW + safeStrip;
+        long rawBottom = (long) panelY + safePanelH + safeStrip;
+
+        int left = (int) Math.max(0L, Math.min(safeScreenW, rawLeft));
+        int top = (int) Math.max(0L, Math.min(safeScreenH, rawTop));
+        int right = (int) Math.max(left, Math.min(safeScreenW, rawRight));
+        int bottom = (int) Math.max(top, Math.min(safeScreenH, rawBottom));
+
+        return new int[]{left, top, right - left, bottom - top};
+    }
 }

@@ -211,6 +211,8 @@
 
     <string name="style_editor_floating_ball_title">Bola flotante lateral</string>
     <string name="style_editor_floating_ball_subtitle">Muestra un acceso discreto en el borde para abrir SugarType en cualquier pantalla.</string>
+    <string name="style_editor_trackpad_edge_strip_title">Ancho de la franja del Trackpad</string>
+    <string name="style_editor_trackpad_edge_strip_note">Zona invisible alrededor del panel. Un dedo que empieza ahí no mueve la flechita.</string>
     <string name="floating_ball_desc_compressed">Bola flotante comprimida</string>
     <string name="floating_ball_desc_activated">Bola flotante activada</string>
     <string name="floating_ball_overlay_permission_needed">Activa el permiso para mostrar encima de otras apps y ver la bola flotante.</string>

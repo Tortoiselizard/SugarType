@@ -73,6 +73,7 @@ public class KeyboardConfigSerializerTest {
         assertEquals(200, btn.getY());
         assertEquals(SuggestionAnchorEdge.LEFT, btn.getSuggestionAnchorEdge());
         assertFalse(restored.isFloatingBallEnabled());
+        assertEquals(KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP, restored.getTrackpadEdgeStripDp());
     }
 
     @Test
@@ -111,5 +112,51 @@ public class KeyboardConfigSerializerTest {
         );
         assertFalse(restoredDisabled.isFloatingBallEnabled());
         assertEquals(disabledConfig, restoredDisabled);
+    }
+
+    @Test
+    public void roundTripsAndClampsTrackpadEdgeStripDp() {
+        LayerConfig base = new LayerConfig("base", "Base");
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 40, 200)),
+                Collections.singletonList(base),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+
+        KeyboardConfig config = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(layout),
+                activeIds,
+                true,
+                true,
+                false,
+                40
+        );
+        KeyboardConfig restored = KeyboardConfigSerializer.fromJson(
+                KeyboardConfigSerializer.toJson(config)
+        );
+        assertEquals(40, restored.getTrackpadEdgeStripDp());
+        assertEquals(config, restored);
+
+        // Valores fuera de rango al cargar se recortan a [8, 64]
+        String tooLowJson = KeyboardConfigSerializer.toJson(config)
+                .replace("\"trackpadEdgeStripDp\":40", "\"trackpadEdgeStripDp\":2");
+        assertEquals(
+                KeyboardConfig.MIN_TRACKPAD_EDGE_STRIP_DP,
+                KeyboardConfigSerializer.fromJson(tooLowJson).getTrackpadEdgeStripDp()
+        );
+
+        String tooHighJson = KeyboardConfigSerializer.toJson(config)
+                .replace("\"trackpadEdgeStripDp\":40", "\"trackpadEdgeStripDp\":120");
+        assertEquals(
+                KeyboardConfig.MAX_TRACKPAD_EDGE_STRIP_DP,
+                KeyboardConfigSerializer.fromJson(tooHighJson).getTrackpadEdgeStripDp()
+        );
     }
 }

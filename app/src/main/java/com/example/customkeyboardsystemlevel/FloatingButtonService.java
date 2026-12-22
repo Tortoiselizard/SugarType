@@ -190,6 +190,12 @@ public class FloatingButtonService extends Service {
     private String lastTrackpadGesture = "-";
     private int trackpadGestureSeq = 0;
     private int trackpadA11yNoticeCount = 0;
+    private TrackpadEdgeStripView trackpadEdgeStripView = null;
+    private WindowManager.LayoutParams trackpadEdgeStripParams = null;
+    private boolean trackpadEdgeStripAttached = false;
+    private int trackpadEdgeStripDp = KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP;
+    private int trackpadEdgeStripTouchCount = 0;
+    private final int[] trackpadEdgeStripLocationTmp = new int[2];
     private TrackpadPanelView trackpadPanelView = null;
     private WindowManager.LayoutParams trackpadPanelParams = null;
     private boolean trackpadPanelAttached = false;
@@ -2537,6 +2543,7 @@ public class FloatingButtonService extends Service {
         if (trackpadPanelView.getParent() != null && windowManager != null) {
             windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
         }
+        updateTrackpadEdgeStripLayout();
         syncEditSizeBarControls();
         if (persist) {
             saveTrackpadPanelGeometry(
@@ -2774,6 +2781,45 @@ public class FloatingButtonService extends Service {
         panelParams.y = TrackpadPointerController.clampViewPosition(panelConfig.getY(), panelH, screenHeight);
         setupTrackpadPanelTouchListener(panelView, panelParams, viewOrientation, viewLayoutId, viewLayerId);
 
+        // 0. Franja invisible exterior detrás del panel y del botón de capa (SUG-114)
+        trackpadEdgeStripDp = configRepository != null
+                ? configRepository.load().getTrackpadEdgeStripDp()
+                : KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP;
+        int stripWidthPx = Math.max(0, Math.round(trackpadEdgeStripDp * density));
+        int[] stripBounds = TrackpadPointerController.computeEdgeStripBounds(
+                panelParams.x,
+                panelParams.y,
+                panelW,
+                panelH,
+                stripWidthPx,
+                screenWidth,
+                screenHeight
+        );
+        TrackpadEdgeStripView stripView = new TrackpadEdgeStripView(this);
+        setupTrackpadEdgeStripTouchListener(stripView);
+        WindowManager.LayoutParams stripParams = new WindowManager.LayoutParams(
+                stripBounds[2],
+                stripBounds[3],
+                overlayType,
+                flagsForState(currentButtonState, true),
+                PixelFormat.TRANSLUCENT
+        );
+        stripParams.gravity = Gravity.TOP | Gravity.START;
+        stripParams.windowAnimations = 0;
+        stripParams.x = stripBounds[0];
+        stripParams.y = stripBounds[1];
+
+        try {
+            windowManager.addView(stripView, stripParams);
+            trackpadEdgeStripView = stripView;
+            trackpadEdgeStripParams = stripParams;
+            trackpadEdgeStripAttached = true;
+            viewCreationCount++;
+        } catch (RuntimeException e) {
+            hideTrackpadViews();
+            return;
+        }
+
         try {
             windowManager.addView(panelView, panelParams);
             trackpadPanelView = panelView;
@@ -2926,6 +2972,13 @@ public class FloatingButtonService extends Service {
         trackpadPanelParams = null;
         trackpadPanelAttached = false;
 
+        if (trackpadEdgeStripView != null) {
+            removeViewSafelyImmediate(trackpadEdgeStripView);
+            trackpadEdgeStripView = null;
+        }
+        trackpadEdgeStripParams = null;
+        trackpadEdgeStripAttached = false;
+
         trackpadViewsVisible = false;
         trackpadMountedOrientation = null;
         trackpadMountedLayoutId = null;
@@ -2972,6 +3025,7 @@ public class FloatingButtonService extends Service {
                     // Vista ya desadjuntada.
                 }
             }
+            updateTrackpadEdgeStripLayout();
         }
         if (trackpadSwitchButtonAttached && trackpadSwitchButtonView != null && trackpadSwitchButtonParams != null) {
             int switchPx = Math.max(1, Math.round(trackpadSwitchButtonView.getSizeDp() * density));
@@ -3072,6 +3126,48 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private void updateTrackpadEdgeStripLayout() {
+        if (!trackpadEdgeStripAttached
+                || trackpadEdgeStripView == null
+                || trackpadEdgeStripParams == null
+                || !trackpadPanelAttached
+                || trackpadPanelView == null
+                || trackpadPanelParams == null
+                || windowManager == null) {
+            return;
+        }
+        int screenWidth = Math.max(1, getResources().getDisplayMetrics().widthPixels);
+        int screenHeight = Math.max(1, getResources().getDisplayMetrics().heightPixels);
+        float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
+        int stripWidthPx = Math.max(0, Math.round(trackpadEdgeStripDp * density));
+        int[] stripBounds = TrackpadPointerController.computeEdgeStripBounds(
+                trackpadPanelParams.x,
+                trackpadPanelParams.y,
+                trackpadPanelView.getPanelWidthPx(),
+                trackpadPanelView.getPanelHeightPx(),
+                stripWidthPx,
+                screenWidth,
+                screenHeight
+        );
+        if (trackpadEdgeStripParams.x == stripBounds[0]
+                && trackpadEdgeStripParams.y == stripBounds[1]
+                && trackpadEdgeStripParams.width == stripBounds[2]
+                && trackpadEdgeStripParams.height == stripBounds[3]) {
+            return;
+        }
+        trackpadEdgeStripParams.x = stripBounds[0];
+        trackpadEdgeStripParams.y = stripBounds[1];
+        trackpadEdgeStripParams.width = stripBounds[2];
+        trackpadEdgeStripParams.height = stripBounds[3];
+        if (trackpadEdgeStripView.getParent() != null) {
+            try {
+                windowManager.updateViewLayout(trackpadEdgeStripView, trackpadEdgeStripParams);
+            } catch (IllegalArgumentException e) {
+                // Vista ya desadjuntada.
+            }
+        }
+    }
+
     private boolean getTrackpadPanelScreenRect(float[] outRect) {
         if (!trackpadPanelAttached || trackpadPanelView == null || outRect == null || outRect.length < 4) {
             return false;
@@ -3092,6 +3188,21 @@ public class FloatingButtonService extends Service {
         outRect[1] = trackpadPanelLocationTmp[1] - marginPx;
         outRect[2] = trackpadPanelLocationTmp[0] + width + marginPx;
         outRect[3] = trackpadPanelLocationTmp[1] + height + marginPx;
+        if (trackpadEdgeStripAttached && trackpadEdgeStripView != null && trackpadEdgeStripParams != null) {
+            int stripW = trackpadEdgeStripView.getWidth() > 0
+                    ? trackpadEdgeStripView.getWidth()
+                    : trackpadEdgeStripParams.width;
+            int stripH = trackpadEdgeStripView.getHeight() > 0
+                    ? trackpadEdgeStripView.getHeight()
+                    : trackpadEdgeStripParams.height;
+            if (stripW > 0 && stripH > 0) {
+                trackpadEdgeStripView.getLocationOnScreen(trackpadEdgeStripLocationTmp);
+                outRect[0] = Math.min(outRect[0], trackpadEdgeStripLocationTmp[0] - marginPx);
+                outRect[1] = Math.min(outRect[1], trackpadEdgeStripLocationTmp[1] - marginPx);
+                outRect[2] = Math.max(outRect[2], trackpadEdgeStripLocationTmp[0] + stripW + marginPx);
+                outRect[3] = Math.max(outRect[3], trackpadEdgeStripLocationTmp[1] + stripH + marginPx);
+            }
+        }
         return true;
     }
 
@@ -3117,23 +3228,37 @@ public class FloatingButtonService extends Service {
     }
 
     private void setTrackpadPanelTouchable(boolean touchable) {
-        if (!trackpadPanelAttached || trackpadPanelView == null
-                || trackpadPanelParams == null || windowManager == null) {
+        if (windowManager == null) {
             return;
         }
         int baseFlags = flagsForState(currentButtonState, buttonsVisible);
         int desiredFlags = touchable
                 ? baseFlags
                 : (baseFlags | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
-        if (trackpadPanelParams.flags == desiredFlags) {
-            return;
+        if (trackpadPanelAttached
+                && trackpadPanelView != null
+                && trackpadPanelParams != null
+                && trackpadPanelParams.flags != desiredFlags) {
+            trackpadPanelParams.flags = desiredFlags;
+            if (trackpadPanelView.getParent() != null) {
+                try {
+                    windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
+                } catch (IllegalArgumentException e) {
+                    // Vista ya desadjuntada.
+                }
+            }
         }
-        trackpadPanelParams.flags = desiredFlags;
-        if (trackpadPanelView.getParent() != null) {
-            try {
-                windowManager.updateViewLayout(trackpadPanelView, trackpadPanelParams);
-            } catch (IllegalArgumentException e) {
-                // Vista ya desadjuntada.
+        if (trackpadEdgeStripAttached
+                && trackpadEdgeStripView != null
+                && trackpadEdgeStripParams != null
+                && trackpadEdgeStripParams.flags != desiredFlags) {
+            trackpadEdgeStripParams.flags = desiredFlags;
+            if (trackpadEdgeStripView.getParent() != null) {
+                try {
+                    windowManager.updateViewLayout(trackpadEdgeStripView, trackpadEdgeStripParams);
+                } catch (IllegalArgumentException e) {
+                    // Vista ya desadjuntada.
+                }
             }
         }
     }
@@ -3585,6 +3710,7 @@ public class FloatingButtonService extends Service {
                             if (panelView.getParent() != null && windowManager != null) {
                                 windowManager.updateViewLayout(panelView, panelParams);
                             }
+                            updateTrackpadEdgeStripLayout();
                         }
                         return true;
                     case MotionEvent.ACTION_UP:
@@ -3795,6 +3921,154 @@ public class FloatingButtonService extends Service {
                 return false;
             }
         });
+    }
+
+    private void setupTrackpadEdgeStripTouchListener(final TrackpadEdgeStripView stripView) {
+        stripView.setTouchHandler(new TrackpadEdgeStripView.TouchHandler() {
+            private int activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+            private int nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+            private float nonFingerStartX = 0f;
+            private float nonFingerStartY = 0f;
+            private float nonFingerLastX = 0f;
+            private float nonFingerLastY = 0f;
+            private long nonFingerDownTime = 0L;
+
+            @Override
+            public boolean onStripTouch(MotionEvent event) {
+                if (!buttonsVisible || !trackpadEdgeStripAttached || trackpadPassthroughActive) {
+                    activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    return false;
+                }
+                if (currentButtonState != StatefulButtonView.State.WORKING) {
+                    activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    return false;
+                }
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        int pointerIndex = event.getActionIndex();
+                        if (!TrackpadGestureController.isFingerTool(event.getToolType(pointerIndex))) {
+                            if (activeFingerPointerId == MotionEvent.INVALID_POINTER_ID) {
+                                nonFingerPointerId = event.getPointerId(pointerIndex);
+                                nonFingerStartX = resolveEventRawX(event, pointerIndex);
+                                nonFingerStartY = resolveEventRawY(event, pointerIndex);
+                                nonFingerLastX = nonFingerStartX;
+                                nonFingerLastY = nonFingerStartY;
+                                nonFingerDownTime = event.getEventTime();
+                                return true;
+                            }
+                            return false;
+                        }
+                        nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                        activeFingerPointerId = event.getPointerId(pointerIndex);
+                        trackpadEdgeStripTouchCount++;
+                        return true;
+                    }
+                    case MotionEvent.ACTION_POINTER_DOWN:
+                        return activeFingerPointerId != MotionEvent.INVALID_POINTER_ID
+                                || nonFingerPointerId != MotionEvent.INVALID_POINTER_ID;
+                    case MotionEvent.ACTION_MOVE: {
+                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int activeIndex = event.findPointerIndex(activeFingerPointerId);
+                            if (activeIndex < 0
+                                    || !TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
+                                return false;
+                            }
+                            return true;
+                        }
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int nfIndex = event.findPointerIndex(nonFingerPointerId);
+                            if (nfIndex >= 0) {
+                                nonFingerLastX = resolveEventRawX(event, nfIndex);
+                                nonFingerLastY = resolveEventRawY(event, nfIndex);
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_POINTER_UP: {
+                        int pointerIndex = event.getActionIndex();
+                        int pointerId = event.getPointerId(pointerIndex);
+                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (pointerId == activeFingerPointerId) {
+                                activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            }
+                            return true;
+                        }
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (pointerId == nonFingerPointerId) {
+                                float endX = resolveEventRawX(event, pointerIndex);
+                                float endY = resolveEventRawY(event, pointerIndex);
+                                long elapsed = event.getEventTime() - nonFingerDownTime;
+                                nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                                forwardNonFingerTouchThroughPanel(
+                                        nonFingerStartX,
+                                        nonFingerStartY,
+                                        endX,
+                                        endY,
+                                        elapsed
+                                );
+                            }
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_UP: {
+                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            return true;
+                        }
+                        if (nonFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int nfIndex = event.findPointerIndex(nonFingerPointerId);
+                            float endX = nfIndex >= 0
+                                    ? resolveEventRawX(event, nfIndex)
+                                    : nonFingerLastX;
+                            float endY = nfIndex >= 0
+                                    ? resolveEventRawY(event, nfIndex)
+                                    : nonFingerLastY;
+                            long elapsed = event.getEventTime() - nonFingerDownTime;
+                            nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            forwardNonFingerTouchThroughPanel(
+                                    nonFingerStartX,
+                                    nonFingerStartY,
+                                    endX,
+                                    endY,
+                                    elapsed
+                            );
+                            return true;
+                        }
+                        return false;
+                    }
+                    case MotionEvent.ACTION_CANCEL:
+                        activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                        nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                        return false;
+                    default:
+                        return false;
+                }
+            }
+        });
+        stripView.setOnHoverListener(new View.OnHoverListener() {
+            @Override
+            public boolean onHover(View v, MotionEvent event) {
+                return false;
+            }
+        });
+    }
+
+    private static float resolveEventRawX(MotionEvent event, int pointerIndex) {
+        if (pointerIndex == 0) {
+            return event.getRawX();
+        }
+        return event.getRawX() + (event.getX(pointerIndex) - event.getX(0));
+    }
+
+    private static float resolveEventRawY(MotionEvent event, int pointerIndex) {
+        if (pointerIndex == 0) {
+            return event.getRawY();
+        }
+        return event.getRawY() + (event.getY(pointerIndex) - event.getY(0));
     }
 
     private void setupTrackpadSwitchTouchListener(
@@ -4210,6 +4484,7 @@ public class FloatingButtonService extends Service {
             }
             KeyboardConfig config = configRepository.load();
             syncAnimationPreference(config);
+            trackpadEdgeStripDp = config.getTrackpadEdgeStripDp();
             if (floatingButtons.isEmpty() && trackpadPanelView == null) {
                 return;
             }
@@ -4224,6 +4499,7 @@ public class FloatingButtonService extends Service {
                 trackpadPanelView.applyStyle(
                         activeLayout != null ? activeLayout.getDefaultStyle() : ButtonStyle.defaultTranslucent()
                 );
+                updateTrackpadEdgeStripLayout();
             }
         }
     }
@@ -4297,8 +4573,16 @@ public class FloatingButtonService extends Service {
                     + " visibles=" + (buttonsVisible ? "si" : "no")
                     + " trazo=" + (swipeTypingModeActive ? "si" : "no")
                     + " estela=" + (swipeTrailOverlayAttached ? "si" : "no"));
+            String stripRectStr = (trackpadEdgeStripAttached && trackpadEdgeStripParams != null)
+                    ? (trackpadEdgeStripParams.x + "," + trackpadEdgeStripParams.y
+                    + "," + trackpadEdgeStripParams.width + "," + trackpadEdgeStripParams.height)
+                    : "-";
             writer.println("SugarType-trackpad: visible=" + (trackpadViewsVisible ? "si" : "no")
                     + " panel=" + (trackpadPanelAttached ? "si" : "no")
+                    + " franja=" + (trackpadEdgeStripAttached ? "si" : "no")
+                    + " franja_dp=" + trackpadEdgeStripDp
+                    + " franja_rect=" + stripRectStr
+                    + " franja_toques=" + trackpadEdgeStripTouchCount
                     + " boton=" + (trackpadSwitchButtonAttached ? "si" : "no")
                     + " puntero=" + (mousePointerAttached ? "si" : "no")
                     + " x=" + pointerController.getPointerXInt()

@@ -254,4 +254,73 @@ public class TrackpadPointerControllerTest {
         assertTrue(safeNegative[2] >= 0);
         assertTrue(safeNegative[3] >= 0);
     }
+
+    @Test
+    public void classifyEdgeStripSideDetectsAllSidesCornersAndInterior() {
+        // Panel en [200, 1000]..[700, 1400]
+        assertEquals(
+                TrackpadGestureController.EdgeSide.LEFT,
+                TrackpadPointerController.classifyEdgeStripSide(160f, 1200f, 200f, 1000f, 700f, 1400f)
+        );
+        assertEquals(
+                TrackpadGestureController.EdgeSide.RIGHT,
+                TrackpadPointerController.classifyEdgeStripSide(740f, 1200f, 200f, 1000f, 700f, 1400f)
+        );
+        assertEquals(
+                TrackpadGestureController.EdgeSide.TOP,
+                TrackpadPointerController.classifyEdgeStripSide(450f, 960f, 200f, 1000f, 700f, 1400f)
+        );
+        assertEquals(
+                TrackpadGestureController.EdgeSide.BOTTOM,
+                TrackpadPointerController.classifyEdgeStripSide(450f, 1450f, 200f, 1000f, 700f, 1400f)
+        );
+        // Interior del panel -> NONE
+        assertEquals(
+                TrackpadGestureController.EdgeSide.NONE,
+                TrackpadPointerController.classifyEdgeStripSide(450f, 1200f, 200f, 1000f, 700f, 1400f)
+        );
+        // Esquina inferior izquierda más desplazada a la izquierda -> LEFT
+        assertEquals(
+                TrackpadGestureController.EdgeSide.LEFT,
+                TrackpadPointerController.classifyEdgeStripSide(140f, 1420f, 200f, 1000f, 700f, 1400f)
+        );
+        // Esquina inferior izquierda más desplazada hacia abajo -> BOTTOM
+        assertEquals(
+                TrackpadGestureController.EdgeSide.BOTTOM,
+                TrackpadPointerController.classifyEdgeStripSide(185f, 1460f, 200f, 1000f, 700f, 1400f)
+        );
+        // Valores inválidos -> NONE
+        assertEquals(
+                TrackpadGestureController.EdgeSide.NONE,
+                TrackpadPointerController.classifyEdgeStripSide(Float.NaN, 1200f, 200f, 1000f, 700f, 1400f)
+        );
+    }
+
+    @Test
+    public void computeEdgeBackPeekCoordinatesStartsAtPhysicalBorderAndClampsY() {
+        float[] left = TrackpadPointerController.computeEdgeBackPeekCoordinates(
+                true, 1600f, 1080, 2392, 2.75f
+        );
+        assertEquals(0f, left[0], 0.01f);
+        assertEquals(220f, left[1], 0.01f);
+        assertEquals(1600f, left[2], 0.01f);
+
+        float[] right = TrackpadPointerController.computeEdgeBackPeekCoordinates(
+                false, 1600f, 1080, 2392, 2.75f
+        );
+        assertEquals(1079f, right[0], 0.01f);
+        assertEquals(859f, right[1], 0.01f);
+        assertEquals(1600f, right[2], 0.01f);
+
+        // Y muy arriba o muy abajo se acota a [22%, 82%]
+        float[] clampedTop = TrackpadPointerController.computeEdgeBackPeekCoordinates(
+                true, 50f, 1080, 2392, 2.75f
+        );
+        assertTrue(clampedTop[2] >= 2391f * 0.22f - 0.1f);
+
+        float[] clampedBottom = TrackpadPointerController.computeEdgeBackPeekCoordinates(
+                false, 2350f, 1080, 2392, 2.75f
+        );
+        assertTrue(clampedBottom[2] <= 2391f * 0.82f + 0.1f);
+    }
 }

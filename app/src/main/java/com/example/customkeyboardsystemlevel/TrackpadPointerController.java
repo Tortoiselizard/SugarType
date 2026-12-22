@@ -240,4 +240,92 @@ public final class TrackpadPointerController {
 
         return new int[]{left, top, right - left, bottom - top};
     }
+
+    /**
+     * Clasifica en qué lado de la franja invisible exterior cayó un toque {@code (rawX, rawY)}
+     * respecto al rectángulo en pantalla del panel Trackpad (SUG-116).
+     * Devuelve {@link TrackpadGestureController.EdgeSide#NONE} si está dentro del panel o con
+     * coordenadas no finitas/rectángulo inválido.
+     */
+    public static TrackpadGestureController.EdgeSide classifyEdgeStripSide(
+            float rawX,
+            float rawY,
+            float panelLeft,
+            float panelTop,
+            float panelRight,
+            float panelBottom
+    ) {
+        if (!Float.isFinite(rawX) || !Float.isFinite(rawY)
+                || !Float.isFinite(panelLeft) || !Float.isFinite(panelTop)
+                || !Float.isFinite(panelRight) || !Float.isFinite(panelBottom)
+                || panelRight < panelLeft || panelBottom < panelTop) {
+            return TrackpadGestureController.EdgeSide.NONE;
+        }
+        boolean isLeft = rawX < panelLeft;
+        boolean isRight = rawX > panelRight;
+        boolean isTop = rawY < panelTop;
+        boolean isBottom = rawY > panelBottom;
+
+        if (!isLeft && !isRight && !isTop && !isBottom) {
+            return TrackpadGestureController.EdgeSide.NONE;
+        }
+        if (isLeft && !isTop && !isBottom) {
+            return TrackpadGestureController.EdgeSide.LEFT;
+        }
+        if (isRight && !isTop && !isBottom) {
+            return TrackpadGestureController.EdgeSide.RIGHT;
+        }
+        if (isTop && !isLeft && !isRight) {
+            return TrackpadGestureController.EdgeSide.TOP;
+        }
+        if (isBottom && !isLeft && !isRight) {
+            return TrackpadGestureController.EdgeSide.BOTTOM;
+        }
+
+        // Esquina: decide por el eje con mayor distancia fuera del panel.
+        float horizontalDist = isLeft ? (panelLeft - rawX) : (rawX - panelRight);
+        float verticalDist = isTop ? (panelTop - rawY) : (rawY - panelBottom);
+        if (horizontalDist >= verticalDist) {
+            return isLeft
+                    ? TrackpadGestureController.EdgeSide.LEFT
+                    : TrackpadGestureController.EdgeSide.RIGHT;
+        }
+        return isTop
+                ? TrackpadGestureController.EdgeSide.TOP
+                : TrackpadGestureController.EdgeSide.BOTTOM;
+    }
+
+    /**
+     * Calcula {@code {startX, endX, y}} para inyectar el gesto real de pellizco lateral de Atrás
+     * desde el borde físico de la pantalla (SUG-113, SUG-116).
+     * {@code startX} nace en {@code 0} (izquierda) o {@code screenWidthPx - 1} (derecha),
+     * entra ~80 dp (mínimo 120 px, acotado al 28% del ancho) y acota {@code y} a una banda
+     * vertical segura {@code [22%, 82%]} de la pantalla.
+     */
+    public static float[] computeEdgeBackPeekCoordinates(
+            boolean isLeftSide,
+            float touchRawY,
+            int screenWidthPx,
+            int screenHeightPx,
+            float density
+    ) {
+        float maxX = Math.max(0f, screenWidthPx - 1f);
+        float maxY = Math.max(0f, screenHeightPx - 1f);
+        float safeDensity = (Float.isFinite(density) && density > 0f)
+                ? Math.max(0.5f, density)
+                : 1f;
+        float desiredPeekPx = Math.max(120f, 80f * safeDensity);
+        float maxPeekPx = maxX * 0.28f;
+        float peekDistPx = Math.min(desiredPeekPx, maxPeekPx);
+
+        float startX = isLeftSide ? 0f : maxX;
+        float endX = isLeftSide ? peekDistPx : Math.max(0f, maxX - peekDistPx);
+
+        float minY = maxY * 0.22f;
+        float safeMaxY = maxY * 0.82f;
+        float defaultY = maxY * 0.65f;
+        float targetY = Float.isFinite(touchRawY) ? clamp(touchRawY, minY, safeMaxY) : defaultY;
+
+        return new float[]{startX, endX, targetY};
+    }
 }

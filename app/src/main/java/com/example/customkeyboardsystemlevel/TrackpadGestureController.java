@@ -25,6 +25,9 @@ public final class TrackpadGestureController {
     public static final long DEFAULT_MAX_TAP_DURATION_MS = 220L;
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
     public static final long DEFAULT_IMMEDIATE_SWIPE_MAX_MS = 250L;
+    public static final long DEFAULT_EDGE_HOLD_MS = 250L;
+    public static final float DEFAULT_EDGE_PEEK_CANCEL_PROGRESS = 0.45f;
+    public static final long DEFAULT_EDGE_PEEK_MAX_DURATION_MS = 12_000L;
 
     /** Coincide con {@code MotionEvent.TOOL_TYPE_FINGER} sin depender de Android. */
     public static final int TOOL_TYPE_FINGER = 1;
@@ -33,6 +36,14 @@ public final class TrackpadGestureController {
         BACK,
         HOME,
         NOTIFICATIONS
+    }
+
+    public enum EdgeSide {
+        NONE,
+        LEFT,
+        RIGHT,
+        TOP,
+        BOTTOM
     }
 
     public interface Listener {
@@ -52,9 +63,19 @@ public final class TrackpadGestureController {
 
         void onEdgeGesture(EdgeGesture gesture);
 
+        void onEdgeBackPeekStart(EdgeSide side);
+
+        void onEdgeBackPeekMove(EdgeSide side, float inwardProgress);
+
+        void onEdgeBackPeekEnd(EdgeSide side, boolean commitBack);
+
         void onSchedulePendingClick(long delayMs);
 
         void onCancelPendingClick();
+
+        void onScheduleEdgeHold(long delayMs);
+
+        void onCancelEdgeHold();
     }
 
     private enum State {
@@ -67,6 +88,13 @@ public final class TrackpadGestureController {
         DRAGGING
     }
 
+    private enum EdgeState {
+        IDLE,
+        EDGE_BACK_PENDING,
+        EDGE_BACK_PEEK,
+        EDGE_IGNORED
+    }
+
     private final Listener listener;
     private final float edgeMarginPx;
     private final float edgeSwipeMinPx;
@@ -75,6 +103,7 @@ public final class TrackpadGestureController {
     private final long maxTapDurationMs;
     private final long doubleTapTimeoutMs;
     private final long immediateSwipeMaxMs;
+    private final long edgeHoldMs;
 
     private State state = State.IDLE;
     private float downRawX = 0f;
@@ -88,6 +117,18 @@ public final class TrackpadGestureController {
     private long firstTapUpTimeMs = 0L;
     private float firstTapRawX = 0f;
     private float firstTapRawY = 0f;
+
+    private EdgeState edgeState = EdgeState.IDLE;
+    private EdgeSide activeEdgeSide = EdgeSide.NONE;
+    private float edgeDownRawX = 0f;
+    private float edgeDownRawY = 0f;
+    private float edgeLastRawX = 0f;
+    private float edgeLastRawY = 0f;
+    private boolean edgeInwardReached = false;
+    private boolean edgeHoldScheduled = false;
+    private boolean edgePeekShouldCommit = false;
+    private boolean edgePeekAborted = false;
+    private float edgePeekPeakInwardPx = 0f;
 
     public TrackpadGestureController(float density, Listener listener) {
         this(
@@ -152,6 +193,7 @@ public final class TrackpadGestureController {
         this.maxTapDurationMs = Math.max(1L, maxTapDurationMs);
         this.doubleTapTimeoutMs = Math.max(1L, doubleTapTimeoutMs);
         this.immediateSwipeMaxMs = Math.max(0L, immediateSwipeMaxMs);
+        this.edgeHoldMs = DEFAULT_EDGE_HOLD_MS;
     }
 
     public boolean isDragging() {
@@ -180,6 +222,22 @@ public final class TrackpadGestureController {
 
     public long getImmediateSwipeMaxMs() {
         return immediateSwipeMaxMs;
+    }
+
+    public long getEdgeHoldMs() {
+        return edgeHoldMs;
+    }
+
+    public boolean isEdgeBackPending() {
+        return edgeState == EdgeState.EDGE_BACK_PENDING;
+    }
+
+    public boolean isEdgeBackPeeking() {
+        return edgeState == EdgeState.EDGE_BACK_PEEK;
+    }
+
+    public EdgeSide getActiveEdgeSide() {
+        return activeEdgeSide;
     }
 
     public void onDown(
@@ -357,6 +415,205 @@ public final class TrackpadGestureController {
         } else if (previous == State.WAITING_DOUBLE_TAP) {
             listener.onCancelPendingClick();
         }
+        onEdgeStripCancel();
+    }
+
+    /**
+     * Inicia un gesto sobre la franja invisible exterior del panel Trackpad (SUG-116).
+     * Solo procesa las franjas laterales ({@link EdgeSide#LEFT} y {@link EdgeSide#RIGHT});
+     * nunca mueve el puntero ni dispara clics sobre el panel (SUG-114).
+     */
+    public void onEdgeStripDown(EdgeSide side, float rawX, float rawY, long nowMs) {
+        if (!Float.isFinite(rawX) || !Float.isFinite(rawY)) {
+            return;
+        }
+        onEdgeStripCancel();
+        if (side != EdgeSide.LEFT && side != EdgeSide.RIGHT) {
+            edgeState = EdgeState.IDLE;
+            activeEdgeSide = EdgeSide.NONE;
+            return;
+        }
+        activeEdgeSide = side;
+        edgeDownRawX = rawX;
+        edgeDownRawY = rawY;
+        edgeLastRawX = rawX;
+        edgeLastRawY = rawY;
+        edgeInwardReached = false;
+        edgeHoldScheduled = false;
+        edgePeekShouldCommit = false;
+        edgePeekAborted = false;
+        edgeState = EdgeState.EDGE_BACK_PENDING;
+    }
+
+    public void onEdgeStripMove(float rawX, float rawY, long nowMs) {
+        if (!Float.isFinite(rawX) || !Float.isFinite(rawY)) {
+            return;
+        }
+        edgeLastRawX = rawX;
+        edgeLastRawY = rawY;
+        if (edgeState != EdgeState.EDGE_BACK_PENDING && edgeState != EdgeState.EDGE_BACK_PEEK) {
+            return;
+        }
+        float totalDx = rawX - edgeDownRawX;
+        float totalDy = rawY - edgeDownRawY;
+        float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+
+        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+            if (inwardDx < -tapSlopPx
+                    || (Math.abs(totalDy) > tapSlopPx
+                    && Math.abs(totalDy) > Math.max(0f, inwardDx) * 1.5f
+                    && !edgeInwardReached)) {
+                cancelEdgeHoldTimerIfScheduled();
+                edgeInwardReached = false;
+                edgeState = EdgeState.EDGE_IGNORED;
+                return;
+            }
+            if (inwardDx >= edgeSwipeMinPx && Math.abs(inwardDx) >= Math.abs(totalDy)) {
+                edgeInwardReached = true;
+                if (!edgeHoldScheduled) {
+                    edgeHoldScheduled = true;
+                    listener.onScheduleEdgeHold(edgeHoldMs);
+                }
+            } else if (edgeInwardReached && inwardDx < edgeSwipeMinPx * 0.5f) {
+                edgeInwardReached = false;
+                cancelEdgeHoldTimerIfScheduled();
+            }
+            return;
+        }
+
+        // EDGE_BACK_PEEK: si el usuario devuelve el dedo hacia el borde, se cancela Atrás con
+        // el mismo umbral de progreso que aborta el pellizco visual en HyperOS.
+        if (inwardDx > edgePeekPeakInwardPx) {
+            edgePeekPeakInwardPx = inwardDx;
+        }
+        float denom = Math.max(edgeSwipeMinPx, edgePeekPeakInwardPx);
+        float progress = denom > 0f ? Math.max(0f, Math.min(1f, inwardDx / denom)) : 0f;
+        if (inwardDx < edgeSwipeMinPx * 0.5f || progress <= DEFAULT_EDGE_PEEK_CANCEL_PROGRESS) {
+            edgePeekAborted = true;
+            edgePeekShouldCommit = false;
+        } else if (!edgePeekAborted) {
+            edgePeekShouldCommit = true;
+        }
+        listener.onEdgeBackPeekMove(activeEdgeSide, progress);
+    }
+
+    public void onEdgeHoldTimeout(long nowMs) {
+        edgeHoldScheduled = false;
+        if (edgeState == EdgeState.EDGE_BACK_PENDING && edgeInwardReached) {
+            edgeState = EdgeState.EDGE_BACK_PEEK;
+            edgePeekShouldCommit = true;
+            edgePeekAborted = false;
+            float totalDx = edgeLastRawX - edgeDownRawX;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            edgePeekPeakInwardPx = Math.max(edgeSwipeMinPx, inwardDx);
+            listener.onEdgeBackPeekStart(activeEdgeSide);
+        }
+    }
+
+    public void onEdgeStripUp(float rawX, float rawY, long nowMs) {
+        float effectiveX = Float.isFinite(rawX) ? rawX : edgeLastRawX;
+        float effectiveY = Float.isFinite(rawY) ? rawY : edgeLastRawY;
+
+        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+            cancelEdgeHoldTimerIfScheduled();
+            float totalDx = effectiveX - edgeDownRawX;
+            float totalDy = effectiveY - edgeDownRawY;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            boolean shouldFireBack = inwardDx >= edgeSwipeMinPx
+                    && Math.abs(inwardDx) >= Math.abs(totalDy);
+            clearEdgeState();
+            if (shouldFireBack) {
+                listener.onEdgeGesture(EdgeGesture.BACK);
+            }
+            return;
+        }
+
+        if (edgeState == EdgeState.EDGE_BACK_PEEK) {
+            EdgeSide side = activeEdgeSide;
+            boolean commit = edgePeekShouldCommit;
+            clearEdgeState();
+            listener.onEdgeBackPeekEnd(side, commit);
+            return;
+        }
+
+        clearEdgeState();
+    }
+
+    public void onEdgeStripCancel() {
+        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+            cancelEdgeHoldTimerIfScheduled();
+            clearEdgeState();
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BACK_PEEK) {
+            EdgeSide side = activeEdgeSide;
+            clearEdgeState();
+            listener.onEdgeBackPeekEnd(side, false);
+            return;
+        }
+        clearEdgeState();
+    }
+
+    /**
+     * Cierra un pellizco lateral cuyo trazo continuo ya concluyó externamente (por ejemplo,
+     * cuando el gesto inyectado por Accesibilidad provocó un {@code ACTION_CANCEL} sobre la
+     * franja y el soltado del usuario terminó directamente el trazo del sistema).
+     * Devuelve {@code true} si estaba en {@code EDGE_BACK_PEEK}.
+     */
+    public boolean completeEdgeBackPeekExternally() {
+        if (edgeState != EdgeState.EDGE_BACK_PEEK) {
+            return false;
+        }
+        clearEdgeState();
+        return true;
+    }
+
+    /**
+     * Determina si un {@code ACTION_CANCEL} recibido por la franja corresponde al efecto
+     * inmediato de iniciar el trazo sintético de pellizco con {@code dispatchGesture}
+     * (ventana corta justo tras {@code startDrag}, solo una vez por pellizco y únicamente para
+     * toques de dispositivo virtual/sintético {@code deviceId <= 0}, nunca del panel táctil físico).
+     */
+    public static boolean isSelfTriggeredPeekCancel(
+            boolean peekActive,
+            boolean alreadyIgnored,
+            long elapsedSincePeekStartMs,
+            long windowMs,
+            int downDeviceId,
+            int cancelDeviceId
+    ) {
+        return peekActive
+                && !alreadyIgnored
+                && downDeviceId <= 0
+                && cancelDeviceId <= 0
+                && windowMs > 0L
+                && elapsedSincePeekStartMs >= 0L
+                && elapsedSincePeekStartMs <= windowMs;
+    }
+
+    /**
+     * Tope máximo defensivo de duración del bucle de renovación del pellizco lateral para
+     * garantizar que ningún trazo continuo pueda quedar colgado indefinidamente.
+     */
+    public static boolean isEdgePeekDurationExceeded(long elapsedMs, long maxDurationMs) {
+        return maxDurationMs > 0L && elapsedMs >= maxDurationMs;
+    }
+
+    private void cancelEdgeHoldTimerIfScheduled() {
+        if (edgeHoldScheduled) {
+            edgeHoldScheduled = false;
+            listener.onCancelEdgeHold();
+        }
+    }
+
+    private void clearEdgeState() {
+        edgeState = EdgeState.IDLE;
+        activeEdgeSide = EdgeSide.NONE;
+        edgeInwardReached = false;
+        edgeHoldScheduled = false;
+        edgePeekShouldCommit = false;
+        edgePeekAborted = false;
+        edgePeekPeakInwardPx = 0f;
     }
 
     private void handleFirstDownMove(

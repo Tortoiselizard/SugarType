@@ -159,4 +159,60 @@ public class KeyboardConfigSerializerTest {
                 KeyboardConfigSerializer.fromJson(tooHighJson).getTrackpadEdgeStripDp()
         );
     }
+
+    @Test
+    public void roundTripsTrackpadButtonsAndDefaultsEmptyWhenMissing() {
+        LayerConfig base = new LayerConfig("base", "Base");
+        LayerConfig trackpad = new LayerConfig(
+                "tp",
+                "Trackpad",
+                null,
+                LayerType.TRACKPAD,
+                TrackpadPanelConfig.defaultConfig(),
+                LayerConfig.defaultTrackpadSwitchButton(),
+                Arrays.asList(
+                        new ButtonConfig("tp_1", 200, 16, 60, 46, null),
+                        new ButtonConfig("tp_2", 268, 16, 56, 46, null)
+                )
+        );
+        trackpad.setAction("tp_1", GestureType.CLICK, KeyAction.text("copiar"));
+
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Collections.singletonList(new ButtonConfig("1", 40, 200)),
+                Arrays.asList(base, trackpad),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+        KeyboardConfig config = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(layout),
+                activeIds
+        );
+
+        String json = KeyboardConfigSerializer.toJson(config);
+        assertTrue(json.contains("\"trackpadButtons\""));
+
+        KeyboardConfig restored = KeyboardConfigSerializer.fromJson(json);
+        assertEquals(config, restored);
+        LayerConfig restoredTp = restored.getActiveLayout(Orientation.PORTRAIT).findLayerById("tp");
+        assertNotNull(restoredTp);
+        assertEquals(2, restoredTp.getTrackpadButtons().size());
+        assertEquals(200, restoredTp.findTrackpadButton("tp_1").getX());
+        assertEquals(KeyAction.text("copiar"), restoredTp.getAction("tp_1", GestureType.CLICK));
+
+        // Sin botones en Trackpad, no escribe la clave y al cargar devuelve lista vacía.
+        config.getActiveLayout(Orientation.PORTRAIT)
+                .findLayerById("tp")
+                .setTrackpadButtons(Collections.<ButtonConfig>emptyList());
+        String emptyJson = KeyboardConfigSerializer.toJson(config);
+        assertFalse(emptyJson.contains("\"trackpadButtons\""));
+        KeyboardConfig restoredEmpty = KeyboardConfigSerializer.fromJson(emptyJson);
+        assertTrue(restoredEmpty.getActiveLayout(Orientation.PORTRAIT)
+                .findLayerById("tp").getTrackpadButtons().isEmpty());
+    }
 }

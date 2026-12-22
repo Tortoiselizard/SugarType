@@ -161,6 +161,30 @@ public final class KeyboardConfigRepository {
         return true;
     }
 
+    public boolean updateTrackpadButtons(
+            Orientation orientation,
+            String layerId,
+            List<ButtonConfig> buttons
+    ) {
+        return updateTrackpadButtons(orientation, null, layerId, buttons);
+    }
+
+    public boolean updateTrackpadButtons(
+            Orientation orientation,
+            String layoutId,
+            String layerId,
+            List<ButtonConfig> buttons
+    ) {
+        KeyboardConfig config = load();
+        KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
+        boolean updated = LayerManager.updateTrackpadButtons(targetLayout, layerId, buttons);
+        if (!updated) {
+            return false;
+        }
+        save(config);
+        return true;
+    }
+
     public boolean renameLayer(Orientation orientation, String layerId, String newName) {
         return renameLayer(orientation, null, layerId, newName);
     }

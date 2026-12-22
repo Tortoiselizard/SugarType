@@ -557,4 +557,57 @@ public class KeyboardConfigRepositoryTest {
                 reloadedTrackpad.getAction(switchBtn.getId(), GestureType.CLICK)
         );
     }
+
+    @Test
+    public void roundTripSaveAndLoadPreservesTrackpadButtonsAndRejectsInvalidUpdates() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        LayerConfig created = repository.addLayer(Orientation.PORTRAIT, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(created);
+
+        ButtonStyle customStyle = new ButtonStyle(0xFF123456, 85, 0xFFABCDEF, 90, 3);
+        List<ButtonConfig> extraButtons = Arrays.asList(
+                new ButtonConfig("tp_copy", 200, 16, 60, 46, customStyle),
+                new ButtonConfig("tp_enter", 234, 80, 72, 56, null)
+        );
+        assertTrue(repository.updateTrackpadButtons(Orientation.PORTRAIT, created.getId(), extraButtons));
+
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig trackpad = portrait.findLayerById(created.getId());
+        assertNotNull(trackpad);
+        trackpad.setAction("tp_copy", GestureType.CLICK, KeyAction.text("copiar"));
+        trackpad.setAction("tp_enter", GestureType.CLICK, KeyAction.key("ENTER"));
+        repository.save(config);
+
+        // Actualizaciones inválidas no sobrescriben lo guardado.
+        assertFalse(repository.updateTrackpadButtons(
+                Orientation.PORTRAIT,
+                created.getId(),
+                Collections.singletonList(new ButtonConfig(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, 0, 0))
+        ));
+        assertFalse(repository.updateTrackpadButtons(
+                Orientation.PORTRAIT,
+                created.getId(),
+                Arrays.asList(new ButtonConfig("dup", 0, 0), new ButtonConfig("dup", 10, 10))
+        ));
+
+        KeyboardConfig reloaded = repository.load();
+        LayerConfig reloadedTrackpad = reloaded
+                .getActiveLayout(Orientation.PORTRAIT)
+                .findLayerById(created.getId());
+        assertNotNull(reloadedTrackpad);
+        assertEquals(2, reloadedTrackpad.getTrackpadButtons().size());
+        ButtonConfig reloadedCopy = reloadedTrackpad.findTrackpadButton("tp_copy");
+        assertNotNull(reloadedCopy);
+        assertEquals(200, reloadedCopy.getX());
+        assertEquals(16, reloadedCopy.getY());
+        assertEquals(60, reloadedCopy.getWidthDp());
+        assertEquals(46, reloadedCopy.getHeightDp());
+        assertEquals(customStyle, reloadedCopy.getStyleOverride());
+        assertEquals(KeyAction.text("copiar"), reloadedTrackpad.getAction("tp_copy", GestureType.CLICK));
+        assertEquals(KeyAction.key("ENTER"), reloadedTrackpad.getAction("tp_enter", GestureType.CLICK));
+    }
 }

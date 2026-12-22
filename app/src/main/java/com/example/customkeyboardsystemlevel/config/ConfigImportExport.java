@@ -300,6 +300,10 @@ public final class ConfigImportExport {
     }
 
     private static boolean isValidButtonsArray(JSONArray buttonsArray) {
+        return isValidButtonsArray(buttonsArray, null);
+    }
+
+    private static boolean isValidButtonsArray(JSONArray buttonsArray, String forbiddenId) {
         Set<String> seenButtonIds = new HashSet<>();
         for (int i = 0; i < buttonsArray.length(); i++) {
             Object rawButton = buttonsArray.opt(i);
@@ -312,6 +316,9 @@ public final class ConfigImportExport {
             }
             String buttonId = getRequiredNonEmptyString(buttonObj, KeyboardConfigSerializer.KEY_ID);
             if (buttonId == null || !seenButtonIds.add(buttonId)) {
+                return false;
+            }
+            if (forbiddenId != null && forbiddenId.equals(buttonId)) {
                 return false;
             }
         }
@@ -399,6 +406,17 @@ public final class ConfigImportExport {
                 Object rawSwitchButton = layerObj.opt(KeyboardConfigSerializer.KEY_TRACKPAD_SWITCH_BUTTON);
                 if (!(rawSwitchButton instanceof JSONObject)
                         || !isValidButtonObject((JSONObject) rawSwitchButton)) {
+                    return false;
+                }
+            }
+            if (layerObj.has(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS)
+                    && !layerObj.isNull(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS)) {
+                Object rawTrackpadButtons = layerObj.opt(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS);
+                if (!(rawTrackpadButtons instanceof JSONArray)
+                        || !isValidButtonsArray(
+                        (JSONArray) rawTrackpadButtons,
+                        LayerConfig.TRACKPAD_SWITCH_BUTTON_ID
+                )) {
                     return false;
                 }
             }

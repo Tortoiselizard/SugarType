@@ -1,6 +1,7 @@
 package com.example.customkeyboardsystemlevel.config;
 
 import java.text.Normalizer;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -100,6 +101,26 @@ public final class LayerManager {
                 new ButtonConfig(buttonId, x, y, widthDp, heightDp, styleOverride)
         );
         return true;
+    }
+
+    public static boolean updateTrackpadButtons(
+            KeyboardLayoutConfig layout,
+            String layerId,
+            List<ButtonConfig> buttons
+    ) {
+        if (layout == null || layerId == null) {
+            return false;
+        }
+        LayerConfig layer = layout.findLayerById(layerId);
+        if (layer == null || !layer.isTrackpad()) {
+            return false;
+        }
+        try {
+            layer.setTrackpadButtons(buttons);
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     public static boolean renameLayer(KeyboardLayoutConfig layout, String layerId, String rawNewName) {

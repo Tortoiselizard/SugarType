@@ -44,6 +44,7 @@ public final class KeyboardConfigSerializer {
     static final String KEY_LAYER_TYPE = "layerType";
     static final String KEY_TRACKPAD_PANEL = "trackpadPanel";
     static final String KEY_TRACKPAD_SWITCH_BUTTON = "trackpadSwitchButton";
+    static final String KEY_TRACKPAD_BUTTONS = "trackpadButtons";
     private static final String KEY_TYPE = "type";
     private static final String KEY_VALUE = "value";
 
@@ -311,6 +312,14 @@ public final class KeyboardConfigSerializer {
         if (layer.getTrackpadSwitchButton() != null) {
             obj.put(KEY_TRACKPAD_SWITCH_BUTTON, buttonToJson(layer.getTrackpadSwitchButton()));
         }
+        List<ButtonConfig> trackpadButtons = layer.getTrackpadButtons();
+        if (!trackpadButtons.isEmpty()) {
+            JSONArray trackpadButtonsArray = new JSONArray();
+            for (ButtonConfig button : trackpadButtons) {
+                trackpadButtonsArray.put(buttonToJson(button));
+            }
+            obj.put(KEY_TRACKPAD_BUTTONS, trackpadButtonsArray);
+        }
 
         JSONObject actionsObj = new JSONObject();
         for (Map.Entry<String, Map<GestureType, KeyAction>> buttonEntry : layer.getButtonActions().entrySet()) {
@@ -344,6 +353,16 @@ public final class KeyboardConfigSerializer {
         TrackpadPanelConfig trackpadPanel = panelObj != null ? trackpadPanelFromJson(panelObj) : null;
         JSONObject switchButtonObj = obj.optJSONObject(KEY_TRACKPAD_SWITCH_BUTTON);
         ButtonConfig trackpadSwitchButton = switchButtonObj != null ? buttonFromJson(switchButtonObj) : null;
+        List<ButtonConfig> trackpadButtons = new ArrayList<>();
+        JSONArray trackpadButtonsArray = obj.optJSONArray(KEY_TRACKPAD_BUTTONS);
+        if (trackpadButtonsArray != null) {
+            for (int i = 0; i < trackpadButtonsArray.length(); i++) {
+                JSONObject buttonObj = trackpadButtonsArray.optJSONObject(i);
+                if (buttonObj != null) {
+                    trackpadButtons.add(buttonFromJson(buttonObj));
+                }
+            }
+        }
 
         LayerConfig layer = new LayerConfig(
                 id,
@@ -351,7 +370,8 @@ public final class KeyboardConfigSerializer {
                 null,
                 layerType,
                 trackpadPanel,
-                trackpadSwitchButton
+                trackpadSwitchButton,
+                trackpadButtons
         );
 
         JSONObject actionsObj = obj.optJSONObject(KEY_BUTTON_ACTIONS);

@@ -217,9 +217,41 @@ public class FloatingButtonService extends Service {
     private TrackpadPanelView trackpadPanelView = null;
     private WindowManager.LayoutParams trackpadPanelParams = null;
     private boolean trackpadPanelAttached = false;
+    private static final class TrackpadExtraButtonEntry {
+        final StatefulButtonView view;
+        final WindowManager.LayoutParams params;
+        final String buttonId;
+        int baseLeftX;
+        int baseWidthPx;
+        SuggestionAnchorEdge suggestionAnchorEdge;
+
+        TrackpadExtraButtonEntry(
+                StatefulButtonView view,
+                WindowManager.LayoutParams params,
+                String buttonId,
+                int baseLeftX,
+                int baseWidthPx,
+                SuggestionAnchorEdge suggestionAnchorEdge
+        ) {
+            this.view = view;
+            this.params = params;
+            this.buttonId = buttonId;
+            this.baseLeftX = baseLeftX;
+            this.baseWidthPx = baseWidthPx;
+            this.suggestionAnchorEdge = suggestionAnchorEdge != null
+                    ? suggestionAnchorEdge
+                    : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
+        }
+
+        int getBaseRightX() {
+            return baseLeftX + baseWidthPx;
+        }
+    }
+
     private StatefulButtonView trackpadSwitchButtonView = null;
     private WindowManager.LayoutParams trackpadSwitchButtonParams = null;
     private boolean trackpadSwitchButtonAttached = false;
+    private final ArrayList<TrackpadExtraButtonEntry> trackpadExtraButtons = new ArrayList<>();
     private MousePointerOverlayView mousePointerView = null;
     private WindowManager.LayoutParams mousePointerParams = null;
     private boolean mousePointerAttached = false;
@@ -759,6 +791,9 @@ public class FloatingButtonService extends Service {
         for (FloatingButtonEntry entry : floatingButtons) {
             applyModifierStateToView(entry.view);
         }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            applyModifierStateToView(entry.view);
+        }
     }
 
     private void applyModifierStateToView(StatefulButtonView view) {
@@ -798,6 +833,9 @@ public class FloatingButtonService extends Service {
         for (FloatingButtonEntry entry : floatingButtons) {
             applySuggestionToEntry(entry, safe, true);
         }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            applySuggestionToTrackpadExtraEntry(entry, safe, true);
+        }
     }
 
     private void applySuggestionToEntry(
@@ -810,66 +848,109 @@ public class FloatingButtonService extends Service {
         }
         String safe = suggestion != null ? suggestion : "";
         entry.view.setSuggestionText(safe);
-        syncSuggestionGeometry(entry, safe, updateWindowManager);
+        syncSuggestionGeometry(
+                entry.view,
+                entry.params,
+                entry.baseLeftX,
+                entry.getBaseRightX(),
+                entry.suggestionAnchorEdge,
+                safe,
+                updateWindowManager
+        );
     }
 
-    private void syncSuggestionGeometry(
-            FloatingButtonEntry entry,
+    private void applySuggestionToTrackpadExtraEntry(
+            TrackpadExtraButtonEntry entry,
             String suggestion,
             boolean updateWindowManager
     ) {
-        if (entry == null || entry.view == null || entry.params == null) {
+        if (entry == null || entry.view == null) {
+            return;
+        }
+        String safe = suggestion != null ? suggestion : "";
+        entry.view.setSuggestionText(safe);
+        syncSuggestionGeometry(
+                entry.view,
+                entry.params,
+                entry.baseLeftX,
+                entry.getBaseRightX(),
+                entry.suggestionAnchorEdge,
+                safe,
+                updateWindowManager
+        );
+    }
+
+    private void syncSuggestionGeometry(
+            StatefulButtonView view,
+            WindowManager.LayoutParams params,
+            int baseLeftX,
+            int baseRightX,
+            SuggestionAnchorEdge anchorEdge,
+            String suggestion,
+            boolean updateWindowManager
+    ) {
+        if (view == null || params == null) {
             return;
         }
         boolean useDynamic = SuggestionDisplayPolicy.shouldUseSuggestionPresentation(
-                entry.view.isSuggestionAction(),
+                view.isSuggestionAction(),
                 currentButtonState == StatefulButtonView.State.EDITING
         );
         if (!useDynamic) {
-            boolean widthChanged = entry.view.getDynamicWidthPx() != 0;
+            boolean widthChanged = view.getDynamicWidthPx() != 0;
             if (widthChanged) {
-                entry.view.setDynamicWidthPx(0);
+                view.setDynamicWidthPx(0);
             }
-            boolean xChanged = entry.params.x != entry.baseLeftX;
+            boolean xChanged = params.x != baseLeftX;
             if (xChanged) {
-                entry.params.x = entry.baseLeftX;
+                params.x = baseLeftX;
             }
             if ((widthChanged || xChanged)
                     && updateWindowManager
-                    && entry.view.getParent() != null) {
-                windowManager.updateViewLayout(entry.view, entry.params);
+                    && view.getParent() != null
+                    && windowManager != null) {
+                try {
+                    windowManager.updateViewLayout(view, params);
+                } catch (IllegalArgumentException e) {
+                    // La vista ya fue desadjuntada.
+                }
             }
             return;
         }
 
         float density = getResources().getDisplayMetrics().density;
         int screenWidthPx = getResources().getDisplayMetrics().widthPixels;
-        float textWidthPx = entry.view.measureSuggestionTextWidthPx(suggestion);
+        float textWidthPx = view.measureSuggestionTextWidthPx(suggestion);
         int newWidthPx = SuggestionDisplayPolicy.calculateDynamicWidthPx(
                 textWidthPx,
-                entry.view.getBaseHeightPx(),
+                view.getBaseHeightPx(),
                 screenWidthPx,
                 density
         );
         int newX = SuggestionDisplayPolicy.calculateAnchoredX(
-                entry.baseLeftX,
-                entry.getBaseRightX(),
+                baseLeftX,
+                baseRightX,
                 newWidthPx,
                 screenWidthPx,
-                entry.suggestionAnchorEdge
+                anchorEdge != null ? anchorEdge : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE
         );
-        boolean widthChanged = entry.view.getDynamicWidthPx() != newWidthPx;
-        boolean xChanged = entry.params.x != newX;
+        boolean widthChanged = view.getDynamicWidthPx() != newWidthPx;
+        boolean xChanged = params.x != newX;
         if (widthChanged) {
-            entry.view.setDynamicWidthPx(newWidthPx);
+            view.setDynamicWidthPx(newWidthPx);
         }
         if (xChanged) {
-            entry.params.x = newX;
+            params.x = newX;
         }
         if ((widthChanged || xChanged)
                 && updateWindowManager
-                && entry.view.getParent() != null) {
-            windowManager.updateViewLayout(entry.view, entry.params);
+                && view.getParent() != null
+                && windowManager != null) {
+            try {
+                windowManager.updateViewLayout(view, params);
+            } catch (IllegalArgumentException e) {
+                // La vista ya fue desadjuntada.
+            }
         }
     }
 
@@ -916,6 +997,9 @@ public class FloatingButtonService extends Service {
             cancelActiveSwipeTrace();
         }
         for (FloatingButtonEntry entry : floatingButtons) {
+            applySwipeTypingModeToView(entry.view, active);
+        }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
             applySwipeTypingModeToView(entry.view, active);
         }
     }
@@ -1029,6 +1113,26 @@ public class FloatingButtonService extends Service {
                 continue;
             }
             // Hallazgo SUG-87: usar getLocationOnScreen() (no LayoutParams.y, que tiene desfase en HyperOS).
+            view.getLocationOnScreen(location);
+            swipeTraceButtonBounds.add(new SwipePathResolver.ButtonBounds(
+                    view.getButtonValue(),
+                    swipeTraceLayerId,
+                    location[0],
+                    location[1],
+                    location[0] + width,
+                    location[1] + height
+            ));
+        }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            StatefulButtonView view = entry.view;
+            if (view == null || view.getVisibility() != View.VISIBLE) {
+                continue;
+            }
+            int width = view.getWidth();
+            int height = view.getHeight();
+            if (width <= 0 || height <= 0) {
+                continue;
+            }
             view.getLocationOnScreen(location);
             swipeTraceButtonBounds.add(new SwipePathResolver.ButtonBounds(
                     view.getButtonValue(),
@@ -2889,6 +2993,69 @@ public class FloatingButtonService extends Service {
             return;
         }
 
+        // 2b. Botones normales propios de la capa Trackpad (SUG-117)
+        for (ButtonConfig extraConfig : layer.getTrackpadButtons()) {
+            if (extraConfig == null
+                    || LayerConfig.TRACKPAD_SWITCH_BUTTON_ID.equals(extraConfig.getId())) {
+                continue;
+            }
+            String extraId = extraConfig.getId();
+            StatefulButtonView extraView = new StatefulButtonView(this, extraId, currentButtonState);
+            extraView.applyStyle(layout.resolveStyle(extraConfig));
+            int extraSizeDp = ButtonConfig.clampSizeDp(extraConfig.getSizeDp());
+            extraView.setSizeDp(extraSizeDp);
+            extraView.refreshForLayer(layout, layer.getId());
+            applyModifierStateToView(extraView);
+            applySwipeTypingModeToView(extraView);
+            View extraInner = extraView.findViewById(R.id.stateful_button);
+            if (extraInner != null) {
+                extraInner.setClickable(false);
+            }
+
+            int extraHeightPx = Math.max(1, Math.round(extraSizeDp * density));
+            int extraWidthPx = extraView.getBaseWidthPx() > 0
+                    ? extraView.getBaseWidthPx()
+                    : extraHeightPx;
+            WindowManager.LayoutParams extraParams = new WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    overlayType,
+                    flagsForState(currentButtonState, true),
+                    PixelFormat.TRANSLUCENT
+            );
+            extraParams.gravity = Gravity.TOP | Gravity.START;
+            extraParams.windowAnimations = 0;
+            int baseLeftX = TrackpadPointerController.clampViewPosition(
+                    extraConfig.getX(),
+                    extraWidthPx,
+                    screenWidth
+            );
+            extraParams.x = baseLeftX;
+            extraParams.y = TrackpadPointerController.clampViewPosition(
+                    extraConfig.getY(),
+                    extraHeightPx,
+                    screenHeight
+            );
+            TrackpadExtraButtonEntry extraEntry = new TrackpadExtraButtonEntry(
+                    extraView,
+                    extraParams,
+                    extraId,
+                    baseLeftX,
+                    extraWidthPx,
+                    extraConfig.getSuggestionAnchorEdge()
+            );
+            applySuggestionToTrackpadExtraEntry(extraEntry, latestSuggestion, false);
+            setupTrackpadExtraButtonTouchListener(extraView);
+
+            try {
+                windowManager.addView(extraView, extraParams);
+                trackpadExtraButtons.add(extraEntry);
+                viewCreationCount++;
+            } catch (RuntimeException e) {
+                // Si una ventana extra falla al agregarse, no bloquea el panel ni el botón de capa.
+            }
+        }
+
         // 3. Flechita del mouse flotante (solo en WORKING; en EDITING se oculta para no estorbar)
         if (currentButtonState == StatefulButtonView.State.WORKING) {
             int realScreenWidth = readRealScreenDimension(true);
@@ -2976,6 +3143,13 @@ public class FloatingButtonService extends Service {
         mousePointerParams = null;
         mousePointerAttached = false;
 
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            if (entry.view != null) {
+                removeViewSafelyImmediate(entry.view);
+            }
+        }
+        trackpadExtraButtons.clear();
+
         if (trackpadSwitchButtonView != null) {
             removeViewSafelyImmediate(trackpadSwitchButtonView);
             trackpadSwitchButtonView = null;
@@ -3060,6 +3234,35 @@ public class FloatingButtonService extends Service {
             if (trackpadSwitchButtonView.getParent() != null) {
                 try {
                     windowManager.updateViewLayout(trackpadSwitchButtonView, trackpadSwitchButtonParams);
+                } catch (IllegalArgumentException e) {
+                    // Vista ya desadjuntada.
+                }
+            }
+        }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            if (entry.view == null || entry.params == null) {
+                continue;
+            }
+            int extraHeightPx = Math.max(1, Math.round(entry.view.getSizeDp() * density));
+            int extraWidthPx = entry.view.getBaseWidthPx() > 0
+                    ? entry.view.getBaseWidthPx()
+                    : extraHeightPx;
+            entry.baseWidthPx = extraWidthPx;
+            entry.baseLeftX = TrackpadPointerController.clampViewPosition(
+                    entry.baseLeftX,
+                    extraWidthPx,
+                    screenWidth
+            );
+            entry.params.x = entry.baseLeftX;
+            entry.params.y = TrackpadPointerController.clampViewPosition(
+                    entry.params.y,
+                    extraHeightPx,
+                    screenHeight
+            );
+            applySuggestionToTrackpadExtraEntry(entry, latestSuggestion, false);
+            if (entry.view.getParent() != null) {
+                try {
+                    windowManager.updateViewLayout(entry.view, entry.params);
                 } catch (IllegalArgumentException e) {
                     // Vista ya desadjuntada.
                 }
@@ -4411,6 +4614,348 @@ public class FloatingButtonService extends Service {
         return event.getRawY() + (event.getY(pointerIndex) - event.getY(0));
     }
 
+    private void setupTrackpadExtraButtonTouchListener(final StatefulButtonView extraView) {
+        final String buttonId = extraView.getButtonValue();
+        extraView.setOnTouchListener(new View.OnTouchListener() {
+            private static final int MAX_CLICK_DURATION = 200;
+            private float initialTouchX;
+            private float initialTouchY;
+            private long startTime;
+            private int touchGeneration = -1;
+            private boolean isMoving = false;
+            private boolean repeatEligibleOnDown = false;
+            private boolean repeatStartedDuringTouch = false;
+            private StatefulButtonView.Direction lastSwipeDirection = StatefulButtonView.Direction.NONE;
+
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                if (!buttonsVisible || !trackpadViewsVisible) {
+                    return false;
+                }
+                final StatefulButtonView.State state = currentButtonState;
+                if (state == StatefulButtonView.State.WORKING
+                        && swipeTraceActive
+                        && !Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                    return true;
+                }
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        initialTouchX = event.getRawX();
+                        initialTouchY = event.getRawY();
+                        startTime = System.currentTimeMillis();
+                        touchGeneration = mountGeneration;
+                        isMoving = false;
+                        repeatEligibleOnDown = false;
+                        repeatStartedDuringTouch = false;
+                        lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                        cancelSwipeModifierHold();
+                        swipeModifierLocked = false;
+                        if (state == StatefulButtonView.State.WORKING) {
+                            boolean exemptFromSwipeTrace = extraView.hasSwipeTypingModeAction()
+                                    || extraView.isSuggestionAction();
+                            if (SwipeTypingPolicy.shouldStartSwipeTrace(
+                                    swipeTypingModeActive,
+                                    exemptFromSwipeTrace
+                            )) {
+                                prepareSwipeTraceSnapshot(
+                                        buttonId,
+                                        initialTouchX,
+                                        initialTouchY,
+                                        touchGeneration
+                                );
+                            } else {
+                                cancelActiveSwipeTrace();
+                            }
+                            if (extraView.getAssignedModifier() != null) {
+                                cancelKeyRepeat();
+                                startModifierHold(extraView, touchGeneration);
+                            } else {
+                                cancelModifierHold();
+                                modifierLockedOnHold = false;
+                                repeatEligibleOnDown = startKeyRepeatIfEligible(
+                                        extraView,
+                                        touchGeneration
+                                );
+                            }
+                        } else {
+                            cancelActiveSwipeTrace();
+                            cancelKeyRepeat();
+                            cancelModifierHold();
+                            modifierLockedOnHold = false;
+                        }
+                        if (ButtonHapticPolicy.shouldTriggerKeyTap(
+                                state,
+                                buttonsVisible,
+                                hapticFeedbackEnabled,
+                                event.getAction()
+                        )) {
+                            extraView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                        }
+                        return true;
+                    case MotionEvent.ACTION_MOVE:
+                        if (state != StatefulButtonView.State.WORKING) {
+                            return true;
+                        }
+                        float moveDeltaX = event.getRawX() - initialTouchX;
+                        float moveDeltaY = event.getRawY() - initialTouchY;
+                        boolean exceedsTouchSlop = Math.abs(moveDeltaX) > touchSlopPx
+                                || Math.abs(moveDeltaY) > touchSlopPx;
+                        if (exceedsTouchSlop || isMoving || swipeModifierHoldRunnable != null) {
+                            if (!isMoving) {
+                                isMoving = true;
+                                if (keyRepeatStarted) {
+                                    repeatStartedDuringTouch = true;
+                                }
+                                cancelKeyRepeat();
+                                cancelModifierHold();
+                            }
+                            boolean exemptFromSwipeTrace = extraView.hasSwipeTypingModeAction()
+                                    || extraView.isSuggestionAction();
+                            if (!SwipeTypingPolicy.shouldAllowDirectionalSwipe(
+                                    swipeTypingModeActive,
+                                    exemptFromSwipeTrace
+                            )) {
+                                cancelSwipeModifierHold();
+                                swipeModifierLocked = false;
+                                lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                                if (!keyRepeatStarted
+                                        && !repeatStartedDuringTouch
+                                        && !modifierLockedOnHold
+                                        && touchGeneration == mountGeneration
+                                        && swipeTraceMountGeneration == touchGeneration
+                                        && Objects.equals(buttonId, swipeTraceOriginButtonId)
+                                        && Objects.equals(swipeTraceLayerId, activeLayerId)) {
+                                    boolean justStartedTrace = !swipeTraceActive;
+                                    swipeTraceActive = true;
+                                    float rawX = event.getRawX();
+                                    float rawY = event.getRawY();
+                                    swipeTracePoints.add(new SwipePathResolver.TracePoint(rawX, rawY));
+                                    if (justStartedTrace) {
+                                        if (ensureSwipeTrailOverlayAttached() && swipeTrailOverlayView != null) {
+                                            swipeTrailOverlayView.startTrail(initialTouchX, initialTouchY);
+                                            swipeTrailOverlayView.addTrailPoint(rawX, rawY);
+                                        }
+                                    } else if (swipeTrailOverlayAttached && swipeTrailOverlayView != null) {
+                                        swipeTrailOverlayView.addTrailPoint(rawX, rawY);
+                                    }
+                                }
+                                return true;
+                            }
+                            StatefulButtonView.Direction currentDirection =
+                                    calculateSwipeDirection(moveDeltaX, moveDeltaY);
+                            if (!swipeModifierLocked) {
+                                StatefulButtonView.Direction previousDirection = lastSwipeDirection;
+                                boolean currentIsModifier = currentDirection != StatefulButtonView.Direction.NONE
+                                        && CustomKeyboardApp.isDirectionModifier(
+                                                buttonId,
+                                                currentDirection
+                                        );
+                                SwipeModifierLockPolicy.DirectionTransition modTransition =
+                                        SwipeModifierLockPolicy.evaluateDirectionTransition(
+                                                previousDirection,
+                                                currentDirection,
+                                                currentIsModifier
+                                        );
+                                KeyRepeatPolicy.DirectionTransition repeatTransition =
+                                        KeyRepeatPolicy.evaluateDirectionTransition(
+                                                previousDirection,
+                                                currentDirection
+                                        );
+                                lastSwipeDirection = currentDirection;
+
+                                if (modTransition == SwipeModifierLockPolicy.DirectionTransition.CANCEL) {
+                                    cancelSwipeModifierHold();
+                                } else if (modTransition == SwipeModifierLockPolicy.DirectionTransition.START) {
+                                    cancelKeyRepeat();
+                                    startSwipeModifierHoldIfEligible(
+                                            extraView,
+                                            currentDirection,
+                                            touchGeneration
+                                    );
+                                }
+
+                                if (currentIsModifier
+                                        || repeatTransition == KeyRepeatPolicy.DirectionTransition.CANCEL) {
+                                    cancelKeyRepeat();
+                                } else if (repeatTransition == KeyRepeatPolicy.DirectionTransition.START) {
+                                    cancelSwipeModifierHold();
+                                    startDirectionRepeatIfEligible(
+                                            extraView,
+                                            currentDirection,
+                                            touchGeneration
+                                    );
+                                }
+                            }
+                        }
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                        if (state != StatefulButtonView.State.WORKING) {
+                            return true;
+                        }
+                        long endTime = System.currentTimeMillis();
+                        float dx = event.getRawX() - initialTouchX;
+                        float dy = event.getRawY() - initialTouchY;
+
+                        final boolean wasRepeatStarted = keyRepeatStarted || repeatStartedDuringTouch;
+                        final boolean wasRepeatEligible = repeatEligibleOnDown;
+                        repeatEligibleOnDown = false;
+                        repeatStartedDuringTouch = false;
+                        lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                        cancelKeyRepeat();
+
+                        final boolean wasModifierLocked = modifierLockedOnHold;
+                        modifierLockedOnHold = false;
+                        cancelModifierHold();
+
+                        final boolean wasSwipeModifierLocked = swipeModifierLocked;
+                        swipeModifierLocked = false;
+                        cancelSwipeModifierHold();
+
+                        if (wasModifierLocked || wasSwipeModifierLocked) {
+                            if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                cancelActiveSwipeTrace();
+                            }
+                            recordTrackpadGesture("extra_hold");
+                            return true;
+                        }
+
+                        if (wasRepeatStarted) {
+                            if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                                cancelActiveSwipeTrace();
+                            }
+                            return true;
+                        }
+
+                        if (swipeTraceActive && Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                            if (touchGeneration == mountGeneration
+                                    && swipeTraceMountGeneration == touchGeneration
+                                    && Objects.equals(swipeTraceLayerId, activeLayerId)
+                                    && swipeTypingModeActive) {
+                                float endRawX = event.getRawX();
+                                float endRawY = event.getRawY();
+                                swipeTracePoints.add(new SwipePathResolver.TracePoint(endRawX, endRawY));
+                                if (swipeTrailOverlayAttached && swipeTrailOverlayView != null) {
+                                    swipeTrailOverlayView.addTrailPoint(endRawX, endRawY);
+                                    swipeTrailOverlayView.finishTrail();
+                                }
+                                List<String> resolvedPath = SwipePathResolver.resolve(
+                                        swipeTraceOriginButtonId,
+                                        swipeTraceButtonBounds,
+                                        swipeTraceLayerId,
+                                        swipeTracePoints,
+                                        swipeTraceEdgeInsetPx
+                                );
+                                CustomKeyboardApp.SwipeTraceResult traceResult =
+                                        CustomKeyboardApp.dispatchSwipeTrace(resolvedPath, swipeTraceLayerId);
+                                if (ButtonHapticPolicy.shouldTriggerSwipeWordCommit(
+                                        state,
+                                        buttonsVisible,
+                                        hapticFeedbackEnabled,
+                                        traceResult == CustomKeyboardApp.SwipeTraceResult.COMMITTED
+                                )) {
+                                    extraView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                                }
+                                recordTrackpadGesture("extra_trace");
+                                clearActiveSwipeTraceData();
+                            } else {
+                                cancelActiveSwipeTrace();
+                            }
+                            return true;
+                        }
+                        if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                            cancelActiveSwipeTrace();
+                        }
+
+                        long pressDuration = endTime - startTime;
+                        boolean withinSlop = Math.abs(dx) < touchSlopPx && Math.abs(dy) < touchSlopPx;
+                        boolean isModifierButton = extraView.getAssignedModifier() != null;
+
+                        // 1. Click
+                        if (withinSlop && !isMoving
+                                && (pressDuration < MAX_CLICK_DURATION || wasRepeatEligible || isModifierButton)
+                                && KeyRepeatPolicy.shouldTriggerTapOnRelease(
+                                        true,
+                                        buttonsVisible,
+                                        wasRepeatStarted
+                                )) {
+                            recordTrackpadGesture("extra_click");
+                            if (CustomKeyboardApp.isServiceRunning()) {
+                                extraView.performClickAction();
+                            } else {
+                                handleLocalActionWithoutIme(buttonId, GestureType.CLICK);
+                            }
+                            return true;
+                        }
+
+                        // 2. Hold
+                        if (!isMoving
+                                && pressDuration >= holdTimeoutMs
+                                && withinSlop) {
+                            recordTrackpadGesture("extra_hold");
+                            if (CustomKeyboardApp.isServiceRunning()) {
+                                extraView.performHoldAction();
+                            } else {
+                                handleLocalActionWithoutIme(buttonId, GestureType.HOLD);
+                            }
+                            return true;
+                        }
+
+                        // 3. Swipe direccional
+                        boolean exemptFromSwipeTrace = extraView.hasSwipeTypingModeAction()
+                                || extraView.isSuggestionAction();
+                        if (isMoving
+                                && SwipeTypingPolicy.shouldAllowDirectionalSwipe(
+                                        swipeTypingModeActive,
+                                        exemptFromSwipeTrace
+                                )
+                                && (Math.abs(dx) > swipeMinDistancePx || Math.abs(dy) > swipeMinDistancePx)
+                                && KeyRepeatPolicy.shouldTriggerSwipeOnRelease(
+                                        true,
+                                        buttonsVisible,
+                                        wasRepeatStarted
+                                )
+                                && SwipeModifierLockPolicy.shouldTriggerSwipeOnRelease(
+                                        true,
+                                        buttonsVisible,
+                                        wasSwipeModifierLocked
+                                )) {
+                            StatefulButtonView.Direction direction = calculateSwipeDirection(dx, dy);
+                            if (direction != StatefulButtonView.Direction.NONE) {
+                                recordTrackpadGesture("extra_swipe_"
+                                        + direction.name().toLowerCase(java.util.Locale.US));
+                                if (CustomKeyboardApp.isServiceRunning()) {
+                                    extraView.performSwipeAction(direction);
+                                } else {
+                                    GestureType gesture = GestureType.fromName(direction.name());
+                                    if (gesture != null) {
+                                        handleLocalActionWithoutIme(buttonId, gesture);
+                                    }
+                                }
+                            }
+                            return true;
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        isMoving = false;
+                        repeatEligibleOnDown = false;
+                        repeatStartedDuringTouch = false;
+                        lastSwipeDirection = StatefulButtonView.Direction.NONE;
+                        cancelKeyRepeat();
+                        cancelModifierHold();
+                        modifierLockedOnHold = false;
+                        cancelSwipeModifierHold();
+                        swipeModifierLocked = false;
+                        if (Objects.equals(buttonId, swipeTraceOriginButtonId)) {
+                            cancelActiveSwipeTrace();
+                        }
+                        return true;
+                    default:
+                        return false;
+                }
+            }
+        });
+    }
+
     private void setupTrackpadSwitchTouchListener(
             final StatefulButtonView switchView,
             final WindowManager.LayoutParams switchParams,
@@ -4810,6 +5355,28 @@ public class FloatingButtonService extends Service {
                             break;
                         }
                     }
+                    LayerConfig mountedLayer = trackpadMountedLayerId != null && activeLayout != null
+                            ? activeLayout.findLayerById(trackpadMountedLayerId)
+                            : null;
+                    for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+                        if (updatedButtonValue.equals(entry.buttonId)) {
+                            entry.view.refreshForLayer(activeLayout, activeLayerId);
+                            int updatedWidth = entry.view.getBaseWidthPx();
+                            if (updatedWidth > 0) {
+                                entry.baseWidthPx = updatedWidth;
+                            }
+                            ButtonConfig extraCfg = mountedLayer != null
+                                    ? mountedLayer.findTrackpadButton(entry.buttonId)
+                                    : null;
+                            if (extraCfg != null) {
+                                entry.suggestionAnchorEdge = extraCfg.getSuggestionAnchorEdge();
+                            }
+                            applyModifierStateToView(entry.view);
+                            applySwipeTypingModeToView(entry.view);
+                            applySuggestionToTrackpadExtraEntry(entry, latestSuggestion, true);
+                            break;
+                        }
+                    }
                 }
             }
         }
@@ -4840,6 +5407,30 @@ public class FloatingButtonService extends Service {
                         activeLayout != null ? activeLayout.getDefaultStyle() : ButtonStyle.defaultTranslucent()
                 );
                 updateTrackpadEdgeStripLayout();
+            }
+            if (activeLayout != null && trackpadMountedLayerId != null) {
+                LayerConfig mountedLayer = activeLayout.findLayerById(trackpadMountedLayerId);
+                if (mountedLayer != null && mountedLayer.isTrackpad()) {
+                    if (trackpadSwitchButtonView != null) {
+                        ButtonConfig switchCfg = mountedLayer.getTrackpadSwitchButton();
+                        trackpadSwitchButtonView.applyStyle(
+                                switchCfg != null
+                                        ? activeLayout.resolveStyle(switchCfg)
+                                        : activeLayout.getDefaultStyle()
+                        );
+                    }
+                    for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+                        ButtonConfig extraCfg = mountedLayer.findTrackpadButton(entry.buttonId);
+                        entry.view.applyStyle(
+                                extraCfg != null
+                                        ? activeLayout.resolveStyle(extraCfg)
+                                        : activeLayout.getDefaultStyle()
+                        );
+                        if (!floatingButtonAnimationEnabled && buttonsVisible) {
+                            entry.view.resetAnimationState();
+                        }
+                    }
+                }
             }
         }
     }
@@ -4924,6 +5515,7 @@ public class FloatingButtonService extends Service {
                     + " franja_rect=" + stripRectStr
                     + " franja_toques=" + trackpadEdgeStripTouchCount
                     + " boton=" + (trackpadSwitchButtonAttached ? "si" : "no")
+                    + " extras=" + trackpadExtraButtons.size()
                     + " puntero=" + (mousePointerAttached ? "si" : "no")
                     + " x=" + pointerController.getPointerXInt()
                     + " y=" + pointerController.getPointerYInt()
@@ -4935,6 +5527,16 @@ public class FloatingButtonService extends Service {
                 if (entry.view.isSuggestionAction()) {
                     int w = entry.view.getCurrentWidthPx();
                     writer.println("SugarType-sugerencia: id=" + entry.view.getButtonValue()
+                            + " x=" + entry.params.x
+                            + " w=" + w
+                            + " r=" + (entry.params.x + w)
+                            + " borde=" + entry.suggestionAnchorEdge.name());
+                }
+            }
+            for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+                if (entry.view != null && entry.view.isSuggestionAction()) {
+                    int w = entry.view.getCurrentWidthPx();
+                    writer.println("SugarType-sugerencia: id=" + entry.buttonId
                             + " x=" + entry.params.x
                             + " w=" + w
                             + " r=" + (entry.params.x + w)

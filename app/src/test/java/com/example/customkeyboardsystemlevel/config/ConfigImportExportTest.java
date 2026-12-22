@@ -1115,6 +1115,88 @@ public class ConfigImportExportTest {
         assertEquals(savedBefore, storage.getConfigJson());
     }
 
+    @Test
+    public void roundTripsAndValidatesTrackpadButtonsAndLegacyTrackpadLayer() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig original = buildRichConfig();
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig trackpad = LayerManager.addLayer(portrait, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+        assertTrue(LayerManager.updateTrackpadButtons(
+                portrait,
+                trackpad.getId(),
+                Arrays.asList(
+                        new ButtonConfig("tp_1", 200, 16, 60, 46, null),
+                        new ButtonConfig("tp_2", 268, 16, 56, 46, null)
+                )
+        ));
+        trackpad.setAction("tp_1", GestureType.CLICK, KeyAction.text("hola"));
+        trackpad.setAction("tp_2", GestureType.CLICK, KeyAction.key("ENTER"));
+
+        String exported = ConfigImportExport.exportConfig(original);
+        assertTrue(exported.contains("\"trackpadButtons\""));
+
+        ConfigImportExport.ImportResult imported = repo.importConfigJson(exported);
+        assertTrue(imported.isSuccess());
+        LayerConfig importedTrackpad = imported.getConfig()
+                .getActiveLayout(Orientation.PORTRAIT)
+                .findLayerById(trackpad.getId());
+        assertNotNull(importedTrackpad);
+        assertEquals(2, importedTrackpad.getTrackpadButtons().size());
+        assertEquals(200, importedTrackpad.findTrackpadButton("tp_1").getX());
+        assertEquals(KeyAction.text("hola"), importedTrackpad.getAction("tp_1", GestureType.CLICK));
+        assertEquals(KeyAction.key("ENTER"), importedTrackpad.getAction("tp_2", GestureType.CLICK));
+        assertEquals(original, repo.load());
+
+        // Archivo viejo con capa Trackpad sin trackpadButtons importa sin fallar (lista vacía).
+        String legacyTrackpadJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\","
+                + "  \"orientation\": \"PORTRAIT\","
+                + "  \"baseLayerId\": \"base\","
+                + "  \"buttons\": [{\"id\": \"1\", \"x\": 30, \"y\": 120}],"
+                + "  \"layers\": ["
+                + "    {\"id\": \"base\", \"name\": \"Base\"},"
+                + "    {\"id\": \"tp\", \"name\": \"Trackpad\", \"layerType\": \"TRACKPAD\"}"
+                + "  ]"
+                + "}]}";
+        ConfigImportExport.ImportResult legacyResult = ConfigImportExport.parseAndValidate(legacyTrackpadJson);
+        assertTrue(legacyResult.isSuccess());
+        LayerConfig legacyTp = legacyResult.getConfig()
+                .getActiveLayout(Orientation.PORTRAIT)
+                .findLayerById("tp");
+        assertNotNull(legacyTp);
+        assertTrue(legacyTp.isTrackpad());
+        assertTrue(legacyTp.getTrackpadButtons().isEmpty());
+
+        // Rechaza trackpadButtons mal formado, con id trackpad_switch o repetido, sin alterar lo guardado.
+        String savedBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+
+        String notAnArray = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"tp\", \"layerType\": \"TRACKPAD\", \"trackpadButtons\": {}}]}]}";
+        String switchIdConflict = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"tp\", \"layerType\": \"TRACKPAD\","
+                + " \"trackpadButtons\": [{\"id\": \"trackpad_switch\", \"x\": 10, \"y\": 20}]}]}]}";
+        String duplicateId = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"tp\", \"layerType\": \"TRACKPAD\","
+                + " \"trackpadButtons\": [{\"id\": \"b1\", \"x\": 10, \"y\": 20}, {\"id\": \"b1\", \"x\": 50, \"y\": 60}]}]}]}";
+        String invalidItem = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"tp\", \"layerType\": \"TRACKPAD\","
+                + " \"trackpadButtons\": [{\"id\": \"b1\", \"x\": \"malo\"}]}]}]}";
+
+        assertRejected(repo, notAnArray, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, switchIdConflict, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, duplicateId, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, invalidItem, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedBefore, storage.getConfigJson());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

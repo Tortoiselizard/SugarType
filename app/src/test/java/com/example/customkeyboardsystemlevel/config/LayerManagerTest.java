@@ -2,7 +2,10 @@ package com.example.customkeyboardsystemlevel.config;
 
 import org.junit.Test;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -10,6 +13,7 @@ import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assert.fail;
 
 public class LayerManagerTest {
 
@@ -308,5 +312,101 @@ public class LayerManagerTest {
                 KeyAction.layerSwitch(reloaded.getBaseLayerId()),
                 reloadedTrackpad.getAction(reloadedBtn.getId(), GestureType.CLICK)
         );
+    }
+
+    @Test
+    public void layerConfigTrackpadButtonsValidateIdsAndReturnDefensiveCopies() {
+        LayerConfig trackpad = new LayerConfig(
+                "layer_tp",
+                "Trackpad",
+                null,
+                LayerType.TRACKPAD,
+                TrackpadPanelConfig.defaultConfig(),
+                LayerConfig.defaultTrackpadSwitchButton()
+        );
+        assertTrue(trackpad.getTrackpadButtons().isEmpty());
+        assertNull(trackpad.findTrackpadButton("tp_1"));
+
+        ButtonConfig btn1 = new ButtonConfig("tp_1", 200, 16, 60, 46, null);
+        ButtonConfig btn2 = new ButtonConfig("tp_2", 268, 16, 56, 46, null);
+        List<ButtonConfig> source = new ArrayList<>(Arrays.asList(btn1, btn2));
+        trackpad.setTrackpadButtons(source);
+
+        // Mutar la lista o el objeto original no altera el estado interno.
+        btn1.setX(999);
+        source.clear();
+        assertEquals(2, trackpad.getTrackpadButtons().size());
+        assertEquals(200, trackpad.findTrackpadButton("tp_1").getX());
+
+        // Mutar la copia devuelta por getTrackpadButtons/findTrackpadButton no altera el estado interno.
+        trackpad.getTrackpadButtons().get(0).setX(888);
+        trackpad.findTrackpadButton("tp_1").setY(777);
+        assertEquals(200, trackpad.findTrackpadButton("tp_1").getX());
+        assertEquals(16, trackpad.findTrackpadButton("tp_1").getY());
+
+        // Rechaza id trackpad_switch sin alterar la lista actual.
+        try {
+            trackpad.setTrackpadButtons(Collections.singletonList(
+                    new ButtonConfig(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, 10, 10)
+            ));
+            fail("Expected IllegalArgumentException for trackpad_switch id");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(2, trackpad.getTrackpadButtons().size());
+        }
+
+        // Rechaza ids duplicados sin alterar la lista actual.
+        try {
+            trackpad.setTrackpadButtons(Arrays.asList(
+                    new ButtonConfig("dup", 10, 10),
+                    new ButtonConfig("dup", 20, 20)
+            ));
+            fail("Expected IllegalArgumentException for duplicate id");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(2, trackpad.getTrackpadButtons().size());
+        }
+
+        // Rechaza elemento null.
+        try {
+            trackpad.setTrackpadButtons(Collections.singletonList((ButtonConfig) null));
+            fail("Expected IllegalArgumentException for null button");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(2, trackpad.getTrackpadButtons().size());
+        }
+    }
+
+    @Test
+    public void updateTrackpadButtonsAndDeleteLayerRemovesButtons() {
+        KeyboardLayoutConfig layout = createDefaultLayout();
+        LayerConfig trackpad = LayerManager.addLayer(layout, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+
+        List<ButtonConfig> validButtons = Arrays.asList(
+                new ButtonConfig("tp_copy", 200, 16, 60, 46, null),
+                new ButtonConfig("tp_enter", 234, 80, 72, 56, null)
+        );
+        // En capa normal se rechaza.
+        assertFalse(LayerManager.updateTrackpadButtons(layout, "layer_base", validButtons));
+
+        // En capa trackpad se guarda bien.
+        assertTrue(LayerManager.updateTrackpadButtons(layout, trackpad.getId(), validButtons));
+        assertEquals(2, trackpad.getTrackpadButtons().size());
+        assertNotNull(trackpad.findTrackpadButton("tp_copy"));
+
+        // Rechaza trackpad_switch o repetidos sin perder los válidos previos.
+        assertFalse(LayerManager.updateTrackpadButtons(
+                layout,
+                trackpad.getId(),
+                Collections.singletonList(new ButtonConfig(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, 10, 10))
+        ));
+        assertFalse(LayerManager.updateTrackpadButtons(
+                layout,
+                trackpad.getId(),
+                Arrays.asList(new ButtonConfig("x", 10, 10), new ButtonConfig("x", 30, 30))
+        ));
+        assertEquals(2, trackpad.getTrackpadButtons().size());
+
+        // Al borrar la capa Trackpad, se borra con todos sus botones.
+        assertTrue(LayerManager.deleteLayer(layout, trackpad.getId()));
+        assertNull(layout.findLayerById(trackpad.getId()));
     }
 }

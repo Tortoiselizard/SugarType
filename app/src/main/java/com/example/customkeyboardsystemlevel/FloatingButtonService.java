@@ -3318,7 +3318,11 @@ public class FloatingButtonService extends Service {
 
     private TrackpadGestureController createTrackpadGestureController() {
         float density = Math.max(0.5f, getResources().getDisplayMetrics().density);
-        return new TrackpadGestureController(density, new TrackpadGestureController.Listener() {
+        float systemTouchSlopPx = ViewConfiguration.get(this).getScaledTouchSlop();
+        return new TrackpadGestureController(
+                density,
+                systemTouchSlopPx,
+                new TrackpadGestureController.Listener() {
             @Override
             public void onPointerMove(float dx, float dy) {
                 if (pointerController.moveBy(dx, dy)) {

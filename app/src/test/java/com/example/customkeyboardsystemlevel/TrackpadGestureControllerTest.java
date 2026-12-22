@@ -469,4 +469,119 @@ public class TrackpadGestureControllerTest {
         assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
         assertEquals(0, listener.absoluteMoves.size());
     }
+
+    @Test
+    public void holdAtExactThresholdUsesRelativeMoveWithoutJump() {
+        // Mantener exactamente el umbral (250 ms) y luego arrastrar -> modo relativo sin salto (SUG-110)
+        long threshold = TrackpadGestureController.DEFAULT_IMMEDIATE_SWIPE_MAX_MS;
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onMove(350f, 530f, 310f, 200f, 1000L + threshold);
+        controller.onMove(390f, 550f, 350f, 220f, 1000L + threshold + 40L);
+        controller.onUp(390f, 550f, 1000L + threshold + 80L);
+
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(90f, listener.totalMoveDx, 0.001f);
+        assertEquals(50f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.singleClicks);
+    }
+
+    @Test
+    public void distinguishesQuickTapImmediateAbsoluteAndHoldRelative() {
+        // 1) Toque rápido sin deslizar -> clic en la flechita
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1070L);
+        controller.onPendingClickTimeout(1300L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+
+        // 2) Deslizar de inmediato (< 250 ms) -> modo absoluto
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onMove(360f, 520f, 360f, 190f, 2060L);
+        controller.onUp(360f, 520f, 2100L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(1, listener.absoluteMoves.size());
+        assertEquals(360f, listener.absoluteMoves.get(0)[0], 0.001f);
+        assertEquals(190f, listener.absoluteMoves.get(0)[1], 0.001f);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+
+        // 3) Mantener quieto (~500 ms) y luego arrastrar -> modo relativo sin salto
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3000L);
+        controller.onMove(302f, 502f, 262f, 172f, 3250L);
+        controller.onMove(340f, 530f, 300f, 200f, 3500L);
+        controller.onMove(370f, 545f, 330f, 215f, 3540L);
+        controller.onUp(370f, 545f, 3580L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(1, listener.absoluteMoves.size());
+        assertEquals(70f, listener.totalMoveDx, 0.001f);
+        assertEquals(45f, listener.totalMoveDy, 0.001f);
+    }
+
+    @Test
+    public void smallDriftWithinSystemTouchSlopCountsAsTap() {
+        // Simula ViewConfiguration.getScaledTouchSlop() = 24 px (mayor que el 8 dp = 16 px por defecto)
+        TrackpadGestureController custom = new TrackpadGestureController(DENSITY, 24f, listener);
+        assertEquals(24f, custom.getTapSlopPx(), 0.001f);
+
+        // Deslizamiento de 20 px (<= 24 px) sigue contando como toque -> clic
+        custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        custom.onMove(316f, 512f, 276f, 182f, 1040L); // hypot(16, 12) = 20 px <= 24 px
+        custom.onUp(316f, 512f, 1090L);
+        custom.onPendingClickTimeout(1320L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+
+        // Deslizamiento de 26 px (> 24 px) sí inicia movimiento
+        custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        custom.onMove(326f, 500f, 286f, 170f, 2050L);
+        custom.onUp(326f, 500f, 2090L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(1, listener.absoluteMoves.size());
+    }
+
+    @Test
+    public void customSystemTouchSlopPreservesEdgeGesturesAndDoubleTapDrag() {
+        TrackpadGestureController custom = new TrackpadGestureController(DENSITY, 24f, listener);
+
+        // Gesto de borde izquierdo -> BACK
+        custom.onDown(12f, 170f, 52f, 500f, PANEL_W, PANEL_H, 1000L);
+        custom.onMove(140f, 505f, 100f, 175f, 1060L);
+        custom.onUp(140f, 505f, 1090L);
+
+        assertEquals(1, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
+
+        // Doble toque con arrastre sigue emitiendo drag continuo
+        custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        custom.onUp(300f, 500f, 2050L);
+        custom.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 2120L);
+        custom.onMove(360f, 540f, 320f, 210f, 2160L);
+        custom.onUp(360f, 540f, 2200L);
+
+        assertEquals(1, listener.dragStarts);
+        assertEquals(1, listener.dragEnds);
+        assertEquals(58f, listener.totalDragDx, 0.001f);
+        assertEquals(38f, listener.totalDragDy, 0.001f);
+        assertEquals(0, listener.singleClicks);
+    }
+
+    @Test
+    public void invalidSystemTouchSlopFallsBackToDefault() {
+        TrackpadGestureController zero = new TrackpadGestureController(DENSITY, 0f, listener);
+        TrackpadGestureController negative = new TrackpadGestureController(DENSITY, -10f, listener);
+        TrackpadGestureController nan = new TrackpadGestureController(DENSITY, Float.NaN, listener);
+
+        float expectedDefault = TrackpadGestureController.DEFAULT_TAP_SLOP_DP * DENSITY;
+        assertEquals(expectedDefault, zero.getTapSlopPx(), 0.001f);
+        assertEquals(expectedDefault, negative.getTapSlopPx(), 0.001f);
+        assertEquals(expectedDefault, nan.getTapSlopPx(), 0.001f);
+    }
 }

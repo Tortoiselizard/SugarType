@@ -5,8 +5,12 @@ package com.example.customkeyboardsystemlevel;
  *
  * Sin dependencias de Android para facilitar pruebas unitarias deterministas.
  * Distingue:
- *  - Movimiento de cursor (deslizar desde el interior del panel).
- *  - Toque corto (clic simple tras una ventana corta para descartar doble toque).
+ *  - Deslizar de inmediato (< {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}): movimiento absoluto
+ *    del cursor mapeado a toda la pantalla (SUG-109).
+ *  - Mantener el dedo quieto (>= {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}) y luego arrastrar:
+ *    movimiento relativo desde donde está el cursor, sin saltar (SUG-110).
+ *  - Toque corto (<= {@link #DEFAULT_MAX_TAP_DURATION_MS} y dentro de {@code tapSlopPx}):
+ *    clic simple en la posición actual del cursor tras una ventana corta para descartar doble toque.
  *  - Doble toque manteniendo el dedo y arrastrando (arrastre continuo).
  *  - Gestos desde los bordes del panel (izquierdo/derecho -> Atrás, inferior -> Inicio,
  *    superior -> Notificaciones), exigiendo que el toque nazca en la franja de borde y
@@ -98,9 +102,17 @@ public final class TrackpadGestureController {
 
     public TrackpadGestureController(float density, Listener listener) {
         this(
+                density,
+                DEFAULT_TAP_SLOP_DP * safeDensity(density),
+                listener
+        );
+    }
+
+    public TrackpadGestureController(float density, float tapSlopPx, Listener listener) {
+        this(
                 DEFAULT_EDGE_MARGIN_DP * safeDensity(density),
                 DEFAULT_EDGE_SWIPE_MIN_DP * safeDensity(density),
-                DEFAULT_TAP_SLOP_DP * safeDensity(density),
+                resolveTapSlopPx(density, tapSlopPx),
                 DEFAULT_DOUBLE_TAP_SLOP_DP * safeDensity(density),
                 DEFAULT_MAX_TAP_DURATION_MS,
                 DEFAULT_DOUBLE_TAP_TIMEOUT_MS,
@@ -167,6 +179,10 @@ public final class TrackpadGestureController {
 
     public float getEdgeSwipeMinPx() {
         return edgeSwipeMinPx;
+    }
+
+    public float getTapSlopPx() {
+        return tapSlopPx;
     }
 
     public long getDoubleTapTimeoutMs() {
@@ -314,6 +330,7 @@ public final class TrackpadGestureController {
                         return;
                     }
                 }
+                // Toque rápido (<= maxTapDurationMs) y dentro del margen (tapSlopPx) -> clic en la flechita.
                 long duration = nowMs - downTimeMs;
                 boolean withinSlop = distance(totalDx, totalDy) <= tapSlopPx;
                 edgeMask = EDGE_NONE;
@@ -429,7 +446,7 @@ public final class TrackpadGestureController {
             return false;
         }
         long elapsedSinceDown = nowMs - downTimeMs;
-        return elapsedSinceDown >= 0L && elapsedSinceDown <= immediateSwipeMaxMs;
+        return elapsedSinceDown >= 0L && elapsedSinceDown < immediateSwipeMaxMs;
     }
 
     private int resolveEdgeMask(float localX, float localY, float panelWidthPx, float panelHeightPx) {
@@ -609,6 +626,13 @@ public final class TrackpadGestureController {
 
     private static float safeDensity(float density) {
         return (Float.isFinite(density) && density > 0f) ? Math.max(0.5f, density) : 1f;
+    }
+
+    private static float resolveTapSlopPx(float density, float tapSlopPx) {
+        if (Float.isFinite(tapSlopPx) && tapSlopPx > 0f) {
+            return tapSlopPx;
+        }
+        return DEFAULT_TAP_SLOP_DP * safeDensity(density);
     }
 
     private static float sanitizeFinite(float value, float fallback) {

@@ -14,6 +14,7 @@ public final class RealTimeDragController {
     public static final float DEFAULT_MIN_MOVE_DISTANCE_PX = 1.0f;
     public static final long DEFAULT_MIN_FALLBACK_DURATION_MS = 180L;
     public static final long DEFAULT_MAX_FALLBACK_DURATION_MS = 600L;
+    public static final long DEFAULT_LONG_PRESS_FALLBACK_DURATION_MS = 600L;
 
     public enum DragMode {
         NONE,
@@ -63,6 +64,7 @@ public final class RealTimeDragController {
     private long dragStartMs = 0L;
     private long lastMoveSentMs = 0L;
     private boolean hasPendingMove = false;
+    private boolean activeLongPress = false;
 
     public RealTimeDragController(
             LiveDragBackend liveBackend,
@@ -104,6 +106,14 @@ public final class RealTimeDragController {
     }
 
     public DragMode startDrag(float screenX, float screenY, long nowMs) {
+        return startInternal(screenX, screenY, nowMs, false);
+    }
+
+    public DragMode startLongPress(float screenX, float screenY, long nowMs) {
+        return startInternal(screenX, screenY, nowMs, true);
+    }
+
+    private DragMode startInternal(float screenX, float screenY, long nowMs, boolean longPress) {
         if (!isValidCoordinate(screenX, screenY)) {
             return DragMode.NONE;
         }
@@ -111,6 +121,7 @@ public final class RealTimeDragController {
             cancelDrag();
         }
         hasPendingMove = false;
+        activeLongPress = longPress;
         startX = screenX;
         startY = screenY;
         lastValidX = screenX;
@@ -141,6 +152,7 @@ public final class RealTimeDragController {
             return DragMode.ACCESSIBILITY;
         }
 
+        activeLongPress = false;
         activeMode = DragMode.NONE;
         lastMode = DragMode.NONE;
         return DragMode.NONE;
@@ -179,6 +191,7 @@ public final class RealTimeDragController {
         }
         if (!moved) {
             activeMode = DragMode.NONE;
+            activeLongPress = false;
             hasPendingMove = false;
             safeCancelLive();
             return false;
@@ -195,7 +208,9 @@ public final class RealTimeDragController {
             return false;
         }
         DragMode mode = activeMode;
+        boolean wasLongPress = activeLongPress;
         activeMode = DragMode.NONE;
+        activeLongPress = false;
 
         boolean hasValidEnd = isValidCoordinate(screenX, screenY);
         float finalX = hasValidEnd ? screenX : lastValidX;
@@ -236,9 +251,13 @@ public final class RealTimeDragController {
             return false;
         }
         long elapsed = Math.max(0L, nowMs - dragStartMs);
+        long effectiveMin = wasLongPress
+                ? Math.max(minFallbackDurationMs, DEFAULT_LONG_PRESS_FALLBACK_DURATION_MS)
+                : minFallbackDurationMs;
+        long effectiveMax = Math.max(effectiveMin, maxFallbackDurationMs);
         long durationMs = Math.max(
-                minFallbackDurationMs,
-                Math.min(maxFallbackDurationMs, elapsed)
+                effectiveMin,
+                Math.min(effectiveMax, elapsed)
         );
         fallbackBackend.dispatchDrag(startX, startY, finalX, finalY, durationMs);
         return hasValidEnd;
@@ -250,10 +269,15 @@ public final class RealTimeDragController {
         }
         DragMode mode = activeMode;
         activeMode = DragMode.NONE;
+        activeLongPress = false;
         hasPendingMove = false;
         if (mode == DragMode.SHIZUKU) {
             safeCancelLive();
         }
+    }
+
+    public boolean isLongPress() {
+        return activeMode != DragMode.NONE && activeLongPress;
     }
 
     public void resetModeDump() {

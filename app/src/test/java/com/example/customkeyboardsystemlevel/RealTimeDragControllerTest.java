@@ -216,4 +216,81 @@ public class RealTimeDragControllerTest {
         controller.cancelDrag();
         assertEquals(0, live.activeButtons);
     }
+
+    @Test
+    public void longPressWithShizukuPressesLiveMovesAndCancelsCleanly() {
+        FakeLiveBackend live = new FakeLiveBackend();
+        FakeFallbackBackend fallback = new FakeFallbackBackend();
+        RealTimeDragController controller = new RealTimeDragController(live, fallback, 0L, 0f, 180L, 600L);
+
+        assertEquals(RealTimeDragController.DragMode.SHIZUKU, controller.startLongPress(300f, 400f, 1000L));
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isLongPress());
+        assertEquals("shizuku", controller.getModeDumpValue());
+        assertEquals(1, live.activeButtons);
+
+        assertTrue(controller.endDrag(300f, 400f, 1250L));
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isLongPress());
+        assertEquals(0, live.activeButtons);
+        assertTrue(fallback.dispatches.isEmpty());
+        assertEquals("start:300.0,400.0", live.events.get(0));
+        assertEquals("end:300.0,400.0", live.events.get(1));
+
+        // Long press seguido de movimiento y cancelación libera el botón primario
+        assertEquals(RealTimeDragController.DragMode.SHIZUKU, controller.startLongPress(150f, 250f, 2000L));
+        assertTrue(controller.moveDrag(210f, 290f, 2050L));
+        assertEquals(1, live.activeButtons);
+        controller.cancelDrag();
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isLongPress());
+        assertEquals(0, live.activeButtons);
+        assertEquals("cancel", live.events.get(live.events.size() - 1));
+    }
+
+    @Test
+    public void longPressFallbackUsesMinimumLongPressDurationWithoutCrash() {
+        FakeLiveBackend live = new FakeLiveBackend();
+        live.available = false;
+        FakeFallbackBackend fallback = new FakeFallbackBackend();
+        RealTimeDragController controller = new RealTimeDragController(live, fallback, 8L, 1f, 180L, 600L);
+
+        assertEquals(RealTimeDragController.DragMode.ACCESSIBILITY, controller.startLongPress(400f, 800f, 1000L));
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isLongPress());
+        assertEquals("a11y", controller.getModeDumpValue());
+
+        // Incluso soltando apenas 50 ms después de startLongPress, el trazo de respaldo dura >= 600 ms
+        assertTrue(controller.endDrag(400f, 800f, 1050L));
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isLongPress());
+        assertEquals(1, fallback.dispatches.size());
+        assertEquals(
+                "400.0,800.0->400.0,800.0@" + RealTimeDragController.DEFAULT_LONG_PRESS_FALLBACK_DURATION_MS,
+                fallback.dispatches.get(0)
+        );
+
+        // Un startDrag posterior no hereda el mínimo de 600 ms de pulsación larga
+        assertEquals(RealTimeDragController.DragMode.ACCESSIBILITY, controller.startDrag(100f, 200f, 2000L));
+        assertFalse(controller.isLongPress());
+        assertTrue(controller.endDrag(200f, 300f, 2050L));
+        assertEquals("100.0,200.0->200.0,300.0@180", fallback.dispatches.get(1));
+
+        // Con Shizuku disponible pero bloqueado (puntero sobre el panel -> startDrag=false), cae limpio a Accesibilidad
+        live.available = true;
+        live.startResult = false;
+        assertEquals(RealTimeDragController.DragMode.ACCESSIBILITY, controller.startLongPress(500f, 1700f, 3000L));
+        assertTrue(controller.endDrag(500f, 1700f, 3100L));
+        assertEquals(
+                "500.0,1700.0->500.0,1700.0@" + RealTimeDragController.DEFAULT_LONG_PRESS_FALLBACK_DURATION_MS,
+                fallback.dispatches.get(2)
+        );
+
+        // Sin ningún backend activo devuelve NONE sin crashear
+        live.available = false;
+        fallback.available = false;
+        assertEquals(RealTimeDragController.DragMode.NONE, controller.startLongPress(10f, 20f, 4000L));
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isLongPress());
+    }
 }

@@ -32,9 +32,15 @@ public class TrackpadGestureControllerTest {
         int dragStarts = 0;
         int dragEnds = 0;
         int dragCancels = 0;
+        int longPressStarts = 0;
+        int longPressEnds = 0;
+        int longPressCancels = 0;
         int pendingClickSchedules = 0;
         int pendingClickCancels = 0;
         long lastScheduledDelayMs = -1L;
+        int secondDownHoldSchedules = 0;
+        int secondDownHoldCancels = 0;
+        long lastSecondDownHoldDelayMs = -1L;
         int edgeHoldSchedules = 0;
         int edgeHoldCancels = 0;
         long lastEdgeHoldDelayMs = -1L;
@@ -115,6 +121,24 @@ public class TrackpadGestureControllerTest {
         }
 
         @Override
+        public void onLongPressStart() {
+            longPressStarts++;
+            events.add("long_press_start");
+        }
+
+        @Override
+        public void onLongPressEnd() {
+            longPressEnds++;
+            events.add("long_press_end");
+        }
+
+        @Override
+        public void onLongPressCancel() {
+            longPressCancels++;
+            events.add("long_press_cancel");
+        }
+
+        @Override
         public void onEdgeGesture(TrackpadGestureController.EdgeGesture gesture) {
             edgeGestures.add(gesture);
             events.add("edge_" + gesture.name());
@@ -152,6 +176,19 @@ public class TrackpadGestureControllerTest {
         public void onCancelPendingClick() {
             pendingClickCancels++;
             events.add("cancel_click");
+        }
+
+        @Override
+        public void onScheduleSecondDownHold(long delayMs) {
+            secondDownHoldSchedules++;
+            lastSecondDownHoldDelayMs = delayMs;
+            events.add("schedule_second_down_hold");
+        }
+
+        @Override
+        public void onCancelSecondDownHold() {
+            secondDownHoldCancels++;
+            events.add("cancel_second_down_hold");
         }
 
         @Override
@@ -1292,5 +1329,178 @@ public class TrackpadGestureControllerTest {
         assertEquals(0, listener.dragEnds);
         assertEquals(0f, listener.totalMoveDx, 0.001f);
         assertEquals(0, listener.absoluteMoves.size());
+    }
+
+    @Test
+    public void doubleTapHoldStationaryTriggersLongPressAndReleasesWithoutExtraClick() {
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1060L);
+        assertTrue(controller.isWaitingDoubleTap());
+
+        controller.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 1140L);
+        assertEquals(1, listener.pendingClickCancels);
+        assertEquals(1, listener.secondDownHoldSchedules);
+        assertEquals(
+                TrackpadGestureController.DEFAULT_LONG_PRESS_HOLD_MS,
+                listener.lastSecondDownHoldDelayMs
+        );
+        assertFalse(controller.isLongPressing());
+
+        // Pequeño temblor dentro de tapSlop mientras espera no cancela el hold ni mueve
+        controller.onMove(306f, 505f, 266f, 175f, 1380L);
+        assertFalse(controller.isLongPressing());
+        assertFalse(controller.isDragging());
+        assertEquals(0, listener.secondDownHoldCancels);
+
+        // Al cumplirse los 450 ms entra en LONG_PRESSING
+        controller.onSecondDownHoldTimeout(1590L);
+        assertTrue(controller.isLongPressing());
+        assertFalse(controller.isDragging());
+        assertEquals(1, listener.longPressStarts);
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0, listener.singleClicks);
+
+        // Micro-movimiento dentro de tapSlop durante LONG_PRESSING se ignora sin arrastrar
+        controller.onMove(308f, 506f, 268f, 176f, 1700L);
+        assertTrue(controller.isLongPressing());
+        assertFalse(controller.isDragging());
+        assertEquals(0f, listener.totalDragDx, 0.001f);
+
+        // Al soltar termina la pulsación larga sin disparar un clic corto extra
+        controller.onUp(308f, 506f, 1900L);
+        assertFalse(controller.isLongPressing());
+        assertFalse(controller.isDragging());
+        assertEquals(1, listener.longPressEnds);
+        assertEquals(0, listener.longPressCancels);
+        assertEquals(0, listener.singleClicks);
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0, listener.dragEnds);
+    }
+
+    @Test
+    public void doubleTapQuickReleaseOrEarlyMoveCancelsHoldTimerAndPreservesExistingGestures() {
+        // 1) Doble toque rápido (< 450 ms) cancela temporizador y dispara clic normal
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1120L);
+        assertEquals(1, listener.secondDownHoldSchedules);
+        controller.onUp(300f, 500f, 1200L);
+        controller.onSecondDownHoldTimeout(1600L); // timeout tardío ignorado
+
+        assertEquals(1, listener.secondDownHoldCancels);
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.longPressStarts);
+
+        // 2) Doble toque + deslizar inmediato (< 250 ms) cancela hold y entra en arrastre absoluto
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onUp(300f, 500f, 2050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2120L);
+        controller.onMove(350f, 500f, 310f, 170f, 2180L);
+        controller.onUp(350f, 500f, 2220L);
+
+        assertEquals(2, listener.secondDownHoldCancels);
+        assertEquals(1, listener.absoluteDragStarts.size());
+        assertEquals(1, listener.dragEnds);
+        assertEquals(0, listener.longPressStarts);
+
+        // 3) Doble toque + esperar 250..449 ms + deslizar cancela hold y entra en arrastre relativo
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3000L);
+        controller.onUp(300f, 500f, 3050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3120L);
+        controller.onMove(360f, 530f, 320f, 200f, 3420L); // 300 ms en SECOND_DOWN
+        controller.onUp(360f, 530f, 3460L);
+
+        assertEquals(3, listener.secondDownHoldCancels);
+        assertEquals(1, listener.dragStarts);
+        assertEquals(2, listener.dragEnds);
+        assertEquals(0, listener.longPressStarts);
+
+        // 4) Mantener 1 dedo + deslizar sigue moviendo el cursor en relativo
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 4000L);
+        controller.onMove(360f, 540f, 320f, 210f, 4500L);
+        controller.onUp(360f, 540f, 4550L);
+        assertEquals(60f, listener.totalMoveDx, 0.001f);
+        assertEquals(40f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.longPressStarts);
+    }
+
+    @Test
+    public void moveAfterLongPressTransitionsToRelativeDragWithoutReEmittingDragStart() {
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1120L);
+        controller.onSecondDownHoldTimeout(1570L);
+        assertTrue(controller.isLongPressing());
+        assertEquals(1, listener.longPressStarts);
+
+        // Mueve más allá de tapSlop después de entrar en LONG_PRESSING
+        controller.onMove(360f, 540f, 320f, 210f, 1650L);
+        assertFalse(controller.isLongPressing());
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingRelative());
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0, listener.longPressEnds);
+        assertEquals(0, listener.longPressCancels);
+        assertEquals(60f, listener.totalDragDx, 0.001f);
+        assertEquals(40f, listener.totalDragDy, 0.001f);
+
+        // Continúa arrastrando y suelta
+        controller.onMove(390f, 560f, 350f, 230f, 1700L);
+        controller.onUp(390f, 560f, 1750L);
+
+        assertFalse(controller.isDragging());
+        assertEquals(1, listener.dragEnds);
+        assertEquals(0, listener.longPressEnds);
+        assertEquals(0, listener.singleClicks);
+        assertEquals(90f, listener.totalDragDx, 0.001f);
+        assertEquals(60f, listener.totalDragDy, 0.001f);
+    }
+
+    @Test
+    public void cancelResetAndNewDownDuringLongPressOrSecondDownCleanUpSafely() {
+        // 1) onCancel durante LONG_PRESSING emite onLongPressCancel
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1120L);
+        controller.onSecondDownHoldTimeout(1570L);
+        assertTrue(controller.isLongPressing());
+
+        controller.onCancel();
+        assertFalse(controller.isLongPressing());
+        assertEquals(1, listener.longPressCancels);
+        assertEquals(0, listener.longPressEnds);
+
+        // 2) reset() durante LONG_PRESSING emite onLongPressCancel
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onUp(300f, 500f, 2050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2120L);
+        controller.onSecondDownHoldTimeout(2570L);
+        assertTrue(controller.isLongPressing());
+
+        controller.reset();
+        assertFalse(controller.isLongPressing());
+        assertEquals(2, listener.longPressCancels);
+
+        // 3) Nuevo onDown inesperado durante LONG_PRESSING emite onLongPressCancel
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3000L);
+        controller.onUp(300f, 500f, 3050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3120L);
+        controller.onSecondDownHoldTimeout(3570L);
+        assertTrue(controller.isLongPressing());
+
+        controller.onDown(120f, 120f, 160f, 450f, PANEL_W, PANEL_H, 3700L);
+        assertFalse(controller.isLongPressing());
+        assertEquals(3, listener.longPressCancels);
+
+        // 4) onCancel durante SECOND_DOWN cancela temporizador e ignora timeout tardío
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 4000L);
+        controller.onUp(300f, 500f, 4050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 4120L);
+        controller.onCancel();
+        controller.onSecondDownHoldTimeout(4570L);
+
+        assertFalse(controller.isLongPressing());
+        assertEquals(1, listener.secondDownHoldCancels);
+        assertEquals(3, listener.longPressStarts);
     }
 }

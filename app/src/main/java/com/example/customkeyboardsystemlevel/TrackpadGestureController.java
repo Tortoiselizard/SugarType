@@ -15,6 +15,8 @@ package com.example.customkeyboardsystemlevel;
  *    arrastre absoluto continuo en modo mini-pantalla (SUG-111).
  *  - Doble toque manteniendo el dedo y arrastrando (>= {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}):
  *    arrastre relativo continuo (SUG-112).
+ *  - Doble toque dejando el dedo quieto (>= {@link #DEFAULT_LONG_PRESS_HOLD_MS}):
+ *    pulsación larga continua sobre el elemento hasta soltar o continuar arrastrando (SUG-123).
  *
  * Los antiguos gestos de borde interior de 18 dp fueron reemplazados por la franja exterior
  * configurable (SUG-114).
@@ -28,6 +30,7 @@ public final class TrackpadGestureController {
     public static final long DEFAULT_MAX_TAP_DURATION_MS = 220L;
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
     public static final long DEFAULT_IMMEDIATE_SWIPE_MAX_MS = 250L;
+    public static final long DEFAULT_LONG_PRESS_HOLD_MS = 450L;
     public static final long DEFAULT_EDGE_HOLD_MS = 250L;
     public static final long DEFAULT_BOTTOM_EDGE_HOLD_MS = 350L;
     public static final float DEFAULT_EDGE_PEEK_CANCEL_PROGRESS = 0.45f;
@@ -70,6 +73,12 @@ public final class TrackpadGestureController {
 
         void onDragCancel();
 
+        void onLongPressStart();
+
+        void onLongPressEnd();
+
+        void onLongPressCancel();
+
         void onEdgeGesture(EdgeGesture gesture);
 
         void onEdgeBackPeekStart(EdgeSide side);
@@ -81,6 +90,10 @@ public final class TrackpadGestureController {
         void onSchedulePendingClick(long delayMs);
 
         void onCancelPendingClick();
+
+        void onScheduleSecondDownHold(long delayMs);
+
+        void onCancelSecondDownHold();
 
         void onScheduleEdgeHold(long delayMs);
 
@@ -94,6 +107,7 @@ public final class TrackpadGestureController {
         MOVING_POINTER_ABSOLUTE,
         WAITING_DOUBLE_TAP,
         SECOND_DOWN,
+        LONG_PRESSING,
         DRAGGING,
         DRAGGING_ABSOLUTE
     }
@@ -115,6 +129,7 @@ public final class TrackpadGestureController {
     private final long maxTapDurationMs;
     private final long doubleTapTimeoutMs;
     private final long immediateSwipeMaxMs;
+    private final long longPressHoldMs;
     private final long edgeHoldMs;
 
     private State state = State.IDLE;
@@ -131,6 +146,7 @@ public final class TrackpadGestureController {
     private long firstTapUpTimeMs = 0L;
     private float firstTapRawX = 0f;
     private float firstTapRawY = 0f;
+    private boolean secondDownHoldScheduled = false;
 
     private EdgeState edgeState = EdgeState.IDLE;
     private EdgeSide activeEdgeSide = EdgeSide.NONE;
@@ -207,6 +223,7 @@ public final class TrackpadGestureController {
         this.maxTapDurationMs = Math.max(1L, maxTapDurationMs);
         this.doubleTapTimeoutMs = Math.max(1L, doubleTapTimeoutMs);
         this.immediateSwipeMaxMs = Math.max(0L, immediateSwipeMaxMs);
+        this.longPressHoldMs = DEFAULT_LONG_PRESS_HOLD_MS;
         this.edgeHoldMs = DEFAULT_EDGE_HOLD_MS;
     }
 
@@ -220,6 +237,10 @@ public final class TrackpadGestureController {
 
     public boolean isDraggingAbsolute() {
         return state == State.DRAGGING_ABSOLUTE;
+    }
+
+    public boolean isLongPressing() {
+        return state == State.LONG_PRESSING;
     }
 
     public boolean isWaitingDoubleTap() {
@@ -244,6 +265,10 @@ public final class TrackpadGestureController {
 
     public long getImmediateSwipeMaxMs() {
         return immediateSwipeMaxMs;
+    }
+
+    public long getLongPressHoldMs() {
+        return longPressHoldMs;
     }
 
     public long getEdgeHoldMs() {
@@ -279,6 +304,12 @@ public final class TrackpadGestureController {
         if (state == State.DRAGGING || state == State.DRAGGING_ABSOLUTE) {
             state = State.IDLE;
             listener.onDragCancel();
+        } else if (state == State.LONG_PRESSING) {
+            state = State.IDLE;
+            listener.onLongPressCancel();
+        } else if (state == State.SECOND_DOWN) {
+            cancelSecondDownHoldTimerIfScheduled();
+            state = State.IDLE;
         } else if (state == State.WAITING_DOUBLE_TAP) {
             listener.onCancelPendingClick();
             long elapsedSinceFirstUp = nowMs - firstTapUpTimeMs;
@@ -296,6 +327,8 @@ public final class TrackpadGestureController {
                 downPanelHeightPx = (Float.isFinite(panelHeightPx) && panelHeightPx > 0f) ? panelHeightPx : 0f;
                 downTimeMs = nowMs;
                 state = State.SECOND_DOWN;
+                secondDownHoldScheduled = true;
+                listener.onScheduleSecondDownHold(longPressHoldMs);
                 return;
             }
             // El primer toque ya venció o el segundo toque cayó lejos: confirma el primer clic
@@ -365,6 +398,7 @@ public final class TrackpadGestureController {
                 break;
             case SECOND_DOWN:
                 if (distance(totalDx, totalDy) > tapSlopPx) {
+                    cancelSecondDownHoldTimerIfScheduled();
                     if (shouldStartAbsoluteMove(nowMs, hasLocal)) {
                         state = State.DRAGGING_ABSOLUTE;
                         listener.onAbsoluteDragStart(
@@ -387,6 +421,14 @@ public final class TrackpadGestureController {
                         if (totalDx != 0f || totalDy != 0f) {
                             listener.onDragMove(totalDx, totalDy);
                         }
+                    }
+                }
+                break;
+            case LONG_PRESSING:
+                if (distance(totalDx, totalDy) > tapSlopPx) {
+                    state = State.DRAGGING;
+                    if (totalDx != 0f || totalDy != 0f) {
+                        listener.onDragMove(totalDx, totalDy);
                     }
                 }
                 break;
@@ -434,8 +476,13 @@ public final class TrackpadGestureController {
                 }
                 break;
             case SECOND_DOWN:
+                cancelSecondDownHoldTimerIfScheduled();
                 state = State.IDLE;
                 listener.onSingleClick();
+                break;
+            case LONG_PRESSING:
+                state = State.IDLE;
+                listener.onLongPressEnd();
                 break;
             case DRAGGING:
             case DRAGGING_ABSOLUTE:
@@ -464,15 +511,33 @@ public final class TrackpadGestureController {
         }
     }
 
+    public void onSecondDownHoldTimeout(long nowMs) {
+        secondDownHoldScheduled = false;
+        if (state == State.SECOND_DOWN) {
+            state = State.LONG_PRESSING;
+            listener.onLongPressStart();
+        }
+    }
+
     public void reset() {
         State previous = state;
         state = State.IDLE;
+        cancelSecondDownHoldTimerIfScheduled();
         if (previous == State.DRAGGING || previous == State.DRAGGING_ABSOLUTE) {
             listener.onDragCancel();
+        } else if (previous == State.LONG_PRESSING) {
+            listener.onLongPressCancel();
         } else if (previous == State.WAITING_DOUBLE_TAP) {
             listener.onCancelPendingClick();
         }
         onEdgeStripCancel();
+    }
+
+    private void cancelSecondDownHoldTimerIfScheduled() {
+        if (secondDownHoldScheduled) {
+            secondDownHoldScheduled = false;
+            listener.onCancelSecondDownHold();
+        }
     }
 
     /**

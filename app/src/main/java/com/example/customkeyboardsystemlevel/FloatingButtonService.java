@@ -186,6 +186,7 @@ public class FloatingButtonService extends Service {
     private final TrackpadPointerController pointerController = new TrackpadPointerController();
     private TrackpadGestureController trackpadGestureController = null;
     private Runnable pendingTrackpadClickRunnable = null;
+    private Runnable pendingTrackpadLongPressRunnable = null;
     private Runnable pendingTrackpadEdgeHoldRunnable = null;
     private Runnable trackpadEdgePeekStepRunnable = null;
     private boolean trackpadEdgePeekActive = false;
@@ -364,6 +365,10 @@ public class FloatingButtonService extends Service {
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
+        cancelPendingTrackpadLongPress();
+        if (trackpadGestureController != null) {
+            trackpadGestureController.onCancel();
+        }
         cancelRealTimeDrag();
         updateGestureThresholds();
 
@@ -466,6 +471,10 @@ public class FloatingButtonService extends Service {
             }
 
             if (this.currentButtonState == StatefulButtonView.State.EDITING) {
+                cancelPendingTrackpadLongPress();
+                if (trackpadGestureController != null) {
+                    trackpadGestureController.onCancel();
+                }
                 cancelRealTimeDrag();
                 if (VoiceDictationPolicy.shouldCancelOnButtonState(true)) {
                     cancelVoiceDictationForEditing();
@@ -3590,6 +3599,13 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private void cancelPendingTrackpadLongPress() {
+        if (pendingTrackpadLongPressRunnable != null) {
+            mainHandler.removeCallbacks(pendingTrackpadLongPressRunnable);
+            pendingTrackpadLongPressRunnable = null;
+        }
+    }
+
     private void cancelPendingTrackpadEdgeHold() {
         if (pendingTrackpadEdgeHoldRunnable != null) {
             mainHandler.removeCallbacks(pendingTrackpadEdgeHoldRunnable);
@@ -3820,6 +3836,7 @@ public class FloatingButtonService extends Service {
 
     private void cancelTrackpadGestures() {
         cancelPendingTrackpadClick();
+        cancelPendingTrackpadLongPress();
         cancelPendingTrackpadEdgeHold();
         cancelTrackpadEdgePeekRunnable();
         cancelTrackpadPassthrough(true);
@@ -4460,6 +4477,41 @@ public class FloatingButtonService extends Service {
             }
 
             @Override
+            public void onLongPressStart() {
+                recordTrackpadGesture("long_press_start");
+                ensureRealTimeDragController();
+                if (shizukuDragClient != null) {
+                    shizukuDragClient.ensureBound();
+                }
+                RealTimeDragController.DragMode mode = realTimeDragController.startLongPress(
+                        pointerController.getPointerX(),
+                        pointerController.getPointerY(),
+                        SystemClock.uptimeMillis()
+                );
+                if (mode == RealTimeDragController.DragMode.NONE) {
+                    showTrackpadAccessibilityRequiredNotice();
+                }
+            }
+
+            @Override
+            public void onLongPressEnd() {
+                recordTrackpadGesture("long_press_end");
+                if (realTimeDragController != null) {
+                    realTimeDragController.endDrag(
+                            pointerController.getPointerX(),
+                            pointerController.getPointerY(),
+                            SystemClock.uptimeMillis()
+                    );
+                }
+            }
+
+            @Override
+            public void onLongPressCancel() {
+                recordTrackpadGesture("long_press_cancel");
+                cancelRealTimeDrag();
+            }
+
+            @Override
             public void onEdgeGesture(TrackpadGestureController.EdgeGesture gesture) {
                 if (gesture == null) {
                     return;
@@ -4559,6 +4611,29 @@ public class FloatingButtonService extends Service {
             @Override
             public void onCancelPendingClick() {
                 cancelPendingTrackpadClick();
+            }
+
+            @Override
+            public void onScheduleSecondDownHold(long delayMs) {
+                cancelPendingTrackpadLongPress();
+                pendingTrackpadLongPressRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        pendingTrackpadLongPressRunnable = null;
+                        if (trackpadGestureController != null
+                                && buttonsVisible
+                                && trackpadPanelAttached
+                                && currentButtonState == StatefulButtonView.State.WORKING) {
+                            trackpadGestureController.onSecondDownHoldTimeout(SystemClock.uptimeMillis());
+                        }
+                    }
+                };
+                mainHandler.postDelayed(pendingTrackpadLongPressRunnable, delayMs);
+            }
+
+            @Override
+            public void onCancelSecondDownHold() {
+                cancelPendingTrackpadLongPress();
             }
 
             @Override
@@ -5796,6 +5871,10 @@ public class FloatingButtonService extends Service {
                 }
 
                 if (FloatingButtonService.this.currentButtonState == StatefulButtonView.State.EDITING) {
+                    cancelPendingTrackpadLongPress();
+                    if (trackpadGestureController != null) {
+                        trackpadGestureController.onCancel();
+                    }
                     cancelRealTimeDrag();
                     if (VoiceDictationPolicy.shouldCancelOnButtonState(true)) {
                         cancelVoiceDictationForEditing();

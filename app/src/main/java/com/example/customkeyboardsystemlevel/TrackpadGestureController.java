@@ -14,7 +14,7 @@ package com.example.customkeyboardsystemlevel;
  *  - Doble toque y deslizar de inmediato (< {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}):
  *    arrastre absoluto continuo en modo mini-pantalla (SUG-111).
  *  - Doble toque manteniendo el dedo y arrastrando (>= {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}):
- *    arrastre relativo continuo.
+ *    arrastre relativo continuo (SUG-112).
  *
  * Los antiguos gestos de borde interior de 18 dp fueron reemplazados por la franja exterior
  * configurable (SUG-114).
@@ -212,6 +212,10 @@ public final class TrackpadGestureController {
 
     public boolean isDragging() {
         return state == State.DRAGGING || state == State.DRAGGING_ABSOLUTE;
+    }
+
+    public boolean isDraggingRelative() {
+        return state == State.DRAGGING;
     }
 
     public boolean isDraggingAbsolute() {

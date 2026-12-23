@@ -1065,6 +1065,7 @@ public class TrackpadGestureControllerTest {
         // Supera tapSlop exactamente al alcanzar el umbral (250 ms) -> sigue arrastre relativo
         controller.onMove(362f, 542f, 322f, 212f, 1140L + threshold);
         assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingRelative());
         assertFalse(controller.isDraggingAbsolute());
         assertEquals(1, listener.dragStarts);
         assertEquals(0, listener.absoluteDragStarts.size());
@@ -1074,11 +1075,191 @@ public class TrackpadGestureControllerTest {
         controller.onUp(402f, 562f, 1140L + threshold + 80L);
 
         assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
         assertEquals(1, listener.dragEnds);
         assertEquals(100f, listener.totalDragDx, 0.001f);
         assertEquals(60f, listener.totalDragDy, 0.001f);
         assertEquals(0f, listener.totalMoveDx, 0.001f);
         assertEquals(0, listener.absoluteMoves.size());
+    }
+
+    @Test
+    public void doubleTapHoldAndMoveEntersRelativeDragWithoutJumpingPointer() {
+        // SUG-112: doble toque + mantener >= hold (>= 250 ms) + mover -> estado arrastre relativo
+        // que desplaza la flechita relativo a donde estaba (sin saltar al mapeo del panel).
+        TrackpadPointerController pointer = new TrackpadPointerController(1080, 2392);
+        pointer.setPosition(200f, 300f);
+
+        // El dedo toca en la esquina inferior derecha del panel (lejos de (200, 300)).
+        controller.onDown(480f, 310f, 660f, 2040f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(660f, 2040f, 1060L);
+        assertTrue(controller.isWaitingDoubleTap());
+
+        // Segundo toque dentro de la ventana de doble toque (<= 220 ms)
+        controller.onDown(482f, 312f, 662f, 2042f, PANEL_W, PANEL_H, 1140L);
+        assertEquals(1, listener.pendingClickCancels);
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
+
+        // Mantiene quieto (pequeño temblor dentro de tapSlop) durante 350 ms (>= 250 ms)
+        controller.onMove(665f, 2044f, 485f, 314f, 1300L);
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
+        assertEquals(0, listener.dragStarts);
+
+        // Al mover tras 350 ms entra en estado arrastre relativo (DRAGGING)
+        controller.onMove(712f, 2072f, 532f, 342f, 1490L); // totalDx=+50, totalDy=+30
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingRelative());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragStarts);
+        assertEquals(0, listener.absoluteDragStarts.size());
+        assertEquals(0, listener.absoluteDragMoves.size());
+
+        // Segundo tramo relativo sin soltar
+        controller.onMove(742f, 2092f, 562f, 362f, 1530L); // stepDx=+30, stepDy=+20
+        controller.onUp(742f, 2092f, 1570L);
+
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
+        assertEquals(1, listener.dragEnds);
+        assertEquals(0, listener.dragCancels);
+        assertEquals(0, listener.singleClicks);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(80f, listener.totalDragDx, 0.001f);
+        assertEquals(50f, listener.totalDragDy, 0.001f);
+
+        // Aplicando los deltas acumulados a TrackpadPointerController desde (200, 300),
+        // la flechita avanza en relativo (+80*1.6, +50*1.6) sin saltar hacia la esquina del panel.
+        pointer.moveBy(listener.totalDragDx, listener.totalDragDy);
+        assertEquals(200f + 80f * TrackpadPointerController.DEFAULT_SENSITIVITY, pointer.getPointerX(), 0.01f);
+        assertEquals(300f + 50f * TrackpadPointerController.DEFAULT_SENSITIVITY, pointer.getPointerY(), 0.01f);
+    }
+
+    @Test
+    public void doubleTapMoveBeforeHoldThresholdEntersAbsoluteDragPerTroyDecision() {
+        // SUG-112 (comprobación): doble toque + mover 1 ms antes del umbral (249 ms < 250 ms)
+        // entra en arrastre absoluto (SUG-111), nunca en arrastre relativo.
+        long justBeforeHold = TrackpadGestureController.DEFAULT_IMMEDIATE_SWIPE_MAX_MS - 1L;
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1060L);
+
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1140L);
+        controller.onMove(360f, 520f, 320f, 190f, 1140L + justBeforeHold);
+
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingAbsolute());
+        assertFalse(controller.isDraggingRelative());
+        assertEquals(1, listener.absoluteDragStarts.size());
+        assertEquals(1, listener.absoluteDragMoves.size());
+        assertEquals(0, listener.dragStarts);
+
+        controller.onUp(360f, 520f, 1140L + justBeforeHold + 30L);
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragEnds);
+    }
+
+    @Test
+    public void doubleTapReleaseWithoutMovingStillFiresClickEvenAfterHold() {
+        // SUG-112: un doble toque sin deslizar (rápido o manteniendo quieto dentro de tapSlop)
+        // sigue disparando clic sin entrar en arrastre relativo ni absoluto.
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+
+        controller.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 1120L);
+        controller.onMove(306f, 505f, 266f, 175f, 1160L); // dentro de tapSlop
+        controller.onUp(306f, 505f, 1180L);
+
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0, listener.absoluteDragStarts.size());
+        assertFalse(controller.isDragging());
+
+        // Incluso manteniendo >= 250 ms y soltando sin superar tapSlop, no arrastra.
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onUp(300f, 500f, 2050L);
+
+        controller.onDown(261f, 171f, 301f, 501f, PANEL_W, PANEL_H, 2120L);
+        controller.onMove(304f, 503f, 264f, 173f, 2450L); // 330 ms quieto dentro de tapSlop
+        controller.onUp(304f, 503f, 2500L);
+
+        assertEquals(2, listener.singleClicks);
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0, listener.absoluteDragStarts.size());
+        assertFalse(controller.isDragging());
+    }
+
+    @Test
+    public void doubleTapHoldDoesNotCollideWithDoubleTapTimeoutOrSlowTap() {
+        // 1) Primer toque largo (> 220 ms) NO inicia ventana de doble toque: el siguiente toque
+        //    con hold mueve el puntero normal y NO entra en arrastre.
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1300L); // 300 ms > 220 ms
+        assertFalse(controller.isWaitingDoubleTap());
+
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1380L);
+        controller.onMove(360f, 500f, 320f, 170f, 1700L); // 320 ms hold
+        controller.onUp(360f, 500f, 1740L);
+        assertEquals(0, listener.dragStarts);
+        assertEquals(60f, listener.totalMoveDx, 0.001f);
+
+        // 2) Primer toque corto + pausa > 220 ms antes del segundo toque: confirma primer clic
+        //    y el segundo toque con hold mueve el puntero normal (NO arrastra).
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3000L);
+        controller.onUp(300f, 500f, 3060L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3350L); // 290 ms > 220 ms
+        assertEquals(1, listener.singleClicks);
+        controller.onMove(360f, 500f, 320f, 170f, 3650L);
+        controller.onUp(360f, 500f, 3700L);
+        assertEquals(0, listener.dragStarts);
+
+        // 3) Primer toque corto + segundo toque rápido (<= 220 ms) + mantener largo (600 ms,
+        //    mucho mayor que 220 ms y 250 ms) + mover -> SÍ entra en arrastre relativo.
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 5000L);
+        controller.onUp(300f, 500f, 5060L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 5180L); // 120 ms <= 220 ms
+        controller.onMove(370f, 540f, 330f, 210f, 5780L); // 600 ms en SECOND_DOWN
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingRelative());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragStarts);
+        controller.onUp(370f, 540f, 5820L);
+        assertEquals(1, listener.dragEnds);
+        assertEquals(70f, listener.totalDragDx, 0.001f);
+        assertEquals(40f, listener.totalDragDy, 0.001f);
+    }
+
+    @Test
+    public void cancelResetAndNewDownDuringRelativeDragEmitDragCancel() {
+        long hold = TrackpadGestureController.DEFAULT_IMMEDIATE_SWIPE_MAX_MS + 100L;
+
+        // 1) reset() durante arrastre relativo
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1120L);
+        controller.onMove(350f, 500f, 310f, 170f, 1120L + hold);
+        assertTrue(controller.isDraggingRelative());
+
+        controller.reset();
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
+        assertEquals(1, listener.dragCancels);
+        assertEquals(0, listener.dragEnds);
+
+        // 2) Nuevo onDown inesperado durante arrastre relativo
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onUp(300f, 500f, 2050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2120L);
+        controller.onMove(350f, 500f, 310f, 170f, 2120L + hold);
+        assertTrue(controller.isDraggingRelative());
+
+        controller.onDown(100f, 100f, 140f, 430f, PANEL_W, PANEL_H, 2600L);
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingRelative());
+        assertEquals(2, listener.dragCancels);
+        assertEquals(0, listener.dragEnds);
     }
 
     @Test

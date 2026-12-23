@@ -820,6 +820,51 @@ public class ConfigImportExportTest {
     }
 
     @Test
+    public void roundTripExportAndImportPreservesVoiceDictationActionAndLegacyConfigUnchanged() {
+        InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);
+        KeyboardConfig original = buildRichConfig();
+
+        KeyboardLayoutConfig portrait = original.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig baseLayer = portrait.getBaseLayer();
+        assertNotNull(baseLayer);
+        baseLayer.setAction("1", GestureType.DOWN, KeyAction.voiceDictation());
+        baseLayer.setAction("2", GestureType.CLICK, KeyAction.voiceDictation());
+        baseLayer.setAction("2", GestureType.HOLD, KeyAction.voiceDictation());
+
+        sourceRepo.save(original);
+
+        String exportedJson = sourceRepo.exportConfigJson();
+        assertNotNull(exportedJson);
+        assertTrue(exportedJson.contains("\"VOICE_DICTATION\""));
+        assertTrue(exportedJson.contains("\"schemaVersion\": " + KeyboardConfig.CURRENT_SCHEMA_VERSION));
+
+        InMemoryConfigStorage targetStorage = new InMemoryConfigStorage();
+        KeyboardConfigRepository targetRepo = new KeyboardConfigRepository(targetStorage);
+        ConfigImportExport.ImportResult result = targetRepo.importConfigJson(exportedJson);
+        assertTrue(result.isSuccess());
+        assertEquals(original, result.getConfig());
+
+        KeyboardConfig reloaded = targetRepo.load();
+        assertEquals(original, reloaded);
+        LayerConfig reloadedBase = reloaded.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.voiceDictation(), reloadedBase.getAction("1", GestureType.DOWN));
+        assertEquals(KeyAction.voiceDictation(), reloadedBase.getAction("2", GestureType.CLICK));
+        assertEquals(KeyAction.voiceDictation(), reloadedBase.getAction("2", GestureType.HOLD));
+        // Acciones previas en la misma tecla se conservan intactas.
+        assertEquals(KeyAction.text("hola"), reloadedBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.layerSwitch("symbols"), reloadedBase.getAction("1", GestureType.RIGHT));
+
+        // Configuración vieja (sin VOICE_DICTATION) se lee igual y sin cambios.
+        KeyboardConfig legacy = buildRichConfig();
+        String legacyJson = KeyboardConfigSerializer.toJson(legacy);
+        assertFalse(legacyJson.contains("VOICE_DICTATION"));
+        KeyboardConfig legacyReloaded = KeyboardConfigSerializer.fromJson(legacyJson);
+        assertEquals(legacy, legacyReloaded);
+    }
+
+    @Test
     public void roundTripExportAndImportPreservesTrackpadLayerTypePanelAndSwitchButton() {
         InMemoryConfigStorage sourceStorage = new InMemoryConfigStorage();
         KeyboardConfigRepository sourceRepo = new KeyboardConfigRepository(sourceStorage);

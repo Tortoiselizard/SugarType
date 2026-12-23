@@ -216,4 +216,17 @@ public class ActionLabelFormatterTest {
         assertEquals("〰", ActionLabelFormatter.formatDirectionalHintLabel(swipeAction));
         assertEquals("Modo trazo", ActionLabelFormatter.formatListSummary(swipeAction));
     }
+
+    @Test
+    public void formatVoiceDictationActionReturnsCompactSymbolAndReadableSummary() {
+        KeyAction voiceAction = KeyAction.voiceDictation();
+        assertEquals(ActionType.VOICE_DICTATION, voiceAction.getType());
+        assertEquals("", voiceAction.getValue());
+        assertEquals(ActionType.VOICE_DICTATION, ActionLabelFormatter.effectiveType(voiceAction));
+        assertEquals(voiceAction, new KeyAction(ActionType.VOICE_DICTATION, "ignored"));
+
+        assertEquals("🎤", ActionLabelFormatter.formatButtonLabel(voiceAction, "5"));
+        assertEquals("🎤", ActionLabelFormatter.formatDirectionalHintLabel(voiceAction));
+        assertEquals("Dictado por voz", ActionLabelFormatter.formatListSummary(voiceAction));
+    }
 }

@@ -1051,7 +1051,7 @@ public class CustomKeyboardApp extends InputMethodService {
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
         ActionType type = safeAction.getType();
-        if (type == ActionType.REPEAT_PRIMARY) {
+        if (type == ActionType.REPEAT_PRIMARY || type == ActionType.VOICE_DICTATION) {
             return;
         }
         if (type == ActionType.SUGGESTION) {

@@ -75,6 +75,7 @@ public final class ActionPickerDialog {
     private TextView buttonTypeHideKeyboard;
     private TextView buttonTypeSuggestion;
     private TextView buttonTypeSwipeTypingMode;
+    private TextView buttonTypeVoiceDictation;
     private TextView buttonTypeRepeatPrimary;
 
     private View panelNone;
@@ -86,6 +87,7 @@ public final class ActionPickerDialog {
     private View panelRepeatPrimary;
     private View panelSuggestion;
     private View panelSwipeTypingMode;
+    private View panelVoiceDictation;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -279,6 +281,7 @@ public final class ActionPickerDialog {
         buttonTypeHideKeyboard = root.findViewById(R.id.buttonTypeHideKeyboard);
         buttonTypeSuggestion = root.findViewById(R.id.buttonTypeSuggestion);
         buttonTypeSwipeTypingMode = root.findViewById(R.id.buttonTypeSwipeTypingMode);
+        buttonTypeVoiceDictation = root.findViewById(R.id.buttonTypeVoiceDictation);
         buttonTypeRepeatPrimary = root.findViewById(R.id.buttonTypeRepeatPrimary);
         View typeGridRow5 = root.findViewById(R.id.typeGridRow5);
 
@@ -290,11 +293,19 @@ public final class ActionPickerDialog {
         buttonTypeHideKeyboard.setOnClickListener(v -> selectType(ActionType.HIDE_KEYBOARD));
         buttonTypeSuggestion.setOnClickListener(v -> selectType(ActionType.SUGGESTION));
         buttonTypeSwipeTypingMode.setOnClickListener(v -> selectType(ActionType.SWIPE_TYPING_MODE));
+        buttonTypeVoiceDictation.setOnClickListener(v -> selectType(ActionType.VOICE_DICTATION));
         buttonTypeRepeatPrimary.setOnClickListener(v -> selectType(ActionType.REPEAT_PRIMARY));
+        boolean isHoldGesture = gesture == GestureType.HOLD;
         if (typeGridRow5 != null) {
-            typeGridRow5.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
+            typeGridRow5.setVisibility(View.VISIBLE);
         }
-        buttonTypeRepeatPrimary.setVisibility(gesture == GestureType.HOLD ? View.VISIBLE : View.GONE);
+        buttonTypeRepeatPrimary.setVisibility(isHoldGesture ? View.VISIBLE : View.GONE);
+        if (buttonTypeVoiceDictation.getLayoutParams() instanceof LinearLayout.LayoutParams) {
+            LinearLayout.LayoutParams voiceLp =
+                    (LinearLayout.LayoutParams) buttonTypeVoiceDictation.getLayoutParams();
+            voiceLp.setMarginEnd(isHoldGesture ? dpToPx(6) : 0);
+            buttonTypeVoiceDictation.setLayoutParams(voiceLp);
+        }
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
         panelConfig.setBackground(makeRoundedDrawable(
@@ -313,6 +324,7 @@ public final class ActionPickerDialog {
         panelRepeatPrimary = root.findViewById(R.id.panelRepeatPrimary);
         panelSuggestion = root.findViewById(R.id.panelSuggestion);
         panelSwipeTypingMode = root.findViewById(R.id.panelSwipeTypingMode);
+        panelVoiceDictation = root.findViewById(R.id.panelVoiceDictation);
 
         View panelHideHighlight = root.findViewById(R.id.panelHideKeyboardHighlight);
         panelHideHighlight.setBackground(makeRoundedDrawable(
@@ -397,6 +409,21 @@ public final class ActionPickerDialog {
         panelSwipeIcon.setBackground(makeRoundedDrawable(
                 ContextCompat.getColor(context, R.color.style_sheet_bg),
                 ContextCompat.getColor(context, R.color.action_chip_swipe_border),
+                1,
+                999
+        ));
+
+        View panelVoiceHighlight = root.findViewById(R.id.panelVoiceDictationHighlight);
+        panelVoiceHighlight.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.action_chip_voice_bg),
+                ContextCompat.getColor(context, R.color.action_chip_voice_border),
+                1,
+                10
+        ));
+        View panelVoiceIcon = root.findViewById(R.id.panelVoiceDictationIcon);
+        panelVoiceIcon.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.action_chip_voice_border),
                 1,
                 999
         ));
@@ -493,6 +520,8 @@ public final class ActionPickerDialog {
                 return KeyAction.suggestion();
             case SWIPE_TYPING_MODE:
                 return KeyAction.swipeTypingMode();
+            case VOICE_DICTATION:
+                return KeyAction.voiceDictation();
             case NONE:
             default:
                 return KeyAction.none();
@@ -508,6 +537,7 @@ public final class ActionPickerDialog {
         styleHideKeyboardTypeOption(buttonTypeHideKeyboard, draftType == ActionType.HIDE_KEYBOARD);
         styleSuggestionTypeOption(buttonTypeSuggestion, draftType == ActionType.SUGGESTION);
         styleSwipeTypingModeTypeOption(buttonTypeSwipeTypingMode, draftType == ActionType.SWIPE_TYPING_MODE);
+        styleVoiceDictationTypeOption(buttonTypeVoiceDictation, draftType == ActionType.VOICE_DICTATION);
         styleRepeatPrimaryTypeOption(buttonTypeRepeatPrimary, draftType == ActionType.REPEAT_PRIMARY);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
@@ -519,6 +549,7 @@ public final class ActionPickerDialog {
         panelRepeatPrimary.setVisibility(draftType == ActionType.REPEAT_PRIMARY ? View.VISIBLE : View.GONE);
         panelSuggestion.setVisibility(draftType == ActionType.SUGGESTION ? View.VISIBLE : View.GONE);
         panelSwipeTypingMode.setVisibility(draftType == ActionType.SWIPE_TYPING_MODE ? View.VISIBLE : View.GONE);
+        panelVoiceDictation.setVisibility(draftType == ActionType.VOICE_DICTATION ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
@@ -614,6 +645,20 @@ public final class ActionPickerDialog {
                     10
             ));
             button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_swipe_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void styleVoiceDictationTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_voice_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_voice_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_voice_text));
         } else {
             styleTypeOption(button, false);
         }

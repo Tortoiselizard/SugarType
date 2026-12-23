@@ -9,7 +9,8 @@ public enum ActionType {
     HIDE_KEYBOARD,
     REPEAT_PRIMARY,
     SUGGESTION,
-    SWIPE_TYPING_MODE;
+    SWIPE_TYPING_MODE,
+    VOICE_DICTATION;
 
     public static ActionType fromName(String name, ActionType fallback) {
         if (name == null || name.isEmpty()) {

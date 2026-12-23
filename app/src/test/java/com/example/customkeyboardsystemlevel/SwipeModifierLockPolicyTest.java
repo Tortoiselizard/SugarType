@@ -27,6 +27,7 @@ public class SwipeModifierLockPolicyTest {
         assertFalse(SwipeModifierLockPolicy.isModifierDirectionAction(KeyAction.layerSwitch("symbols")));
         assertFalse(SwipeModifierLockPolicy.isModifierDirectionAction(KeyAction.hideKeyboard()));
         assertFalse(SwipeModifierLockPolicy.isModifierDirectionAction(KeyAction.repeatPrimary()));
+        assertFalse(SwipeModifierLockPolicy.isModifierDirectionAction(KeyAction.voiceDictation()));
         assertFalse(SwipeModifierLockPolicy.isModifierDirectionAction(KeyAction.modifier("INVALID_MOD")));
     }
 
@@ -58,6 +59,8 @@ public class SwipeModifierLockPolicyTest {
                 true, true, null, shift));
         assertFalse(SwipeModifierLockPolicy.canLockDirectionModifier(
                 true, true, StatefulButtonView.Direction.UP, KeyAction.text("a")));
+        assertFalse(SwipeModifierLockPolicy.canLockDirectionModifier(
+                true, true, StatefulButtonView.Direction.UP, KeyAction.voiceDictation()));
     }
 
     @Test

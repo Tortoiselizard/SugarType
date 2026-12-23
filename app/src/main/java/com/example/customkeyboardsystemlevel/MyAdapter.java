@@ -319,6 +319,12 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 borderColor = ContextCompat.getColor(context, R.color.action_chip_swipe_border);
                 borderDp = 1;
                 break;
+            case VOICE_DICTATION:
+                bgColor = ContextCompat.getColor(context, R.color.action_chip_voice_bg);
+                textColor = ContextCompat.getColor(context, R.color.action_chip_voice_text);
+                borderColor = ContextCompat.getColor(context, R.color.action_chip_voice_border);
+                borderDp = 1;
+                break;
             case NONE:
             default:
                 bgColor = ContextCompat.getColor(context, R.color.action_chip_none_bg);

@@ -8,6 +8,7 @@ public final class KeyAction {
     private static final KeyAction REPEAT_PRIMARY_INSTANCE = new KeyAction(ActionType.REPEAT_PRIMARY, "");
     private static final KeyAction SUGGESTION_INSTANCE = new KeyAction(ActionType.SUGGESTION, "");
     private static final KeyAction SWIPE_TYPING_MODE_INSTANCE = new KeyAction(ActionType.SWIPE_TYPING_MODE, "");
+    private static final KeyAction VOICE_DICTATION_INSTANCE = new KeyAction(ActionType.VOICE_DICTATION, "");
 
     private final ActionType type;
     private final String value;
@@ -19,6 +20,7 @@ public final class KeyAction {
                 || this.type == ActionType.REPEAT_PRIMARY
                 || this.type == ActionType.SUGGESTION
                 || this.type == ActionType.SWIPE_TYPING_MODE
+                || this.type == ActionType.VOICE_DICTATION
                 || value == null)
                 ? ""
                 : value;
@@ -70,6 +72,10 @@ public final class KeyAction {
 
     public static KeyAction swipeTypingMode() {
         return SWIPE_TYPING_MODE_INSTANCE;
+    }
+
+    public static KeyAction voiceDictation() {
+        return VOICE_DICTATION_INSTANCE;
     }
 
     public ActionType getType() {

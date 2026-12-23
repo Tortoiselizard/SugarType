@@ -236,4 +236,8 @@
     <string name="voice_permission_cancel">Cancelar</string>
     <string name="voice_permission_settings_unavailable">No se pudieron abrir los ajustes de la app en este teléfono.</string>
     <string name="voice_permission_activity_unavailable">No se pudo abrir la solicitud de permiso de micrófono.</string>
+    <string name="voice_dictation_permission_required">Se necesita permiso de micrófono para dictar por voz.</string>
+    <string name="voice_dictation_service_unavailable">El dictado por voz no está disponible en este teléfono.</string>
+    <string name="voice_dictation_password_blocked">El dictado por voz no está disponible en contraseñas.</string>
+    <string name="voice_dictation_error_generic">No se pudo completar el dictado por voz.</string>
 </resources>

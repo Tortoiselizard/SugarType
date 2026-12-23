@@ -20,7 +20,9 @@ import android.view.Window;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
 
 import com.example.customkeyboardsystemlevel.config.ActionType;
@@ -108,6 +110,8 @@ public class CustomKeyboardApp extends InputMethodService {
     private boolean swipeTypingModeEnabled = false;
     private UserWordStore userWordStore;
     private UserBigramStore userBigramStore;
+    private VoiceDictationCoordinator voiceDictationCoordinator;
+    private Toast voiceDictationToast;
 
     static boolean isServiceRunning() {
         WeakReference<CustomKeyboardApp> ref = activeAppRef;
@@ -297,6 +301,11 @@ public class CustomKeyboardApp extends InputMethodService {
             }
         };
         activeListenerRef = new WeakReference<>(keyActionListener);
+        voiceDictationCoordinator = new VoiceDictationCoordinator(
+                new AndroidSpeechRecognizerEngine(this),
+                () -> VoicePermissionHelper.hasRecordAudioPermission(this),
+                createVoiceDictationHost()
+        );
     }
 
     @Override
@@ -343,6 +352,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        cancelVoiceDictationSession();
         swipeAlternativeTracker.clear();
         hasActiveSelection = hasInitialSelection(attribute);
         refreshSuggestionState(attribute, hasActiveSelection);
@@ -429,6 +439,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onFinishInput() {
         super.onFinishInput();
+        cancelVoiceDictationSession();
         clearSuggestionState();
         if (userWordStore != null) {
             userWordStore.flushAsync();
@@ -451,6 +462,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (openedManuallyWithoutInput || shouldIgnoreHideDuringRotation()) {
             return;
         }
+        cancelVoiceDictationSession();
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -516,6 +528,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (newOrientation == currentOrientation) {
             return;
         }
+        cancelVoiceDictationSession();
         long now = SystemClock.uptimeMillis();
         boolean wasOpenBeforeRotation = floatingButtonsVisible
                 || (lastVisibleFinishUptimeMs > 0L && (now - lastVisibleFinishUptimeMs) <= ROTATION_REOPEN_WINDOW_MS);
@@ -551,6 +564,7 @@ public class CustomKeyboardApp extends InputMethodService {
         if (openedManuallyWithoutInput || shouldIgnoreHideDuringRotation()) {
             return;
         }
+        cancelVoiceDictationSession();
         if (floatingButtonsVisible) {
             lastVisibleFinishUptimeMs = SystemClock.uptimeMillis();
         }
@@ -651,12 +665,16 @@ public class CustomKeyboardApp extends InputMethodService {
             FloatingButtonService.updateActiveLayer(resolvedLayerId);
             syncModifierVisuals();
             syncSwipeTypingModeVisuals();
+            FloatingButtonService.updateVoiceDictationListening(
+                    voiceDictationCoordinator != null && voiceDictationCoordinator.isListening()
+            );
             FloatingButtonService.updateSuggestion(currentSuggestion);
         }
     }
 
     private void hideFloatingButtons() {
         openedManuallyWithoutInput = false;
+        cancelVoiceDictationSession();
         resetSwipeTypingMode();
         swipeAlternativeTracker.clear();
         if (!floatingButtonsVisible) {
@@ -675,6 +693,7 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        releaseVoiceDictationCoordinator();
         clearAllModifiers();
         resetSwipeTypingMode();
         // Al cambiar de teclado sin esconder este, quitar las teclas flotantes (SUG-27)
@@ -1051,7 +1070,11 @@ public class CustomKeyboardApp extends InputMethodService {
     private void executeAction(KeyAction action) {
         KeyAction safeAction = action != null ? action : KeyAction.none();
         ActionType type = safeAction.getType();
-        if (type == ActionType.REPEAT_PRIMARY || type == ActionType.VOICE_DICTATION) {
+        if (type == ActionType.REPEAT_PRIMARY) {
+            return;
+        }
+        if (type == ActionType.VOICE_DICTATION) {
+            handleVoiceDictationAction();
             return;
         }
         if (type == ActionType.SUGGESTION) {
@@ -1075,6 +1098,7 @@ public class CustomKeyboardApp extends InputMethodService {
         }
         if (type == ActionType.LAYER_SWITCH) {
             if (activeLayerController.switchToLayer(safeAction.getValue())) {
+                cancelVoiceDictationSession();
                 if (activeLayerController.isActiveLayerTrackpad()) {
                     resetSwipeTypingMode();
                 }
@@ -1567,6 +1591,150 @@ public class CustomKeyboardApp extends InputMethodService {
         if (ic != null) {
             ic.commitText(textToWrite, 1);
             EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        }
+    }
+
+    static void cancelVoiceDictationOnEditing() {
+        WeakReference<CustomKeyboardApp> ref = activeAppRef;
+        CustomKeyboardApp app = (ref != null) ? ref.get() : null;
+        if (app == null) {
+            FloatingButtonService.updateVoiceDictationListening(false);
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            app.onEditingModeEntered();
+        } else {
+            new Handler(Looper.getMainLooper()).post(app::onEditingModeEntered);
+        }
+    }
+
+    private void onEditingModeEntered() {
+        if (voiceDictationCoordinator != null) {
+            voiceDictationCoordinator.onButtonStateChanged(true);
+        } else {
+            FloatingButtonService.updateVoiceDictationListening(false);
+        }
+    }
+
+    private void handleVoiceDictationAction() {
+        if (voiceDictationCoordinator != null) {
+            voiceDictationCoordinator.onTriggerDictation();
+        }
+    }
+
+    private void cancelVoiceDictationSession() {
+        if (voiceDictationCoordinator != null) {
+            voiceDictationCoordinator.cancelSession();
+        } else {
+            FloatingButtonService.updateVoiceDictationListening(false);
+        }
+    }
+
+    private void releaseVoiceDictationCoordinator() {
+        if (voiceDictationToast != null) {
+            voiceDictationToast.cancel();
+            voiceDictationToast = null;
+        }
+        if (voiceDictationCoordinator != null) {
+            voiceDictationCoordinator.release();
+            voiceDictationCoordinator = null;
+        } else {
+            FloatingButtonService.updateVoiceDictationListening(false);
+        }
+    }
+
+    @NonNull
+    private VoiceDictationCoordinator.Host createVoiceDictationHost() {
+        return new VoiceDictationCoordinator.Host() {
+            @NonNull
+            @Override
+            public VoiceDictationPolicy.FieldStatus getFieldStatus() {
+                if (FloatingButtonService.isEditingActive()) {
+                    return VoiceDictationPolicy.FieldStatus.UNAVAILABLE;
+                }
+                EditorInfo info = getCurrentInputEditorInfo();
+                InputConnection ic = getCurrentInputConnection();
+                int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+                return VoiceDictationPolicy.evaluateField(info != null, ic != null, inputType);
+            }
+
+            @Override
+            public boolean isEditingActive() {
+                return FloatingButtonService.isEditingActive();
+            }
+
+            @Override
+            public void setListeningIndicator(boolean listening) {
+                FloatingButtonService.updateVoiceDictationListening(listening);
+            }
+
+            @Override
+            public void commitDictatedText(@NonNull String text) {
+                InputConnection ic = getCurrentInputConnection();
+                EditorInfo info = getCurrentInputEditorInfo();
+                int inputType = info != null ? info.inputType : InputType.TYPE_NULL;
+                if (!VoiceDictationPolicy.canDictate(info != null, ic != null, inputType)) {
+                    return;
+                }
+                if (text.isEmpty()) {
+                    return;
+                }
+                swipeAlternativeTracker.clear();
+                ic.beginBatchEdit();
+                try {
+                    ic.commitText(text, 1);
+                } finally {
+                    ic.endBatchEdit();
+                }
+                EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta, nunca guarda texto
+                hasActiveSelection = false;
+                refreshSuggestionState(info, false, true);
+            }
+
+            @Override
+            public void requestRecordAudioPermission() {
+                VoicePermissionHelper.requestRecordAudioPermission(CustomKeyboardApp.this);
+            }
+
+            @Override
+            public void notifyUser(@NonNull VoiceDictationCoordinator.Notice notice) {
+                int messageResId;
+                switch (notice) {
+                    case PERMISSION_REQUIRED:
+                        messageResId = R.string.voice_dictation_permission_required;
+                        break;
+                    case SERVICE_UNAVAILABLE:
+                        messageResId = R.string.voice_dictation_service_unavailable;
+                        break;
+                    case PASSWORD_BLOCKED:
+                        messageResId = R.string.voice_dictation_password_blocked;
+                        break;
+                    case DICTATION_FAILED:
+                    default:
+                        messageResId = R.string.voice_dictation_error_generic;
+                        break;
+                }
+                showVoiceDictationToast(messageResId);
+            }
+        };
+    }
+
+    private void showVoiceDictationToast(int messageResId) {
+        Runnable show = () -> {
+            if (voiceDictationToast != null) {
+                voiceDictationToast.cancel();
+            }
+            voiceDictationToast = Toast.makeText(
+                    getApplicationContext(),
+                    messageResId,
+                    Toast.LENGTH_SHORT
+            );
+            voiceDictationToast.show();
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            show.run();
+        } else {
+            new Handler(Looper.getMainLooper()).post(show);
         }
     }
 }

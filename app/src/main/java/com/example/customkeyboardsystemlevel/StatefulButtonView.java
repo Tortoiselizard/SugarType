@@ -83,6 +83,8 @@ public class StatefulButtonView extends FrameLayout {
     private boolean suggestionAction = false;
     private boolean swipeTypingModeAction = false;
     private boolean swipeTypingModeActive = false;
+    private boolean voiceDictationAction = false;
+    private boolean voiceDictationListening = false;
     private String currentSuggestion = "";
     private String baseLabel = "";
 
@@ -403,6 +405,26 @@ public class StatefulButtonView extends FrameLayout {
         updateButtonState();
     }
 
+    public boolean hasVoiceDictationAction() {
+        return voiceDictationAction;
+    }
+
+    public boolean isVoiceDictationListening() {
+        return voiceDictationListening;
+    }
+
+    /**
+     * Activa o desactiva el brillo de escucha de dictado por voz cuando el botón tiene
+     * asignada la acción {@code VOICE_DICTATION} en modo WORKING (nunca en EDITING).
+     */
+    public void setVoiceDictationListening(boolean listening) {
+        if (this.voiceDictationListening == listening) {
+            return;
+        }
+        this.voiceDictationListening = listening;
+        updateButtonState();
+    }
+
     static float resolveHintsAlpha(boolean swipeTypingModeActive, boolean isEditing) {
         return (swipeTypingModeActive && !isEditing)
                 ? WORKING_HINT_SWIPE_TYPING_MUTED_ALPHA
@@ -562,6 +584,7 @@ public class StatefulButtonView extends FrameLayout {
                 && activeLayout.findLayerById(action.getValue()) != null;
         this.suggestionAction = action.getType() == ActionType.SUGGESTION;
         this.swipeTypingModeAction = SwipeTypingPolicy.hasSwipeTypingModeAction(layer, this.buttonValue);
+        this.voiceDictationAction = VoiceDictationPolicy.hasVoiceDictationAction(layer, this.buttonValue);
         this.baseLabel = ActionLabelFormatter.formatButtonLabel(action, this.buttonValue, activeLayout);
         if (hintsOverlay != null) {
             Map<GestureType, String> directionalHints = new EnumMap<>(GestureType.class);
@@ -873,6 +896,10 @@ public class StatefulButtonView extends FrameLayout {
         } else if (SwipeTypingPolicy.shouldHighlightButton(
                 swipeTypingModeAction,
                 swipeTypingModeActive,
+                currentState == State.EDITING
+        ) || VoiceDictationPolicy.shouldHighlightButton(
+                voiceDictationAction,
+                voiceDictationListening,
                 currentState == State.EDITING
         )) {
             button.setBackground(buildModifierDrawable(

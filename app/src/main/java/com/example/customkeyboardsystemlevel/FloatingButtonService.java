@@ -100,6 +100,7 @@ public class FloatingButtonService extends Service {
     private static WeakReference<FloatingButtonService> activeInstanceRef;
     private static volatile String latestSuggestion = "";
     private static volatile boolean latestSwipeTypingModeActive = false;
+    private static volatile boolean latestVoiceDictationListening = false;
 
     private WindowManager windowManager;
 
@@ -152,6 +153,7 @@ public class FloatingButtonService extends Service {
     private StatefulButtonView.Direction activeSwipeModifierDirection = StatefulButtonView.Direction.NONE;
     private boolean swipeModifierLocked = false;
     private boolean swipeTypingModeActive = false;
+    private boolean voiceDictationListening = false;
     private boolean swipeTraceActive = false;
     private String swipeTraceOriginButtonId = null;
     private String swipeTraceLayerId = null;
@@ -404,6 +406,8 @@ public class FloatingButtonService extends Service {
         currentModifierStates.clear();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
+        voiceDictationListening = false;
+        latestVoiceDictationListening = false;
         if (configRepository == null) {
             removeAllFloatingViews();
             buttonsVisible = false;
@@ -463,6 +467,9 @@ public class FloatingButtonService extends Service {
 
             if (this.currentButtonState == StatefulButtonView.State.EDITING) {
                 cancelRealTimeDrag();
+                if (VoiceDictationPolicy.shouldCancelOnButtonState(true)) {
+                    cancelVoiceDictationForEditing();
+                }
                 if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
                     String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
                     this.editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
@@ -760,6 +767,7 @@ public class FloatingButtonService extends Service {
             );
             applyModifierStateToView(entry.view);
             applySwipeTypingModeToView(entry.view);
+            applyVoiceDictationListeningToView(entry.view);
             applySuggestionToEntry(entry, latestSuggestion, true);
         }
         if (buttonsVisible) {
@@ -1009,6 +1017,49 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    /**
+     * Sincroniza al instante el estado de escucha del dictado por voz en todos los botones montados.
+     */
+    static void updateVoiceDictationListening(boolean listening) {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        boolean effectiveListening = service != null
+                ? VoiceDictationPolicy.shouldAllowListeningInState(
+                        listening,
+                        service.currentButtonState == StatefulButtonView.State.EDITING
+                )
+                : listening;
+        latestVoiceDictationListening = effectiveListening;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.applyVoiceDictationListening(effectiveListening);
+        } else {
+            service.mainHandler.post(() -> service.applyVoiceDictationListening(latestVoiceDictationListening));
+        }
+    }
+
+    private void cancelVoiceDictationForEditing() {
+        applyVoiceDictationListening(false);
+        CustomKeyboardApp.cancelVoiceDictationOnEditing();
+    }
+
+    private void applyVoiceDictationListening(boolean listening) {
+        boolean effectiveListening = VoiceDictationPolicy.shouldAllowListeningInState(
+                listening,
+                currentButtonState == StatefulButtonView.State.EDITING
+        );
+        this.voiceDictationListening = effectiveListening;
+        latestVoiceDictationListening = effectiveListening;
+        for (FloatingButtonEntry entry : floatingButtons) {
+            applyVoiceDictationListeningToView(entry.view, effectiveListening);
+        }
+        for (TrackpadExtraButtonEntry entry : trackpadExtraButtons) {
+            applyVoiceDictationListeningToView(entry.view, effectiveListening);
+        }
+    }
+
     private void clearActiveSwipeTraceData() {
         swipeTraceActive = false;
         swipeTraceOriginButtonId = null;
@@ -1162,6 +1213,17 @@ public class FloatingButtonService extends Service {
         view.setSwipeTypingModeActive(active);
     }
 
+    private void applyVoiceDictationListeningToView(StatefulButtonView view) {
+        applyVoiceDictationListeningToView(view, voiceDictationListening);
+    }
+
+    private void applyVoiceDictationListeningToView(StatefulButtonView view, boolean listening) {
+        if (view == null) {
+            return;
+        }
+        view.setVoiceDictationListening(listening);
+    }
+
     private void showButtons(ArrayList<Integer> items) {
         showButtons(items, false);
     }
@@ -1230,6 +1292,7 @@ public class FloatingButtonService extends Service {
                 entry.suggestionAnchorEdge = resolveButtonSuggestionAnchorEdge(activeLayout, buttonId);
                 applyModifierStateToView(entry.view);
                 applySwipeTypingModeToView(entry.view);
+                applyVoiceDictationListeningToView(entry.view);
                 applySuggestionToEntry(entry, latestSuggestion, false);
                 entry.params.flags = flagsForState(currentButtonState, true);
                 if (animateEnter) {
@@ -1273,6 +1336,8 @@ public class FloatingButtonService extends Service {
         currentModifierStates.clear();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
+        voiceDictationListening = false;
+        latestVoiceDictationListening = false;
         activeLayerId = null;
         EstadoPrueba.limpiar();
         if (floatingButtons.isEmpty()) {
@@ -1289,6 +1354,7 @@ public class FloatingButtonService extends Service {
             entry.view.setModifierPressed(false);
             entry.view.setModifierVisualState(StatefulButtonView.ModifierVisualState.OFF);
             entry.view.setSwipeTypingModeActive(false);
+            entry.view.setVoiceDictationListening(false);
             entry.params.flags = flagsForState(currentButtonState, false);
             if (entry.view.getParent() != null) {
                 windowManager.updateViewLayout(entry.view, entry.params);
@@ -1348,6 +1414,8 @@ public class FloatingButtonService extends Service {
         releaseSwipeTrailOverlay();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
+        voiceDictationListening = false;
+        latestVoiceDictationListening = false;
         cancelPendingMount();
         hideEditSizeBar();
         hideTrackpadViews();
@@ -1355,6 +1423,7 @@ public class FloatingButtonService extends Service {
             if (entry.view != null) {
                 entry.view.setModifierPressed(false);
                 entry.view.setSwipeTypingModeActive(false);
+                entry.view.setVoiceDictationListening(false);
                 entry.view.resetAnimationState();
             }
             removeViewSafelyImmediate(entry.view);
@@ -1458,6 +1527,7 @@ public class FloatingButtonService extends Service {
             statefulButton.refreshForLayer(activeLayout, activeLayerId);
             applyModifierStateToView(statefulButton);
             applySwipeTypingModeToView(statefulButton);
+            applyVoiceDictationListeningToView(statefulButton);
             // ************ FIN NUEVA MODIFICACIÓN CLAVE (CARGA DE TEXTO) ************
 
             // Esto asegura que el FrameLayout (padre) reciba los eventos táctiles
@@ -3189,6 +3259,7 @@ public class FloatingButtonService extends Service {
             extraView.refreshForLayer(layout, layer.getId());
             applyModifierStateToView(extraView);
             applySwipeTypingModeToView(extraView);
+            applyVoiceDictationListeningToView(extraView);
             View extraInner = extraView.findViewById(R.id.stateful_button);
             if (extraInner != null) {
                 extraInner.setClickable(false);
@@ -5726,6 +5797,9 @@ public class FloatingButtonService extends Service {
 
                 if (FloatingButtonService.this.currentButtonState == StatefulButtonView.State.EDITING) {
                     cancelRealTimeDrag();
+                    if (VoiceDictationPolicy.shouldCancelOnButtonState(true)) {
+                        cancelVoiceDictationForEditing();
+                    }
                     if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
                         String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
                         editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
@@ -5826,6 +5900,8 @@ public class FloatingButtonService extends Service {
             currentModifierStates.clear();
             swipeTypingModeActive = false;
             latestSwipeTypingModeActive = false;
+            voiceDictationListening = false;
+            latestVoiceDictationListening = false;
             hideEditSizeBar();
             boolean wasVisible = buttonsVisible;
             removeAllFloatingViews();
@@ -5885,6 +5961,7 @@ public class FloatingButtonService extends Service {
                             );
                             applyModifierStateToView(statefulButton);
                             applySwipeTypingModeToView(statefulButton);
+                            applyVoiceDictationListeningToView(statefulButton);
                             applySuggestionToEntry(entry, latestSuggestion, true);
                             break;
                         }
@@ -5907,6 +5984,7 @@ public class FloatingButtonService extends Service {
                             }
                             applyModifierStateToView(entry.view);
                             applySwipeTypingModeToView(entry.view);
+                            applyVoiceDictationListeningToView(entry.view);
                             applySuggestionToTrackpadExtraEntry(entry, latestSuggestion, true);
                             break;
                         }
@@ -6004,6 +6082,8 @@ public class FloatingButtonService extends Service {
         currentModifierStates.clear();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
+        voiceDictationListening = false;
+        latestVoiceDictationListening = false;
         activeLayerId = null;
         removeAllFloatingViews();
         buttonsVisible = false;
@@ -6042,7 +6122,8 @@ public class FloatingButtonService extends Service {
             writer.println("SugarType-vistas: creadas=" + viewCreationCount
                     + " visibles=" + (buttonsVisible ? "si" : "no")
                     + " trazo=" + (swipeTypingModeActive ? "si" : "no")
-                    + " estela=" + (swipeTrailOverlayAttached ? "si" : "no"));
+                    + " estela=" + (swipeTrailOverlayAttached ? "si" : "no")
+                    + " dictado=" + (voiceDictationListening ? "si" : "no"));
             String stripRectStr = (trackpadEdgeStripAttached && trackpadEdgeStripParams != null)
                     ? (trackpadEdgeStripParams.x + "," + trackpadEdgeStripParams.y
                     + "," + trackpadEdgeStripParams.width + "," + trackpadEdgeStripParams.height)

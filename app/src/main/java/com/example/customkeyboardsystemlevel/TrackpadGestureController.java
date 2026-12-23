@@ -26,6 +26,7 @@ public final class TrackpadGestureController {
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
     public static final long DEFAULT_IMMEDIATE_SWIPE_MAX_MS = 250L;
     public static final long DEFAULT_EDGE_HOLD_MS = 250L;
+    public static final long DEFAULT_BOTTOM_EDGE_HOLD_MS = 350L;
     public static final float DEFAULT_EDGE_PEEK_CANCEL_PROGRESS = 0.45f;
     public static final long DEFAULT_EDGE_PEEK_MAX_DURATION_MS = 12_000L;
 
@@ -35,6 +36,7 @@ public final class TrackpadGestureController {
     public enum EdgeGesture {
         BACK,
         HOME,
+        RECENTS,
         NOTIFICATIONS
     }
 
@@ -92,6 +94,8 @@ public final class TrackpadGestureController {
         IDLE,
         EDGE_BACK_PENDING,
         EDGE_BACK_PEEK,
+        EDGE_BOTTOM_PENDING,
+        EDGE_BOTTOM_RECENTS_FIRED,
         EDGE_IGNORED
     }
 
@@ -419,16 +423,17 @@ public final class TrackpadGestureController {
     }
 
     /**
-     * Inicia un gesto sobre la franja invisible exterior del panel Trackpad (SUG-116).
-     * Solo procesa las franjas laterales ({@link EdgeSide#LEFT} y {@link EdgeSide#RIGHT});
-     * nunca mueve el puntero ni dispara clics sobre el panel (SUG-114).
+     * Inicia un gesto sobre la franja invisible exterior del panel Trackpad (SUG-115, SUG-116).
+     * Procesa las franjas laterales ({@link EdgeSide#LEFT} y {@link EdgeSide#RIGHT}) y la franja
+     * inferior ({@link EdgeSide#BOTTOM}); nunca mueve el puntero ni dispara clics sobre el panel
+     * (SUG-114).
      */
     public void onEdgeStripDown(EdgeSide side, float rawX, float rawY, long nowMs) {
         if (!Float.isFinite(rawX) || !Float.isFinite(rawY)) {
             return;
         }
         onEdgeStripCancel();
-        if (side != EdgeSide.LEFT && side != EdgeSide.RIGHT) {
+        if (side != EdgeSide.LEFT && side != EdgeSide.RIGHT && side != EdgeSide.BOTTOM) {
             edgeState = EdgeState.IDLE;
             activeEdgeSide = EdgeSide.NONE;
             return;
@@ -442,7 +447,9 @@ public final class TrackpadGestureController {
         edgeHoldScheduled = false;
         edgePeekShouldCommit = false;
         edgePeekAborted = false;
-        edgeState = EdgeState.EDGE_BACK_PENDING;
+        edgeState = (side == EdgeSide.BOTTOM)
+                ? EdgeState.EDGE_BOTTOM_PENDING
+                : EdgeState.EDGE_BACK_PENDING;
     }
 
     public void onEdgeStripMove(float rawX, float rawY, long nowMs) {
@@ -451,6 +458,31 @@ public final class TrackpadGestureController {
         }
         edgeLastRawX = rawX;
         edgeLastRawY = rawY;
+        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
+            float totalDx = rawX - edgeDownRawX;
+            float totalDy = rawY - edgeDownRawY;
+            float upwardDy = -totalDy;
+            if (upwardDy < -tapSlopPx
+                    || (Math.abs(totalDx) > tapSlopPx
+                    && Math.abs(totalDx) > Math.max(0f, upwardDy) * 1.5f
+                    && !edgeInwardReached)) {
+                cancelEdgeHoldTimerIfScheduled();
+                edgeInwardReached = false;
+                edgeState = EdgeState.EDGE_IGNORED;
+                return;
+            }
+            if (upwardDy >= edgeSwipeMinPx && Math.abs(upwardDy) >= Math.abs(totalDx)) {
+                edgeInwardReached = true;
+                if (!edgeHoldScheduled) {
+                    edgeHoldScheduled = true;
+                    listener.onScheduleEdgeHold(DEFAULT_BOTTOM_EDGE_HOLD_MS);
+                }
+            } else if (edgeInwardReached && upwardDy < edgeSwipeMinPx * 0.5f) {
+                edgeInwardReached = false;
+                cancelEdgeHoldTimerIfScheduled();
+            }
+            return;
+        }
         if (edgeState != EdgeState.EDGE_BACK_PENDING && edgeState != EdgeState.EDGE_BACK_PEEK) {
             return;
         }
@@ -507,6 +539,11 @@ public final class TrackpadGestureController {
             float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
             edgePeekPeakInwardPx = Math.max(edgeSwipeMinPx, inwardDx);
             listener.onEdgeBackPeekStart(activeEdgeSide);
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING && edgeInwardReached) {
+            edgeState = EdgeState.EDGE_BOTTOM_RECENTS_FIRED;
+            listener.onEdgeGesture(EdgeGesture.RECENTS);
         }
     }
 
@@ -536,11 +573,26 @@ public final class TrackpadGestureController {
             return;
         }
 
+        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
+            cancelEdgeHoldTimerIfScheduled();
+            float totalDx = effectiveX - edgeDownRawX;
+            float totalDy = effectiveY - edgeDownRawY;
+            float upwardDy = -totalDy;
+            boolean shouldFireHome = upwardDy >= edgeSwipeMinPx
+                    && Math.abs(upwardDy) >= Math.abs(totalDx);
+            clearEdgeState();
+            if (shouldFireHome) {
+                listener.onEdgeGesture(EdgeGesture.HOME);
+            }
+            return;
+        }
+
         clearEdgeState();
     }
 
     public void onEdgeStripCancel() {
-        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+        if (edgeState == EdgeState.EDGE_BACK_PENDING
+                || edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
             cancelEdgeHoldTimerIfScheduled();
             clearEdgeState();
             return;

@@ -154,6 +154,10 @@ public class PointerAccessibilityService extends AccessibilityService
         return performAction(PointerActionController.GlobalAction.HOME);
     }
 
+    public static boolean performRecents() {
+        return performAction(PointerActionController.GlobalAction.RECENTS);
+    }
+
     public static boolean performNotifications() {
         return performAction(PointerActionController.GlobalAction.NOTIFICATIONS);
     }

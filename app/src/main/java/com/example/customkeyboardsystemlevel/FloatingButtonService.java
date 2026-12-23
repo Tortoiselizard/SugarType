@@ -178,6 +178,8 @@ public class FloatingButtonService extends Service {
     private static final long TRACKPAD_EDGE_PEEK_HOLD_INTERVAL_MS = 1350L;
     private static final int TRACKPAD_EDGE_PEEK_INTRO_STEPS = 4;
     private static final long TRACKPAD_EDGE_PEEK_SELF_CANCEL_WINDOW_MS = 150L;
+    private static final long TRACKPAD_EDGE_BOTTOM_HOME_DURATION_MS = 180L;
+    private static final long TRACKPAD_EDGE_BOTTOM_RECENTS_DURATION_MS = 800L;
     private static final float TRACKPAD_PASSTHROUGH_MARGIN_DP = 6f;
     private final TrackpadPointerController pointerController = new TrackpadPointerController();
     private TrackpadGestureController trackpadGestureController = null;
@@ -213,6 +215,8 @@ public class FloatingButtonService extends Service {
     private boolean trackpadEdgeStripAttached = false;
     private int trackpadEdgeStripDp = KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP;
     private int trackpadEdgeStripTouchCount = 0;
+    private boolean trackpadEdgeStripFingerDown = false;
+    private boolean trackpadPendingBottomRecentsOnRelease = false;
     private final int[] trackpadEdgeStripLocationTmp = new int[2];
     private TrackpadPanelView trackpadPanelView = null;
     private WindowManager.LayoutParams trackpadPanelParams = null;
@@ -3348,6 +3352,63 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    private void performTrackpadBottomEdgeGesture(final boolean forRecents) {
+        int navigationMode = -1;
+        try {
+            navigationMode = Settings.Secure.getInt(getContentResolver(), "navigation_mode", -1);
+        } catch (Exception ignored) {
+            navigationMode = -1;
+        }
+        if (!TrackpadPointerController.shouldUseGestureNavigation(navigationMode, Build.VERSION.SDK_INT)) {
+            if (forRecents) {
+                PointerAccessibilityService.performRecents();
+            } else {
+                PointerAccessibilityService.performHome();
+            }
+            return;
+        }
+        int realW = readRealScreenDimension(true);
+        int realH = readRealScreenDimension(false);
+        float[] coords = TrackpadPointerController.computeEdgeBottomGestureCoordinates(
+                forRecents,
+                realW,
+                realH
+        );
+        final float x = coords[0];
+        final float startY = coords[1];
+        final float endY = coords[2];
+        final long durationMs = forRecents
+                ? TRACKPAD_EDGE_BOTTOM_RECENTS_DURATION_MS
+                : TRACKPAD_EDGE_BOTTOM_HOME_DURATION_MS;
+        dispatchTrackpadAccessibilityGesture(
+                x,
+                startY,
+                x,
+                endY,
+                durationMs,
+                true,
+                new Runnable() {
+                    @Override
+                    public void run() {
+                        boolean dispatched = PointerAccessibilityService.drag(
+                                x,
+                                startY,
+                                x,
+                                endY,
+                                durationMs
+                        );
+                        if (!dispatched) {
+                            if (forRecents) {
+                                PointerAccessibilityService.performRecents();
+                            } else {
+                                PointerAccessibilityService.performHome();
+                            }
+                        }
+                    }
+                }
+        );
+    }
+
     private void startTrackpadEdgeBackPeek(TrackpadGestureController.EdgeSide side) {
         cancelTrackpadEdgePeekRunnable();
         if (trackpadEdgePeekActive || trackpadEdgePeekStarted) {
@@ -3699,8 +3760,29 @@ public class FloatingButtonService extends Service {
                 endX,
                 endY,
                 gestureDurationMs,
+                false,
+                dispatchAction
+        );
+    }
+
+    private void dispatchTrackpadAccessibilityGesture(
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            final long gestureDurationMs,
+            final boolean forcePassthrough,
+            final Runnable dispatchAction
+    ) {
+        dispatchTrackpadAccessibilityGesture(
+                startX,
+                startY,
+                endX,
+                endY,
+                gestureDurationMs,
                 TRACKPAD_PASSTHROUGH_PRE_DISPATCH_MS,
                 TRACKPAD_PASSTHROUGH_POST_DISPATCH_MARGIN_MS,
+                forcePassthrough,
                 dispatchAction
         );
     }
@@ -3715,7 +3797,31 @@ public class FloatingButtonService extends Service {
             final long postDispatchMarginMs,
             final Runnable dispatchAction
     ) {
-        if (!doesTrackpadGestureTouchPanel(startX, startY, endX, endY)) {
+        dispatchTrackpadAccessibilityGesture(
+                startX,
+                startY,
+                endX,
+                endY,
+                gestureDurationMs,
+                preDispatchMs,
+                postDispatchMarginMs,
+                false,
+                dispatchAction
+        );
+    }
+
+    private void dispatchTrackpadAccessibilityGesture(
+            float startX,
+            float startY,
+            float endX,
+            float endY,
+            final long gestureDurationMs,
+            final long preDispatchMs,
+            final long postDispatchMarginMs,
+            final boolean forcePassthrough,
+            final Runnable dispatchAction
+    ) {
+        if (!forcePassthrough && !doesTrackpadGestureTouchPanel(startX, startY, endX, endY)) {
             dispatchAction.run();
             return;
         }
@@ -3981,6 +4087,9 @@ public class FloatingButtonService extends Service {
                     case HOME:
                         recordTrackpadGesture("edge_home");
                         break;
+                    case RECENTS:
+                        recordTrackpadGesture("edge_recents");
+                        break;
                     case NOTIFICATIONS:
                         recordTrackpadGesture("edge_notifications");
                         break;
@@ -3994,7 +4103,14 @@ public class FloatingButtonService extends Service {
                         PointerAccessibilityService.performBack();
                         break;
                     case HOME:
-                        PointerAccessibilityService.performHome();
+                        performTrackpadBottomEdgeGesture(false);
+                        break;
+                    case RECENTS:
+                        if (trackpadEdgeStripFingerDown) {
+                            trackpadPendingBottomRecentsOnRelease = true;
+                        } else {
+                            performTrackpadBottomEdgeGesture(true);
+                        }
                         break;
                     case NOTIFICATIONS:
                         PointerAccessibilityService.performNotifications();
@@ -4399,11 +4515,15 @@ public class FloatingButtonService extends Service {
                 if (!buttonsVisible || !trackpadEdgeStripAttached || trackpadPassthroughActive) {
                     activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                     nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripFingerDown = false;
+                    trackpadPendingBottomRecentsOnRelease = false;
                     return false;
                 }
                 if (currentButtonState != StatefulButtonView.State.WORKING) {
                     activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                     nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripFingerDown = false;
+                    trackpadPendingBottomRecentsOnRelease = false;
                     return false;
                 }
                 switch (event.getActionMasked()) {
@@ -4424,6 +4544,8 @@ public class FloatingButtonService extends Service {
                         nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                         activeFingerPointerId = event.getPointerId(pointerIndex);
                         activeFingerDeviceId = event.getDeviceId();
+                        trackpadEdgeStripFingerDown = true;
+                        trackpadPendingBottomRecentsOnRelease = false;
                         trackpadEdgeStripTouchCount++;
                         float rawX = resolveEventRawX(event, pointerIndex);
                         float rawY = resolveEventRawY(event, pointerIndex);
@@ -4474,12 +4596,19 @@ public class FloatingButtonService extends Service {
                         if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
                             if (pointerId == activeFingerPointerId) {
                                 activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                                trackpadEdgeStripFingerDown = false;
                                 if (trackpadGestureController != null) {
                                     trackpadGestureController.onEdgeStripUp(
                                             resolveEventRawX(event, pointerIndex),
                                             resolveEventRawY(event, pointerIndex),
                                             event.getEventTime()
                                     );
+                                }
+                                if (trackpadPendingBottomRecentsOnRelease) {
+                                    trackpadPendingBottomRecentsOnRelease = false;
+                                    if (PointerAccessibilityService.isServiceActive()) {
+                                        performTrackpadBottomEdgeGesture(true);
+                                    }
                                 }
                             }
                             return true;
@@ -4506,6 +4635,7 @@ public class FloatingButtonService extends Service {
                         if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
                             int activeIndex = event.findPointerIndex(activeFingerPointerId);
                             activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            trackpadEdgeStripFingerDown = false;
                             if (trackpadGestureController != null) {
                                 if (activeIndex >= 0
                                         && TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
@@ -4516,6 +4646,12 @@ public class FloatingButtonService extends Service {
                                     );
                                 } else {
                                     trackpadGestureController.onEdgeStripCancel();
+                                }
+                            }
+                            if (trackpadPendingBottomRecentsOnRelease) {
+                                trackpadPendingBottomRecentsOnRelease = false;
+                                if (PointerAccessibilityService.isServiceActive()) {
+                                    performTrackpadBottomEdgeGesture(true);
                                 }
                             }
                             return true;
@@ -4557,6 +4693,8 @@ public class FloatingButtonService extends Service {
                                 && trackpadGestureController != null) {
                             trackpadGestureController.onEdgeStripCancel();
                         }
+                        trackpadEdgeStripFingerDown = false;
+                        trackpadPendingBottomRecentsOnRelease = false;
                         activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                         activeFingerDeviceId = 0;
                         nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;

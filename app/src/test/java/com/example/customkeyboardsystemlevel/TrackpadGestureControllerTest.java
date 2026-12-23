@@ -772,7 +772,8 @@ public class TrackpadGestureControllerTest {
         controller.onEdgeStripMove(500f, 1400f, 2080L);
         controller.onEdgeStripUp(500f, 1400f, 2120L);
 
-        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.HOME, listener.edgeGestures.get(0));
         assertEquals(0, listener.peekStarts.size());
     }
 
@@ -862,6 +863,89 @@ public class TrackpadGestureControllerTest {
         assertFalse(controller.completeEdgeBackPeekExternally());
         // No dispara onEdgeBackPeekEnd ni onEdgeGesture(BACK) al cerrarse externamente.
         assertEquals(0, listener.peekEnds.size());
+        assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void edgeStripBottomQuickSwipeUpFiresHome() {
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1400f, 1060L); // sube 100 px (>= 72 px)
+        assertEquals(1, listener.edgeHoldSchedules);
+        assertEquals(
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_HOLD_MS,
+                listener.lastEdgeHoldDelayMs
+        );
+
+        controller.onEdgeStripUp(500f, 1380f, 1120L);
+        assertEquals(1, listener.edgeHoldCancels);
+        assertEquals(1, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.HOME, listener.edgeGestures.get(0));
+    }
+
+    @Test
+    public void edgeStripBottomSwipeUpAndHoldFiresRecentsOnceAndNotHomeOnRelease() {
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(505f, 1400f, 1060L); // sube 100 px
+        assertEquals(1, listener.edgeHoldSchedules);
+
+        controller.onEdgeHoldTimeout(1410L);
+        assertEquals(1, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.RECENTS, listener.edgeGestures.get(0));
+
+        // Movimientos adicionales y soltar o cancelar NO disparan HOME ni otro RECENTS.
+        controller.onEdgeStripMove(505f, 1370f, 1500L);
+        controller.onEdgeStripUp(505f, 1370f, 1550L);
+        assertEquals(1, listener.edgeGestures.size());
+
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
+        controller.onEdgeStripMove(500f, 1400f, 2060L);
+        controller.onEdgeHoldTimeout(2410L);
+        controller.onEdgeStripCancel();
+        assertEquals(2, listener.edgeGestures.size());
+        assertEquals(TrackpadGestureController.EdgeGesture.RECENTS, listener.edgeGestures.get(1));
+    }
+
+    @Test
+    public void edgeStripBottomHoldWithoutSwipingUpFiresNothing() {
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(502f, 1495f, 1200L); // apenas 5 px
+        controller.onEdgeHoldTimeout(1550L);
+        controller.onEdgeStripUp(502f, 1495f, 1600L);
+
+        assertEquals(0, listener.edgeHoldSchedules);
+        assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void edgeStripBottomDownwardOrHorizontalSwipeFiresNothing() {
+        // Deslizar hacia abajo en franja inferior
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1540f, 1050L);
+        controller.onEdgeStripMove(500f, 1400f, 1100L);
+        controller.onEdgeStripUp(500f, 1400f, 1150L);
+        assertEquals(0, listener.edgeGestures.size());
+
+        // Deslizar horizontal en franja inferior
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
+        controller.onEdgeStripMove(560f, 1500f, 2050L);
+        controller.onEdgeStripMove(560f, 1400f, 2100L);
+        controller.onEdgeStripUp(560f, 1400f, 2150L);
+        assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void swipeInsidePanelOrTopEdgeDoesNotFireHomeOrRecents() {
+        // Dentro del panel (onDown/onMove/onUp) nunca dispara HOME ni RECENTS
+        controller.onDown(200f, 380f, 200f, 380f, 500f, 400f, 1000L);
+        controller.onMove(200f, 240f, 1040L);
+        controller.onUp(200f, 240f, 1080L);
+        assertEquals(0, listener.edgeGestures.size());
+
+        // Franja superior tampoco dispara HOME ni RECENTS
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.TOP, 500f, 950f, 2000L);
+        controller.onEdgeStripMove(500f, 850f, 2050L);
+        controller.onEdgeHoldTimeout(2400L);
+        controller.onEdgeStripUp(500f, 850f, 2450L);
         assertEquals(0, listener.edgeGestures.size());
     }
 }

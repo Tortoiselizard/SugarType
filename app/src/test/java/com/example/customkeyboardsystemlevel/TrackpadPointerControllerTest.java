@@ -323,4 +323,31 @@ public class TrackpadPointerControllerTest {
         );
         assertTrue(clampedBottom[2] <= 2391f * 0.82f + 0.1f);
     }
+
+    @Test
+    public void computeEdgeBottomGestureCoordinatesComputesHomeAndRecents() {
+        float[] home = TrackpadPointerController.computeEdgeBottomGestureCoordinates(
+                false, 1080, 2392
+        );
+        assertEquals(1079f * 0.5f, home[0], 0.01f);
+        assertEquals(2391f, home[1], 0.01f);
+        assertEquals(2391f * 0.40f, home[2], 0.01f);
+
+        float[] recents = TrackpadPointerController.computeEdgeBottomGestureCoordinates(
+                true, 1080, 2392
+        );
+        assertEquals(1079f * 0.5f, recents[0], 0.01f);
+        assertEquals(2391f, recents[1], 0.01f);
+        assertEquals(2391f * 0.58f, recents[2], 0.01f);
+    }
+
+    @Test
+    public void shouldUseGestureNavigationRequiresMode2AndApi24() {
+        assertTrue(TrackpadPointerController.shouldUseGestureNavigation(2, 24));
+        assertTrue(TrackpadPointerController.shouldUseGestureNavigation(2, 33));
+        assertFalse(TrackpadPointerController.shouldUseGestureNavigation(2, 23));
+        assertFalse(TrackpadPointerController.shouldUseGestureNavigation(0, 33));
+        assertFalse(TrackpadPointerController.shouldUseGestureNavigation(1, 33));
+        assertFalse(TrackpadPointerController.shouldUseGestureNavigation(-1, 33));
+    }
 }

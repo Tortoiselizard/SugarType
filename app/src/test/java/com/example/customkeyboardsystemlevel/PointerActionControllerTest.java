@@ -341,4 +341,23 @@ public class PointerActionControllerTest {
         assertFalse(controller.isDragActive());
         assertEquals(1, backend.cancelDragCalls);
     }
+
+    @Test
+    public void mapsAndDispatchesRecentsGlobalAction() {
+        assertEquals(
+                AccessibilityService.GLOBAL_ACTION_RECENTS,
+                PointerActionController.toAndroidGlobalAction(PointerActionController.GlobalAction.RECENTS)
+        );
+        assertEquals(
+                PointerActionController.GlobalAction.RECENTS,
+                PointerActionController.parseGlobalAction(" Recents ")
+        );
+
+        FakeBackend backend = new FakeBackend();
+        PointerActionController controller = new PointerActionController(backend);
+        assertTrue(controller.performGlobalAction(PointerActionController.GlobalAction.RECENTS));
+        assertEquals(AccessibilityService.GLOBAL_ACTION_RECENTS, backend.lastGlobalCode);
+
+        assertFalse(PointerAccessibilityService.performRecents());
+    }
 }

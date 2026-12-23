@@ -227,4 +227,13 @@
     <string name="floating_ball_desc_compressed">Bola flotante comprimida</string>
     <string name="floating_ball_desc_activated">Bola flotante activada</string>
     <string name="floating_ball_overlay_permission_needed">Activa el permiso para mostrar encima de otras apps y ver la bola flotante.</string>
+
+    <string name="voice_permission_granted">Permiso de micrófono concedido. Ya puedes usar el dictado por voz.</string>
+    <string name="voice_permission_denied">Se necesita permiso de micrófono para usar el dictado por voz.</string>
+    <string name="voice_permission_permanently_denied_title">Permiso de micrófono necesario</string>
+    <string name="voice_permission_permanently_denied_message">El permiso de micrófono está bloqueado en Android. Actívalo en Ajustes de la app para usar el dictado por voz.</string>
+    <string name="voice_permission_open_settings">Abrir ajustes</string>
+    <string name="voice_permission_cancel">Cancelar</string>
+    <string name="voice_permission_settings_unavailable">No se pudieron abrir los ajustes de la app en este teléfono.</string>
+    <string name="voice_permission_activity_unavailable">No se pudo abrir la solicitud de permiso de micrófono.</string>
 </resources>

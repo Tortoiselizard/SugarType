@@ -165,6 +165,13 @@
     <string name="trackpad_accessibility_status_on">✓ Permiso de Accesibilidad activo</string>
     <string name="trackpad_accessibility_desc_on">SugarType tiene permiso para controlar el puntero y los gestos desde esta capa Trackpad.</string>
     <string name="trackpad_accessibility_settings_unavailable">No se pudieron abrir los ajustes de Accesibilidad en este teléfono.</string>
+    <string name="trackpad_shizuku_status_on">✓ Arrastre en vivo por Shizuku activo</string>
+    <string name="trackpad_shizuku_desc_on">SugarType puede arrastrar elementos en tiempo real mientras mueves el dedo en el panel Trackpad.</string>
+    <string name="trackpad_shizuku_status_permission">⚠ Falta autorizar Shizuku</string>
+    <string name="trackpad_shizuku_desc_permission">Shizuku está activo, pero necesita tu permiso para arrastrar en vivo. Mientras tanto se usa el respaldo al soltar.</string>
+    <string name="trackpad_shizuku_authorize">Autorizar Shizuku</string>
+    <string name="trackpad_shizuku_status_stopped">⚠ Shizuku apagado o no instalado</string>
+    <string name="trackpad_shizuku_desc_stopped">Si quieres arrastrar elementos en tiempo real mientras mueves el dedo, inicia Shizuku. Mientras tanto se usa el respaldo al soltar por Accesibilidad.</string>
 
     <string name="layout_orientation_portrait">Vertical</string>
     <string name="layout_orientation_landscape">Horizontal</string>

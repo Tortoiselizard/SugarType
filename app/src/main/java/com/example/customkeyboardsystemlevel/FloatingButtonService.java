@@ -199,10 +199,8 @@ public class FloatingButtonService extends Service {
     private Runnable trackpadPassthroughRestoreRunnable = null;
     private final float[] trackpadPanelScreenRect = new float[4];
     private final int[] trackpadPanelLocationTmp = new int[2];
-    private boolean trackpadAccessibilityDragActive = false;
-    private float trackpadDragStartX = 0f;
-    private float trackpadDragStartY = 0f;
-    private long trackpadDragStartMs = 0L;
+    private ShizukuDragClient shizukuDragClient = null;
+    private RealTimeDragController realTimeDragController = null;
     private long lastTrackpadA11yNoticeMs = 0L;
     private Toast trackpadA11yToast = null;
     private String lastTrackpadGesture = "-";
@@ -359,6 +357,7 @@ public class FloatingButtonService extends Service {
         cancelSwipeModifierHold();
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
+        cancelRealTimeDrag();
         updateGestureThresholds();
 
         Orientation previousOrientation = currentDeviceOrientation;
@@ -458,6 +457,7 @@ public class FloatingButtonService extends Service {
             }
 
             if (this.currentButtonState == StatefulButtonView.State.EDITING) {
+                cancelRealTimeDrag();
                 if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
                     String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
                     this.editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
@@ -2855,6 +2855,10 @@ public class FloatingButtonService extends Service {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
             return;
         }
+        ensureRealTimeDragController();
+        if (shizukuDragClient != null) {
+            shizukuDragClient.prepare();
+        }
 
         int screenWidth = Math.max(1, getResources().getDisplayMetrics().widthPixels);
         int screenHeight = Math.max(1, getResources().getDisplayMetrics().heightPixels);
@@ -3173,6 +3177,9 @@ public class FloatingButtonService extends Service {
 
         trackpadViewsVisible = false;
         trackpadMountedOrientation = null;
+        if (realTimeDragController != null) {
+            realTimeDragController.resetModeDump();
+        }
         trackpadMountedLayoutId = null;
         trackpadMountedLayerId = null;
     }
@@ -3521,9 +3528,65 @@ public class FloatingButtonService extends Service {
             trackpadEdgePeekStarted = false;
             PointerAccessibilityService.cancelDrag();
         }
-        if (trackpadAccessibilityDragActive) {
-            trackpadAccessibilityDragActive = false;
-            PointerAccessibilityService.cancelDrag();
+        cancelRealTimeDrag();
+    }
+
+    private void ensureRealTimeDragController() {
+        if (shizukuDragClient == null) {
+            shizukuDragClient = new ShizukuDragClient(this);
+        }
+        if (realTimeDragController == null) {
+            realTimeDragController = new RealTimeDragController(
+                    shizukuDragClient,
+                    new RealTimeDragController.FallbackDragBackend() {
+                        @Override
+                        public boolean isAvailable() {
+                            return PointerAccessibilityService.isServiceActive();
+                        }
+
+                        @Override
+                        public void dispatchDrag(
+                                final float startX,
+                                final float startY,
+                                final float endX,
+                                final float endY,
+                                final long durationMs
+                        ) {
+                            dispatchTrackpadAccessibilityGesture(
+                                    startX,
+                                    startY,
+                                    endX,
+                                    endY,
+                                    durationMs,
+                                    new Runnable() {
+                                        @Override
+                                        public void run() {
+                                            PointerAccessibilityService.drag(
+                                                    startX,
+                                                    startY,
+                                                    endX,
+                                                    endY,
+                                                    durationMs
+                                            );
+                                        }
+                                    }
+                            );
+                        }
+                    },
+                    RealTimeDragController.DEFAULT_MOVE_THROTTLE_MS,
+                    RealTimeDragController.DEFAULT_MIN_MOVE_DISTANCE_PX,
+                    TRACKPAD_DRAG_MIN_DURATION_MS,
+                    TRACKPAD_DRAG_MAX_DURATION_MS
+            );
+        }
+    }
+
+    private void cancelRealTimeDrag() {
+        if (realTimeDragController != null) {
+            realTimeDragController.cancelDrag();
+        }
+        if (shizukuDragClient != null) {
+            shizukuDragClient.cancelDrag();
         }
     }
 
@@ -3902,60 +3965,42 @@ public class FloatingButtonService extends Service {
             @Override
             public void onDragStart() {
                 recordTrackpadGesture("drag_start");
-                if (!PointerAccessibilityService.isServiceActive()) {
-                    trackpadAccessibilityDragActive = false;
-                    showTrackpadAccessibilityRequiredNotice();
-                    return;
+                ensureRealTimeDragController();
+                if (shizukuDragClient != null) {
+                    shizukuDragClient.ensureBound();
                 }
-                // En Android/HyperOS, inyectar un gesto de Accesibilidad mientras el dedo sigue
-                // tocando el panel provoca ACTION_CANCEL sobre TrackpadPanelView. Por eso capturamos
-                // el origen aquí, movemos la flecha en vivo y despachamos el arrastre continuo
-                // completo al soltar el dedo.
-                trackpadDragStartX = pointerController.getPointerX();
-                trackpadDragStartY = pointerController.getPointerY();
-                trackpadDragStartMs = SystemClock.uptimeMillis();
-                trackpadAccessibilityDragActive = true;
+                RealTimeDragController.DragMode mode = realTimeDragController.startDrag(
+                        pointerController.getPointerX(),
+                        pointerController.getPointerY(),
+                        SystemClock.uptimeMillis()
+                );
+                if (mode == RealTimeDragController.DragMode.NONE) {
+                    showTrackpadAccessibilityRequiredNotice();
+                }
             }
 
             @Override
             public void onDragMove(float dx, float dy) {
                 if (pointerController.moveBy(dx, dy)) {
                     updateMousePointerLayout();
+                    if (realTimeDragController != null) {
+                        realTimeDragController.moveDrag(
+                                pointerController.getPointerX(),
+                                pointerController.getPointerY(),
+                                SystemClock.uptimeMillis()
+                        );
+                    }
                 }
             }
 
             @Override
             public void onDragEnd() {
                 recordTrackpadGesture("drag_end");
-                if (trackpadAccessibilityDragActive) {
-                    trackpadAccessibilityDragActive = false;
-                    long elapsed = Math.max(0L, SystemClock.uptimeMillis() - trackpadDragStartMs);
-                    final long durationMs = Math.max(
-                            TRACKPAD_DRAG_MIN_DURATION_MS,
-                            Math.min(TRACKPAD_DRAG_MAX_DURATION_MS, elapsed)
-                    );
-                    final float startX = trackpadDragStartX;
-                    final float startY = trackpadDragStartY;
-                    final float endX = pointerController.getPointerX();
-                    final float endY = pointerController.getPointerY();
-                    dispatchTrackpadAccessibilityGesture(
-                            startX,
-                            startY,
-                            endX,
-                            endY,
-                            durationMs,
-                            new Runnable() {
-                                @Override
-                                public void run() {
-                                    PointerAccessibilityService.drag(
-                                            startX,
-                                            startY,
-                                            endX,
-                                            endY,
-                                            durationMs
-                                    );
-                                }
-                            }
+                if (realTimeDragController != null) {
+                    realTimeDragController.endDrag(
+                            pointerController.getPointerX(),
+                            pointerController.getPointerY(),
+                            SystemClock.uptimeMillis()
                     );
                 }
             }
@@ -3963,10 +4008,7 @@ public class FloatingButtonService extends Service {
             @Override
             public void onDragCancel() {
                 recordTrackpadGesture("drag_cancel");
-                if (trackpadAccessibilityDragActive) {
-                    trackpadAccessibilityDragActive = false;
-                    PointerAccessibilityService.cancelDrag();
-                }
+                cancelRealTimeDrag();
             }
 
             @Override
@@ -5203,6 +5245,7 @@ public class FloatingButtonService extends Service {
                 }
 
                 if (FloatingButtonService.this.currentButtonState == StatefulButtonView.State.EDITING) {
+                    cancelRealTimeDrag();
                     if (intent.hasExtra(MainActivity.EXTRA_ORIENTATION)) {
                         String rawOrientation = intent.getStringExtra(MainActivity.EXTRA_ORIENTATION);
                         editingOrientation = rawOrientation != null ? Orientation.fromName(rawOrientation, null) : null;
@@ -5454,6 +5497,11 @@ public class FloatingButtonService extends Service {
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
         cancelTrackpadGestures();
+        if (shizukuDragClient != null) {
+            shizukuDragClient.release();
+            shizukuDragClient = null;
+        }
+        realTimeDragController = null;
         if (trackpadA11yToast != null) {
             trackpadA11yToast.cancel();
             trackpadA11yToast = null;
@@ -5522,7 +5570,9 @@ public class FloatingButtonService extends Service {
                     + " gesto=" + lastTrackpadGesture
                     + " seq=" + trackpadGestureSeq
                     + " a11y=" + (PointerAccessibilityService.isServiceActive() ? "si" : "no")
-                    + " aviso=" + trackpadA11yNoticeCount);
+                    + " aviso=" + trackpadA11yNoticeCount
+                    + " shizuku=" + (shizukuDragClient != null && shizukuDragClient.isLiveReady() ? "si" : "no")
+                    + " drag_modo=" + (realTimeDragController != null ? realTimeDragController.getModeDumpValue() : "-"));
             for (FloatingButtonEntry entry : floatingButtons) {
                 if (entry.view.isSuggestionAction()) {
                     int w = entry.view.getCurrentWidthPx();

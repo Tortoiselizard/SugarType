@@ -4,6 +4,7 @@ import androidx.activity.result.ActivityResult;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
+import androidx.annotation.RequiresApi;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 import androidx.recyclerview.widget.LinearLayoutManager;
@@ -48,6 +49,8 @@ import com.example.customkeyboardsystemlevel.config.LayerType;
 import com.example.customkeyboardsystemlevel.config.LayoutManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 import com.example.customkeyboardsystemlevel.databinding.ActivityMainBinding;
+
+import rikka.shizuku.Shizuku;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -94,6 +97,7 @@ public class MainActivity extends AppCompatActivity {
     private static final int MENU_LAYER_DELETE = 2;
     private static final int MENU_BACKUP_EXPORT = 1;
     private static final int MENU_BACKUP_IMPORT = 2;
+    private static final int REQUEST_CODE_SHIZUKU_PERMISSION = 3108;
     private static final String DEFAULT_BACKUP_FILENAME = "sugartype-config.json";
     private static final String MIME_TYPE_JSON = "application/json";
     private static final String MIME_TYPE_ANY = "*/*";
@@ -122,6 +126,9 @@ public class MainActivity extends AppCompatActivity {
     private Orientation selectedOrientation;
     private String selectedLayoutId;
     private String selectedLayerId;
+    private Object shizukuPermissionListener;
+    private Object shizukuBinderReceivedListener;
+    private Object shizukuBinderDeadListener;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -167,6 +174,8 @@ public class MainActivity extends AppCompatActivity {
         binding.buttonOpenAccessibilitySettings.setOnClickListener(
                 v -> AccessibilityPermissionHelper.openAccessibilitySettings(this)
         );
+        binding.buttonAuthorizeShizuku.setOnClickListener(v -> requestShizukuPermission());
+        registerShizukuUiListeners();
 
         binding.buttonAddItem.setOnClickListener(v -> addItem());
         binding.buttonRemoveItem.setOnClickListener(v -> removeItem());
@@ -775,34 +784,128 @@ public class MainActivity extends AppCompatActivity {
         binding.textViewTrackpadBadge.setBackground(badgeBg);
     }
 
+    private void styleTrackpadStatusBox(LinearLayout box, TextView statusView, boolean active) {
+        GradientDrawable boxBg = new GradientDrawable();
+        boxBg.setShape(GradientDrawable.RECTANGLE);
+        boxBg.setCornerRadius(dpToPx(12));
+        if (active) {
+            boxBg.setColor(ContextCompat.getColor(this, R.color.layout_active_badge_bg));
+            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.layout_active_badge_text));
+            statusView.setTextColor(ContextCompat.getColor(this, R.color.layout_active_badge_text));
+        } else {
+            boxBg.setColor(ContextCompat.getColor(this, R.color.trackpad_warn_bg));
+            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.trackpad_warn_border));
+            statusView.setTextColor(ContextCompat.getColor(this, R.color.trackpad_warn_text));
+        }
+        box.setBackground(boxBg);
+    }
+
     private void refreshTrackpadAccessibilityUi() {
         if (binding == null) {
             return;
         }
         boolean enabled = AccessibilityPermissionHelper.isAccessibilityServiceEnabled(this);
-        GradientDrawable boxBg = new GradientDrawable();
-        boxBg.setShape(GradientDrawable.RECTANGLE);
-        boxBg.setCornerRadius(dpToPx(12));
+        styleTrackpadStatusBox(binding.accessibilityStatusBox, binding.textViewAccessibilityStatus, enabled);
         if (enabled) {
-            boxBg.setColor(ContextCompat.getColor(this, R.color.layout_active_badge_bg));
-            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.layout_active_badge_text));
-            binding.accessibilityStatusBox.setBackground(boxBg);
             binding.textViewAccessibilityStatus.setText(R.string.trackpad_accessibility_status_on);
-            binding.textViewAccessibilityStatus.setTextColor(
-                    ContextCompat.getColor(this, R.color.layout_active_badge_text)
-            );
             binding.textViewAccessibilityDescription.setText(R.string.trackpad_accessibility_desc_on);
             binding.buttonOpenAccessibilitySettings.setVisibility(View.GONE);
         } else {
-            boxBg.setColor(ContextCompat.getColor(this, R.color.trackpad_warn_bg));
-            boxBg.setStroke(dpToPx(1), ContextCompat.getColor(this, R.color.trackpad_warn_border));
-            binding.accessibilityStatusBox.setBackground(boxBg);
             binding.textViewAccessibilityStatus.setText(R.string.trackpad_accessibility_status_off);
-            binding.textViewAccessibilityStatus.setTextColor(
-                    ContextCompat.getColor(this, R.color.trackpad_warn_text)
-            );
             binding.textViewAccessibilityDescription.setText(R.string.trackpad_accessibility_desc_off);
             binding.buttonOpenAccessibilitySettings.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void refreshTrackpadShizukuUi() {
+        if (binding == null) {
+            return;
+        }
+        ShizukuDragClient.Status status = ShizukuDragClient.queryStatus(this);
+        boolean ready = status == ShizukuDragClient.Status.READY;
+        styleTrackpadStatusBox(binding.shizukuStatusBox, binding.textViewShizukuStatus, ready);
+        if (status == ShizukuDragClient.Status.READY) {
+            binding.textViewShizukuStatus.setText(R.string.trackpad_shizuku_status_on);
+            binding.textViewShizukuDescription.setText(R.string.trackpad_shizuku_desc_on);
+            binding.buttonAuthorizeShizuku.setVisibility(View.GONE);
+        } else if (status == ShizukuDragClient.Status.PERMISSION_REQUIRED) {
+            binding.textViewShizukuStatus.setText(R.string.trackpad_shizuku_status_permission);
+            binding.textViewShizukuDescription.setText(R.string.trackpad_shizuku_desc_permission);
+            binding.buttonAuthorizeShizuku.setVisibility(View.VISIBLE);
+        } else {
+            binding.textViewShizukuStatus.setText(R.string.trackpad_shizuku_status_stopped);
+            binding.textViewShizukuDescription.setText(R.string.trackpad_shizuku_desc_stopped);
+            binding.buttonAuthorizeShizuku.setVisibility(View.GONE);
+        }
+    }
+
+    private void requestShizukuPermission() {
+        ShizukuDragClient.requestPermission(REQUEST_CODE_SHIZUKU_PERMISSION);
+        refreshTrackpadShizukuUi();
+    }
+
+    private void registerShizukuUiListeners() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        ShizukuUiListenerHelper.register(this);
+    }
+
+    private void unregisterShizukuUiListeners() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        ShizukuUiListenerHelper.unregister(this);
+    }
+
+    @RequiresApi(Build.VERSION_CODES.M)
+    private static final class ShizukuUiListenerHelper {
+        private ShizukuUiListenerHelper() {
+        }
+
+        static void register(final MainActivity activity) {
+            try {
+                Shizuku.OnRequestPermissionResultListener permListener =
+                        (requestCode, grantResult) -> activity.runOnUiThread(activity::refreshTrackpadShizukuUi);
+                Shizuku.OnBinderReceivedListener receivedListener =
+                        () -> activity.runOnUiThread(activity::refreshTrackpadShizukuUi);
+                Shizuku.OnBinderDeadListener deadListener =
+                        () -> activity.runOnUiThread(activity::refreshTrackpadShizukuUi);
+                activity.shizukuPermissionListener = permListener;
+                activity.shizukuBinderReceivedListener = receivedListener;
+                activity.shizukuBinderDeadListener = deadListener;
+                Shizuku.addRequestPermissionResultListener(permListener);
+                Shizuku.addBinderReceivedListenerSticky(receivedListener);
+                Shizuku.addBinderDeadListener(deadListener);
+            } catch (Throwable ignored) {
+                // Ignorar en dispositivos sin soporte Shizuku.
+            }
+        }
+
+        static void unregister(MainActivity activity) {
+            try {
+                if (activity.shizukuPermissionListener instanceof Shizuku.OnRequestPermissionResultListener) {
+                    Shizuku.removeRequestPermissionResultListener(
+                            (Shizuku.OnRequestPermissionResultListener) activity.shizukuPermissionListener
+                    );
+                }
+                if (activity.shizukuBinderReceivedListener instanceof Shizuku.OnBinderReceivedListener) {
+                    Shizuku.removeBinderReceivedListener(
+                            (Shizuku.OnBinderReceivedListener) activity.shizukuBinderReceivedListener
+                    );
+                }
+                if (activity.shizukuBinderDeadListener instanceof Shizuku.OnBinderDeadListener) {
+                    Shizuku.removeBinderDeadListener(
+                            (Shizuku.OnBinderDeadListener) activity.shizukuBinderDeadListener
+                    );
+                }
+            } catch (Throwable ignored) {
+                // Ignorar al cerrar.
+            } finally {
+                activity.shizukuPermissionListener = null;
+                activity.shizukuBinderReceivedListener = null;
+                activity.shizukuBinderDeadListener = null;
+            }
         }
     }
 
@@ -812,6 +915,7 @@ public class MainActivity extends AppCompatActivity {
             binding.recyclerViewList.setVisibility(View.GONE);
             binding.trackpadLayerContainer.setVisibility(View.VISIBLE);
             refreshTrackpadAccessibilityUi();
+            refreshTrackpadShizukuUi();
         } else {
             binding.trackpadLayerContainer.setVisibility(View.GONE);
             binding.recyclerViewList.setVisibility(View.VISIBLE);
@@ -1290,6 +1394,7 @@ public class MainActivity extends AppCompatActivity {
         );
         if (binding != null && binding.trackpadLayerContainer.getVisibility() == View.VISIBLE) {
             refreshTrackpadAccessibilityUi();
+            refreshTrackpadShizukuUi();
         }
         FloatingBallService.syncWithConfig(this);
     }
@@ -1310,6 +1415,7 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        unregisterShizukuUiListeners();
         this.binding = null;
     }
 }

@@ -610,4 +610,89 @@ public class KeyboardConfigRepositoryTest {
         assertEquals(KeyAction.text("copiar"), reloadedTrackpad.getAction("tp_copy", GestureType.CLICK));
         assertEquals(KeyAction.key("ENTER"), reloadedTrackpad.getAction("tp_enter", GestureType.CLICK));
     }
+
+    @Test
+    public void editTrackpadButtonsPreservesSwitchButtonAndNormalLayoutButtons() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+
+        KeyboardConfig initial = repository.load();
+        KeyboardLayoutConfig initialPortrait = initial.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(initialPortrait);
+        int normalButtonsBefore = initialPortrait.getButtons().size();
+
+        LayerConfig created = repository.addLayer(Orientation.PORTRAIT, "Mouse", LayerType.TRACKPAD);
+        assertNotNull(created);
+        ButtonConfig initialSwitch = created.getTrackpadSwitchButton();
+        assertNotNull(initialSwitch);
+
+        // 1. Añadir botones y asignar acciones + anclaje de sugerencia
+        ButtonStyle style = new ButtonStyle(0xFF223344, 90, 0xFFFFFFFF, 100, 2);
+        ButtonConfig btn1 = new ButtonConfig("1", 40, 280, 56, 56, style);
+        ButtonConfig btn2 = new ButtonConfig("2", 220, 310, 64, 64, null);
+        btn2.setSuggestionAnchorEdge(SuggestionAnchorEdge.RIGHT);
+        assertTrue(repository.updateTrackpadButtons(
+                Orientation.PORTRAIT,
+                created.getId(),
+                Arrays.asList(btn1, btn2)
+        ));
+
+        KeyboardConfig config = repository.load();
+        KeyboardLayoutConfig portrait = config.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig trackpad = portrait.findLayerById(created.getId());
+        assertNotNull(trackpad);
+        trackpad.setAction("1", GestureType.CLICK, KeyAction.text("hola"));
+        trackpad.setAction("2", GestureType.CLICK, KeyAction.suggestion());
+        repository.save(config);
+
+        // 2. Actualizar posición y tamaño de un botón Trackpad (simulando fin de arrastre/resize)
+        KeyboardConfig beforeMove = repository.load();
+        KeyboardLayoutConfig layoutMove = beforeMove.getActiveLayout(Orientation.PORTRAIT);
+        LayerConfig tpMove = layoutMove.findLayerById(created.getId());
+        List<ButtonConfig> moved = new java.util.ArrayList<>();
+        for (ButtonConfig b : tpMove.getTrackpadButtons()) {
+            if ("1".equals(b.getId())) {
+                b.setX(120);
+                b.setY(340);
+                b.setSizeDp(72);
+            }
+            moved.add(b);
+        }
+        assertTrue(LayerManager.updateTrackpadButtons(layoutMove, created.getId(), moved));
+        repository.save(beforeMove);
+
+        // 3. Recargar y verificar todo intacto
+        KeyboardConfig reloaded = repository.load();
+        KeyboardLayoutConfig reloadedPortrait = reloaded.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(reloadedPortrait);
+        assertEquals(normalButtonsBefore, reloadedPortrait.getButtons().size());
+
+        LayerConfig reloadedTrackpad = reloadedPortrait.findLayerById(created.getId());
+        assertNotNull(reloadedTrackpad);
+        assertEquals(2, reloadedTrackpad.getTrackpadButtons().size());
+
+        ButtonConfig reloaded1 = reloadedTrackpad.findTrackpadButton("1");
+        assertNotNull(reloaded1);
+        assertEquals(120, reloaded1.getX());
+        assertEquals(340, reloaded1.getY());
+        assertEquals(72, reloaded1.getSizeDp());
+        assertEquals(style, reloaded1.getStyleOverride());
+        assertEquals(KeyAction.text("hola"), reloadedTrackpad.getAction("1", GestureType.CLICK));
+
+        ButtonConfig reloaded2 = reloadedTrackpad.findTrackpadButton("2");
+        assertNotNull(reloaded2);
+        assertEquals(SuggestionAnchorEdge.RIGHT, reloaded2.getSuggestionAnchorEdge());
+        assertEquals(KeyAction.suggestion(), reloadedTrackpad.getAction("2", GestureType.CLICK));
+
+        ButtonConfig reloadedSwitch = reloadedTrackpad.getTrackpadSwitchButton();
+        assertNotNull(reloadedSwitch);
+        assertEquals(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, reloadedSwitch.getId());
+        assertEquals(initialSwitch.getX(), reloadedSwitch.getX());
+        assertEquals(initialSwitch.getY(), reloadedSwitch.getY());
+        assertEquals(
+                KeyAction.layerSwitch(reloadedPortrait.getBaseLayerId()),
+                reloadedTrackpad.getAction(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, GestureType.CLICK)
+        );
+    }
 }

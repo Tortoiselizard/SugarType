@@ -158,7 +158,7 @@
     <string name="layer_toast_deleted">Capa «%1$s» eliminada</string>
     <string name="layer_toast_min_one">Debe quedar al menos 1 capa</string>
     <string name="trackpad_panel_card_title">Capa tipo Trackpad</string>
-    <string name="trackpad_panel_card_desc">Muestra un panel táctil para mover el puntero y un único botón para volver a otra capa. Las teclas normales no se modifican.</string>
+    <string name="trackpad_panel_card_desc">Muestra un panel táctil para mover el puntero y un botón para volver a otra capa. Aquí abajo puedes añadir tus propios botones.</string>
     <string name="trackpad_accessibility_status_off">⚠ Permiso de Accesibilidad apagado</string>
     <string name="trackpad_accessibility_desc_off">Para mover el puntero, hacer clic y usar gestos en pantalla, activa SugarType en los ajustes de Accesibilidad de Android.</string>
     <string name="trackpad_accessibility_open_settings">Abrir ajustes de Accesibilidad</string>

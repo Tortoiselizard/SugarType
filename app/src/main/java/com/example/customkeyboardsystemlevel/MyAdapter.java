@@ -183,7 +183,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 holder
         );
 
-        ButtonConfig buttonConfig = activeLayout != null ? activeLayout.findButtonById(itemNumberStr) : null;
+        ButtonConfig buttonConfig = findButtonForLayer(activeLayout, currentLayer, itemNumberStr);
         boolean hasCustomStyle = buttonConfig != null && buttonConfig.getStyleOverride() != null;
         ButtonStyle effectiveStyle = activeLayout != null
                 ? activeLayout.resolveStyle(buttonConfig)
@@ -339,9 +339,7 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                 ? activeLayout.getLayers()
                 : Collections.emptyList();
         final String editingLayerId = currentLayer != null ? currentLayer.getId() : null;
-        final ButtonConfig buttonConfig = activeLayout != null
-                ? activeLayout.findButtonById(buttonId)
-                : null;
+        final ButtonConfig buttonConfig = findButtonForLayer(activeLayout, currentLayer, buttonId);
         final SuggestionAnchorEdge currentAnchorEdge = buttonConfig != null
                 ? buttonConfig.getSuggestionAnchorEdge()
                 : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
@@ -389,12 +387,44 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         if (gesture == GestureType.CLICK
                 && safeAction.getType() == ActionType.SUGGESTION
                 && activeLayout != null) {
-            ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
-            if (buttonConfig != null) {
-                buttonConfig.setSuggestionAnchorEdge(suggestionAnchorEdge);
+            if (targetLayer.isTrackpad()) {
+                List<ButtonConfig> updated = new ArrayList<>();
+                boolean found = false;
+                for (ButtonConfig existing : targetLayer.getTrackpadButtons()) {
+                    if (existing == null) {
+                        continue;
+                    }
+                    if (buttonId.equals(existing.getId())) {
+                        existing.setSuggestionAnchorEdge(suggestionAnchorEdge);
+                        found = true;
+                    }
+                    updated.add(existing);
+                }
+                if (found) {
+                    LayerManager.updateTrackpadButtons(activeLayout, targetLayer.getId(), updated);
+                }
+            } else {
+                ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
+                if (buttonConfig != null) {
+                    buttonConfig.setSuggestionAnchorEdge(suggestionAnchorEdge);
+                }
             }
         }
         repository.save(config);
+    }
+
+    private ButtonConfig findButtonForLayer(
+            KeyboardLayoutConfig activeLayout,
+            LayerConfig currentLayer,
+            String buttonId
+    ) {
+        if (activeLayout == null || buttonId == null) {
+            return null;
+        }
+        if (currentLayer != null && currentLayer.isTrackpad()) {
+            return currentLayer.findTrackpadButton(buttonId);
+        }
+        return activeLayout.findButtonById(buttonId);
     }
 
     private void sendActionUpdateBroadcast(Context context, String buttonId, GestureType gesture) {

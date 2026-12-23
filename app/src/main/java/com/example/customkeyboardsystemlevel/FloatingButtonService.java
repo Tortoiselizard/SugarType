@@ -3772,7 +3772,41 @@ public class FloatingButtonService extends Service {
         }
         if (realTimeDragController == null) {
             realTimeDragController = new RealTimeDragController(
-                    shizukuDragClient,
+                    new RealTimeDragController.LiveDragBackend() {
+                        @Override
+                        public boolean isAvailable() {
+                            return shizukuDragClient != null && shizukuDragClient.isAvailable();
+                        }
+
+                        @Override
+                        public boolean startDrag(float x, float y) {
+                            // Si el punto de inicio cae sobre el propio panel o su franja, inyectar
+                            // SOURCE_MOUSE aquí golpearía nuestra propia ventana y cancelaría el dedo
+                            // activo; caer al respaldo de Accesibilidad permite atravesar el panel al soltar.
+                            if (shizukuDragClient == null
+                                    || doesTrackpadGestureTouchPanel(x, y, x, y)) {
+                                return false;
+                            }
+                            return shizukuDragClient.startDrag(x, y);
+                        }
+
+                        @Override
+                        public boolean moveDrag(float x, float y) {
+                            return shizukuDragClient != null && shizukuDragClient.moveDrag(x, y);
+                        }
+
+                        @Override
+                        public boolean endDrag(float x, float y) {
+                            return shizukuDragClient != null && shizukuDragClient.endDrag(x, y);
+                        }
+
+                        @Override
+                        public void cancelDrag() {
+                            if (shizukuDragClient != null) {
+                                shizukuDragClient.cancelDrag();
+                            }
+                        }
+                    },
                     new RealTimeDragController.FallbackDragBackend() {
                         @Override
                         public boolean isAvailable() {
@@ -4262,6 +4296,69 @@ public class FloatingButtonService extends Service {
             @Override
             public void onDragMove(float dx, float dy) {
                 if (pointerController.moveBy(dx, dy)) {
+                    updateMousePointerLayout();
+                    if (realTimeDragController != null) {
+                        realTimeDragController.moveDrag(
+                                pointerController.getPointerX(),
+                                pointerController.getPointerY(),
+                                SystemClock.uptimeMillis()
+                        );
+                    }
+                }
+            }
+
+            @Override
+            public void onAbsoluteDragStart(
+                    float localX,
+                    float localY,
+                    float panelWidthPx,
+                    float panelHeightPx
+            ) {
+                recordTrackpadGesture("drag_abs_start");
+                float[] mapped = TrackpadPointerController.mapPanelToScreen(
+                        localX,
+                        localY,
+                        panelWidthPx,
+                        panelHeightPx,
+                        pointerController.getScreenWidthPx(),
+                        pointerController.getScreenHeightPx()
+                );
+                pointerController.setPosition(mapped[0], mapped[1]);
+                updateMousePointerLayout();
+                ensureRealTimeDragController();
+                if (shizukuDragClient != null) {
+                    shizukuDragClient.ensureBound();
+                }
+                RealTimeDragController.DragMode mode = realTimeDragController.startDrag(
+                        pointerController.getPointerX(),
+                        pointerController.getPointerY(),
+                        SystemClock.uptimeMillis()
+                );
+                if (mode == RealTimeDragController.DragMode.NONE) {
+                    showTrackpadAccessibilityRequiredNotice();
+                }
+            }
+
+            @Override
+            public void onAbsoluteDragMove(
+                    float localX,
+                    float localY,
+                    float panelWidthPx,
+                    float panelHeightPx
+            ) {
+                float[] mapped = TrackpadPointerController.mapPanelToScreen(
+                        localX,
+                        localY,
+                        panelWidthPx,
+                        panelHeightPx,
+                        pointerController.getScreenWidthPx(),
+                        pointerController.getScreenHeightPx()
+                );
+                float previousX = pointerController.getPointerX();
+                float previousY = pointerController.getPointerY();
+                pointerController.setPosition(mapped[0], mapped[1]);
+                if (pointerController.getPointerX() != previousX
+                        || pointerController.getPointerY() != previousY) {
                     updateMousePointerLayout();
                     if (realTimeDragController != null) {
                         realTimeDragController.moveDrag(

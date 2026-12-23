@@ -22,6 +22,8 @@ public class TrackpadGestureControllerTest {
     private static final class RecordingListener implements TrackpadGestureController.Listener {
         final List<String> events = new ArrayList<>();
         final List<float[]> absoluteMoves = new ArrayList<>();
+        final List<float[]> absoluteDragStarts = new ArrayList<>();
+        final List<float[]> absoluteDragMoves = new ArrayList<>();
         float totalMoveDx = 0f;
         float totalMoveDy = 0f;
         float totalDragDx = 0f;
@@ -76,6 +78,28 @@ public class TrackpadGestureControllerTest {
             totalDragDx += dx;
             totalDragDy += dy;
             events.add("drag_move");
+        }
+
+        @Override
+        public void onAbsoluteDragStart(
+                float localX,
+                float localY,
+                float panelWidthPx,
+                float panelHeightPx
+        ) {
+            absoluteDragStarts.add(new float[]{localX, localY, panelWidthPx, panelHeightPx});
+            events.add("drag_abs_start");
+        }
+
+        @Override
+        public void onAbsoluteDragMove(
+                float localX,
+                float localY,
+                float panelWidthPx,
+                float panelHeightPx
+        ) {
+            absoluteDragMoves.add(new float[]{localX, localY, panelWidthPx, panelHeightPx});
+            events.add("drag_abs_move");
         }
 
         @Override
@@ -593,15 +617,28 @@ public class TrackpadGestureControllerTest {
         assertEquals(0, listener.edgeGestures.size());
         assertEquals(1, listener.absoluteMoves.size());
 
-        // Doble toque con arrastre sigue emitiendo drag continuo
+        // Doble toque con arrastre inmediato (40 ms < 250 ms) entra en arrastre absoluto (SUG-111)
         custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
         custom.onUp(300f, 500f, 2050L);
         custom.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 2120L);
         custom.onMove(360f, 540f, 320f, 210f, 2160L);
         custom.onUp(360f, 540f, 2200L);
 
-        assertEquals(1, listener.dragStarts);
+        assertEquals(1, listener.absoluteDragStarts.size());
+        assertEquals(1, listener.absoluteDragMoves.size());
+        assertEquals(0, listener.dragStarts);
         assertEquals(1, listener.dragEnds);
+        assertEquals(0, listener.singleClicks);
+
+        // Doble toque esperando >= 250 ms sigue emitiendo drag relativo continuo
+        custom.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 3000L);
+        custom.onUp(300f, 500f, 3050L);
+        custom.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 3120L);
+        custom.onMove(360f, 540f, 320f, 210f, 3400L);
+        custom.onUp(360f, 540f, 3440L);
+
+        assertEquals(1, listener.dragStarts);
+        assertEquals(2, listener.dragEnds);
         assertEquals(58f, listener.totalDragDx, 0.001f);
         assertEquals(38f, listener.totalDragDy, 0.001f);
         assertEquals(0, listener.singleClicks);
@@ -947,5 +984,132 @@ public class TrackpadGestureControllerTest {
         controller.onEdgeHoldTimeout(2400L);
         controller.onEdgeStripUp(500f, 850f, 2450L);
         assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void doubleTapImmediateSwipeEntersAbsoluteDragWithScaledCoordinates() {
+        // Primer toque corto
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1060L);
+        assertTrue(controller.isWaitingDoubleTap());
+
+        // Segundo toque dentro de ventana + movimiento inmediato (< 250 ms)
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1140L);
+        assertEquals(1, listener.pendingClickCancels);
+
+        // Supera tapSlop a los 40 ms -> estado DRAGGING_ABSOLUTE
+        controller.onMove(340f, 500f, 300f, 170f, 1180L);
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingAbsolute());
+        assertEquals(1, listener.absoluteDragStarts.size());
+        assertEquals(1, listener.absoluteDragMoves.size());
+        assertEquals(0, listener.dragStarts);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.absoluteMoves.size());
+
+        // Sigue moviendo incluso después de pasar 250 ms desde el segundo onDown (esquina sup-izq y esquina inf-der)
+        controller.onMove(40f, 330f, 0f, 0f, 1420L);
+        controller.onMove(560f, 670f, PANEL_W, PANEL_H, 1500L);
+        controller.onUp(560f, 670f, 1540L);
+
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragEnds);
+        assertEquals(0, listener.dragCancels);
+        assertEquals(0, listener.singleClicks);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0f, listener.totalMoveDy, 0.001f);
+        assertEquals(0, listener.absoluteMoves.size());
+
+        // Verifica coordenadas de inicio y movimientos + mapeo proporcional a pantalla 1080x2392
+        float[] startArgs = listener.absoluteDragStarts.get(0);
+        assertEquals(260f, startArgs[0], 0.001f);
+        assertEquals(170f, startArgs[1], 0.001f);
+        assertEquals(PANEL_W, startArgs[2], 0.001f);
+        assertEquals(PANEL_H, startArgs[3], 0.001f);
+
+        float[] mappedStart = TrackpadPointerController.mapPanelToScreen(
+                startArgs[0], startArgs[1], startArgs[2], startArgs[3], 1080, 2392);
+        assertEquals(539.5f, mappedStart[0], 0.5f);
+        assertEquals(1195.5f, mappedStart[1], 0.5f);
+
+        assertEquals(3, listener.absoluteDragMoves.size());
+        float[] moveCornerTopLeft = listener.absoluteDragMoves.get(1);
+        float[] mappedTopLeft = TrackpadPointerController.mapPanelToScreen(
+                moveCornerTopLeft[0], moveCornerTopLeft[1], moveCornerTopLeft[2], moveCornerTopLeft[3],
+                1080, 2392);
+        assertEquals(0f, mappedTopLeft[0], 0.001f);
+        assertEquals(0f, mappedTopLeft[1], 0.001f);
+
+        float[] moveCornerBottomRight = listener.absoluteDragMoves.get(2);
+        float[] mappedBottomRight = TrackpadPointerController.mapPanelToScreen(
+                moveCornerBottomRight[0], moveCornerBottomRight[1],
+                moveCornerBottomRight[2], moveCornerBottomRight[3],
+                1080, 2392);
+        assertEquals(1079f, mappedBottomRight[0], 0.001f);
+        assertEquals(2391f, mappedBottomRight[1], 0.001f);
+    }
+
+    @Test
+    public void doubleTapDelayedSwipeAfterThresholdStaysRelativeDrag() {
+        long threshold = TrackpadGestureController.DEFAULT_IMMEDIATE_SWIPE_MAX_MS;
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1060L);
+
+        controller.onDown(262f, 172f, 302f, 502f, PANEL_W, PANEL_H, 1140L);
+        // Micro-movimiento dentro de tapSlop antes del umbral
+        controller.onMove(305f, 504f, 265f, 174f, 1250L);
+        assertFalse(controller.isDragging());
+
+        // Supera tapSlop exactamente al alcanzar el umbral (250 ms) -> sigue arrastre relativo
+        controller.onMove(362f, 542f, 322f, 212f, 1140L + threshold);
+        assertTrue(controller.isDragging());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragStarts);
+        assertEquals(0, listener.absoluteDragStarts.size());
+        assertEquals(0, listener.absoluteDragMoves.size());
+
+        controller.onMove(402f, 562f, 362f, 232f, 1140L + threshold + 40L);
+        controller.onUp(402f, 562f, 1140L + threshold + 80L);
+
+        assertFalse(controller.isDragging());
+        assertEquals(1, listener.dragEnds);
+        assertEquals(100f, listener.totalDragDx, 0.001f);
+        assertEquals(60f, listener.totalDragDy, 0.001f);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0, listener.absoluteMoves.size());
+    }
+
+    @Test
+    public void cancelResetAndNewDownDuringAbsoluteDragEmitDragCancel() {
+        // 1) onCancel durante arrastre absoluto
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        controller.onUp(300f, 500f, 1050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1120L);
+        controller.onMove(350f, 500f, 310f, 170f, 1160L);
+        assertTrue(controller.isDragging());
+        assertTrue(controller.isDraggingAbsolute());
+
+        controller.onCancel();
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(1, listener.dragCancels);
+        assertEquals(0, listener.dragEnds);
+
+        // 2) Nuevo onDown inesperado durante arrastre absoluto cancela el arrastre previo
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2000L);
+        controller.onUp(300f, 500f, 2050L);
+        controller.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 2120L);
+        controller.onMove(350f, 500f, 310f, 170f, 2160L);
+        assertTrue(controller.isDraggingAbsolute());
+
+        controller.onDown(100f, 100f, 140f, 430f, PANEL_W, PANEL_H, 2220L);
+        assertFalse(controller.isDragging());
+        assertFalse(controller.isDraggingAbsolute());
+        assertEquals(2, listener.dragCancels);
+        assertEquals(0, listener.dragEnds);
+        assertEquals(0f, listener.totalMoveDx, 0.001f);
+        assertEquals(0, listener.absoluteMoves.size());
     }
 }

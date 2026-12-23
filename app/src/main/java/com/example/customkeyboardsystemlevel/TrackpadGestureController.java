@@ -11,7 +11,10 @@ package com.example.customkeyboardsystemlevel;
  *    movimiento relativo desde donde está el cursor, sin saltar (SUG-110).
  *  - Toque corto (<= {@link #DEFAULT_MAX_TAP_DURATION_MS} y dentro de {@code tapSlopPx}):
  *    clic simple en la posición actual del cursor tras una ventana corta para descartar doble toque.
- *  - Doble toque manteniendo el dedo y arrastrando (arrastre continuo).
+ *  - Doble toque y deslizar de inmediato (< {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}):
+ *    arrastre absoluto continuo en modo mini-pantalla (SUG-111).
+ *  - Doble toque manteniendo el dedo y arrastrando (>= {@link #DEFAULT_IMMEDIATE_SWIPE_MAX_MS}):
+ *    arrastre relativo continuo.
  *
  * Los antiguos gestos de borde interior de 18 dp fueron reemplazados por la franja exterior
  * configurable (SUG-114).
@@ -59,6 +62,10 @@ public final class TrackpadGestureController {
 
         void onDragMove(float dx, float dy);
 
+        void onAbsoluteDragStart(float localX, float localY, float panelWidthPx, float panelHeightPx);
+
+        void onAbsoluteDragMove(float localX, float localY, float panelWidthPx, float panelHeightPx);
+
         void onDragEnd();
 
         void onDragCancel();
@@ -87,7 +94,8 @@ public final class TrackpadGestureController {
         MOVING_POINTER_ABSOLUTE,
         WAITING_DOUBLE_TAP,
         SECOND_DOWN,
-        DRAGGING
+        DRAGGING,
+        DRAGGING_ABSOLUTE
     }
 
     private enum EdgeState {
@@ -110,6 +118,8 @@ public final class TrackpadGestureController {
     private final long edgeHoldMs;
 
     private State state = State.IDLE;
+    private float downLocalX = 0f;
+    private float downLocalY = 0f;
     private float downRawX = 0f;
     private float downRawY = 0f;
     private float lastRawX = 0f;
@@ -201,7 +211,11 @@ public final class TrackpadGestureController {
     }
 
     public boolean isDragging() {
-        return state == State.DRAGGING;
+        return state == State.DRAGGING || state == State.DRAGGING_ABSOLUTE;
+    }
+
+    public boolean isDraggingAbsolute() {
+        return state == State.DRAGGING_ABSOLUTE;
     }
 
     public boolean isWaitingDoubleTap() {
@@ -258,7 +272,7 @@ public final class TrackpadGestureController {
             return;
         }
 
-        if (state == State.DRAGGING) {
+        if (state == State.DRAGGING || state == State.DRAGGING_ABSOLUTE) {
             state = State.IDLE;
             listener.onDragCancel();
         } else if (state == State.WAITING_DOUBLE_TAP) {
@@ -268,10 +282,14 @@ public final class TrackpadGestureController {
             if (elapsedSinceFirstUp >= 0L
                     && elapsedSinceFirstUp <= doubleTapTimeoutMs
                     && distFromFirstTap <= doubleTapSlopPx) {
+                downLocalX = localX;
+                downLocalY = localY;
                 downRawX = rawX;
                 downRawY = rawY;
                 lastRawX = rawX;
                 lastRawY = rawY;
+                downPanelWidthPx = (Float.isFinite(panelWidthPx) && panelWidthPx > 0f) ? panelWidthPx : 0f;
+                downPanelHeightPx = (Float.isFinite(panelHeightPx) && panelHeightPx > 0f) ? panelHeightPx : 0f;
                 downTimeMs = nowMs;
                 state = State.SECOND_DOWN;
                 return;
@@ -282,6 +300,8 @@ public final class TrackpadGestureController {
             listener.onSingleClick();
         }
 
+        downLocalX = localX;
+        downLocalY = localY;
         downRawX = rawX;
         downRawY = rawY;
         lastRawX = rawX;
@@ -341,16 +361,44 @@ public final class TrackpadGestureController {
                 break;
             case SECOND_DOWN:
                 if (distance(totalDx, totalDy) > tapSlopPx) {
-                    state = State.DRAGGING;
-                    listener.onDragStart();
-                    if (totalDx != 0f || totalDy != 0f) {
-                        listener.onDragMove(totalDx, totalDy);
+                    if (shouldStartAbsoluteMove(nowMs, hasLocal)) {
+                        state = State.DRAGGING_ABSOLUTE;
+                        listener.onAbsoluteDragStart(
+                                downLocalX,
+                                downLocalY,
+                                downPanelWidthPx,
+                                downPanelHeightPx
+                        );
+                        if (localX != downLocalX || localY != downLocalY) {
+                            listener.onAbsoluteDragMove(
+                                    localX,
+                                    localY,
+                                    downPanelWidthPx,
+                                    downPanelHeightPx
+                            );
+                        }
+                    } else {
+                        state = State.DRAGGING;
+                        listener.onDragStart();
+                        if (totalDx != 0f || totalDy != 0f) {
+                            listener.onDragMove(totalDx, totalDy);
+                        }
                     }
                 }
                 break;
             case DRAGGING:
                 if (stepDx != 0f || stepDy != 0f) {
                     listener.onDragMove(stepDx, stepDy);
+                }
+                break;
+            case DRAGGING_ABSOLUTE:
+                if (hasLocal) {
+                    listener.onAbsoluteDragMove(
+                            localX,
+                            localY,
+                            downPanelWidthPx,
+                            downPanelHeightPx
+                    );
                 }
                 break;
             case IDLE:
@@ -386,6 +434,7 @@ public final class TrackpadGestureController {
                 listener.onSingleClick();
                 break;
             case DRAGGING:
+            case DRAGGING_ABSOLUTE:
                 state = State.IDLE;
                 listener.onDragEnd();
                 break;
@@ -414,7 +463,7 @@ public final class TrackpadGestureController {
     public void reset() {
         State previous = state;
         state = State.IDLE;
-        if (previous == State.DRAGGING) {
+        if (previous == State.DRAGGING || previous == State.DRAGGING_ABSOLUTE) {
             listener.onDragCancel();
         } else if (previous == State.WAITING_DOUBLE_TAP) {
             listener.onCancelPendingClick();

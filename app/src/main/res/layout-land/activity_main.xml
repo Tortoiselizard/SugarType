@@ -527,6 +527,52 @@
                             app:backgroundTint="@color/style_primary"
                             app:cornerRadius="18dp" />
                     </LinearLayout>
+
+                    <LinearLayout
+                        android:id="@+id/shizukuStatusBox"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp"
+                        android:orientation="vertical"
+                        android:padding="11dp">
+
+                        <TextView
+                            android:id="@+id/textViewShizukuStatus"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:text="@string/trackpad_shizuku_status_stopped"
+                            android:textColor="@color/trackpad_warn_text"
+                            android:textSize="13sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/textViewShizukuDescription"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:lineSpacingMultiplier="1.15"
+                            android:text="@string/trackpad_shizuku_desc_stopped"
+                            android:textColor="@color/style_text_main"
+                            android:textSize="12sp" />
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/buttonAuthorizeShizuku"
+                            style="@style/Widget.Material3.Button"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="8dp"
+                            android:insetTop="0dp"
+                            android:insetBottom="0dp"
+                            android:minHeight="38dp"
+                            android:paddingStart="14dp"
+                            android:paddingEnd="14dp"
+                            android:text="@string/trackpad_shizuku_authorize"
+                            android:textColor="@color/style_on_primary"
+                            android:textSize="12.5sp"
+                            android:textStyle="bold"
+                            app:backgroundTint="@color/style_primary"
+                            app:cornerRadius="18dp" />
+                    </LinearLayout>
                 </LinearLayout>
             </ScrollView>
 

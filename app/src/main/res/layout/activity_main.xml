@@ -353,30 +353,19 @@
             android:textSize="12sp" />
     </LinearLayout>
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerViewList"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_marginTop="4dp"
-        android:layout_marginBottom="16dp"
-        android:scrollbars="vertical"
-        app:layout_constraintTop_toBottomOf="@+id/layerContextBar"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintBottom_toTopOf="@+id/linearLayoutButtons"
-        />
-
     <ScrollView
         android:id="@+id/trackpadLayerContainer"
         android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:layout_marginTop="8dp"
-        android:layout_marginBottom="12dp"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:fadeScrollbars="false"
         android:fillViewport="false"
         android:overScrollMode="never"
+        android:scrollbars="vertical"
         android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@+id/linearLayoutButtons"
+        app:layout_constrainedHeight="true"
         app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintHeight_max="210dp"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@+id/layerContextBar">
 
@@ -385,7 +374,7 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
-            android:padding="12dp">
+            android:padding="10dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -422,19 +411,19 @@
                 android:id="@+id/textViewTrackpadCardDesc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="6dp"
                 android:lineSpacingMultiplier="1.15"
                 android:text="@string/trackpad_panel_card_desc"
                 android:textColor="@color/style_text_muted"
-                android:textSize="12.5sp" />
+                android:textSize="12sp" />
 
             <LinearLayout
                 android:id="@+id/accessibilityStatusBox"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="8dp"
                 android:orientation="vertical"
-                android:padding="11dp">
+                android:padding="10dp">
 
                 <TextView
                     android:id="@+id/textViewAccessibilityStatus"
@@ -442,33 +431,33 @@
                     android:layout_height="wrap_content"
                     android:text="@string/trackpad_accessibility_status_off"
                     android:textColor="@color/trackpad_warn_text"
-                    android:textSize="13sp"
+                    android:textSize="12.5sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/textViewAccessibilityDescription"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="6dp"
+                    android:layout_marginTop="4dp"
                     android:lineSpacingMultiplier="1.15"
                     android:text="@string/trackpad_accessibility_desc_off"
                     android:textColor="@color/style_text_main"
-                    android:textSize="12sp" />
+                    android:textSize="11.5sp" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/buttonOpenAccessibilitySettings"
                     style="@style/Widget.Material3.Button"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
+                    android:layout_marginTop="6dp"
                     android:insetTop="0dp"
                     android:insetBottom="0dp"
-                    android:minHeight="38dp"
-                    android:paddingStart="14dp"
-                    android:paddingEnd="14dp"
+                    android:minHeight="34dp"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="12dp"
                     android:text="@string/trackpad_accessibility_open_settings"
                     android:textColor="@color/style_on_primary"
-                    android:textSize="12.5sp"
+                    android:textSize="12sp"
                     android:textStyle="bold"
                     app:backgroundTint="@color/style_primary"
                     app:cornerRadius="18dp" />
@@ -521,6 +510,19 @@
             </LinearLayout>
         </LinearLayout>
     </ScrollView>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/recyclerViewList"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_marginTop="6dp"
+        android:layout_marginBottom="12dp"
+        android:scrollbars="vertical"
+        app:layout_constraintBottom_toTopOf="@+id/linearLayoutButtons"
+        app:layout_constraintEnd_toEndOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintTop_toBottomOf="@+id/trackpadLayerContainer"
+        app:layout_goneMarginTop="4dp" />
 
     <LinearLayout
         android:id="@+id/linearLayoutButtons"

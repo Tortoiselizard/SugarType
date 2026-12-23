@@ -328,4 +328,32 @@ public final class TrackpadPointerController {
 
         return new float[]{startX, endX, targetY};
     }
+
+    /**
+     * Calcula las coordenadas {@code {x, startY, endY}} para el gesto real desde el borde
+     * inferior físico de la pantalla (SUG-113, SUG-115).
+     * {@code startY} nace en {@code screenHeightPx - 1} y sube hasta ~40 % de la altura para
+     * Inicio o ~58 % para Recientes, centrado horizontalmente.
+     */
+    public static float[] computeEdgeBottomGestureCoordinates(
+            boolean forRecents,
+            int screenWidthPx,
+            int screenHeightPx
+    ) {
+        float maxX = Math.max(0f, screenWidthPx - 1f);
+        float maxY = Math.max(0f, screenHeightPx - 1f);
+        float centerX = maxX * 0.5f;
+        float startY = maxY;
+        float endRatio = forRecents ? 0.58f : 0.40f;
+        float endY = maxY * endRatio;
+        return new float[]{centerX, startY, endY};
+    }
+
+    /**
+     * Devuelve {@code true} cuando el teléfono usa navegación por gestos ({@code navigation_mode == 2})
+     * y la API soporta {@code AccessibilityService.dispatchGesture} (API >= 24).
+     */
+    public static boolean shouldUseGestureNavigation(int navigationMode, int apiLevel) {
+        return navigationMode == 2 && apiLevel >= 24;
+    }
 }

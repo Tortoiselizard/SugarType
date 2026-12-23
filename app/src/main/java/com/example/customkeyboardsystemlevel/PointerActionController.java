@@ -39,6 +39,7 @@ public final class PointerActionController {
     public enum GlobalAction {
         BACK,
         HOME,
+        RECENTS,
         NOTIFICATIONS
     }
 
@@ -341,6 +342,8 @@ public final class PointerActionController {
                 return AccessibilityService.GLOBAL_ACTION_BACK;
             case HOME:
                 return AccessibilityService.GLOBAL_ACTION_HOME;
+            case RECENTS:
+                return AccessibilityService.GLOBAL_ACTION_RECENTS;
             case NOTIFICATIONS:
                 return AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS;
             default:
@@ -359,6 +362,8 @@ public final class PointerActionController {
                 return GlobalAction.BACK;
             case "home":
                 return GlobalAction.HOME;
+            case "recents":
+                return GlobalAction.RECENTS;
             case "notifications":
                 return GlobalAction.NOTIFICATIONS;
             default:

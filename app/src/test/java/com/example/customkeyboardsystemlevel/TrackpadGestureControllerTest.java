@@ -48,6 +48,9 @@ public class TrackpadGestureControllerTest {
         final List<TrackpadGestureController.EdgeSide> peekStarts = new ArrayList<>();
         final List<Float> peekMoves = new ArrayList<>();
         final List<String> peekEnds = new ArrayList<>();
+        int bottomLiveStarts = 0;
+        final List<Float> bottomLiveMoves = new ArrayList<>();
+        final List<TrackpadGestureController.BottomEdgeOutcome> bottomLiveOutcomes = new ArrayList<>();
 
         @Override
         public void onPointerMove(float dx, float dy) {
@@ -163,6 +166,24 @@ public class TrackpadGestureControllerTest {
         public void onEdgeBackPeekEnd(TrackpadGestureController.EdgeSide side, boolean commitBack) {
             peekEnds.add(side.name() + ":" + commitBack);
             events.add("peek_end_" + side.name() + ":" + commitBack);
+        }
+
+        @Override
+        public void onEdgeBottomLiveStart() {
+            bottomLiveStarts++;
+            events.add("bottom_live_start");
+        }
+
+        @Override
+        public void onEdgeBottomLiveMove(float upwardProgress) {
+            bottomLiveMoves.add(upwardProgress);
+            events.add("bottom_live_move");
+        }
+
+        @Override
+        public void onEdgeBottomLiveEnd(TrackpadGestureController.BottomEdgeOutcome outcome) {
+            bottomLiveOutcomes.add(outcome);
+            events.add("bottom_live_end_" + outcome.name());
         }
 
         @Override
@@ -846,8 +867,13 @@ public class TrackpadGestureControllerTest {
         controller.onEdgeStripMove(500f, 1400f, 2080L);
         controller.onEdgeStripUp(500f, 1400f, 2120L);
 
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.HOME, listener.edgeGestures.get(0));
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.bottomLiveStarts);
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.HOME,
+                listener.bottomLiveOutcomes.get(0)
+        );
         assertEquals(0, listener.peekStarts.size());
     }
 
@@ -943,7 +969,14 @@ public class TrackpadGestureControllerTest {
     @Test
     public void edgeStripBottomQuickSwipeUpFiresHome() {
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        assertTrue(controller.isEdgeBottomPending());
+        assertFalse(controller.isEdgeBottomLive());
+
         controller.onEdgeStripMove(500f, 1400f, 1060L); // sube 100 px (>= 72 px)
+        assertTrue(controller.isEdgeBottomLive());
+        assertEquals(1, listener.bottomLiveStarts);
+        assertEquals(1, listener.bottomLiveMoves.size());
+        assertTrue(listener.bottomLiveMoves.get(0) > 0.5f);
         assertEquals(1, listener.edgeHoldSchedules);
         assertEquals(
                 TrackpadGestureController.DEFAULT_BOTTOM_EDGE_HOLD_MS,
@@ -951,32 +984,228 @@ public class TrackpadGestureControllerTest {
         );
 
         controller.onEdgeStripUp(500f, 1380f, 1120L);
+        assertFalse(controller.isEdgeBottomLive());
         assertEquals(1, listener.edgeHoldCancels);
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.HOME, listener.edgeGestures.get(0));
+        assertEquals(0, listener.edgeGestures.size());
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.HOME,
+                listener.bottomLiveOutcomes.get(0)
+        );
     }
 
     @Test
     public void edgeStripBottomSwipeUpAndHoldFiresRecentsOnceAndNotHomeOnRelease() {
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
         controller.onEdgeStripMove(505f, 1400f, 1060L); // sube 100 px
+        assertTrue(controller.isEdgeBottomLive());
         assertEquals(1, listener.edgeHoldSchedules);
 
         controller.onEdgeHoldTimeout(1410L);
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.RECENTS, listener.edgeGestures.get(0));
+        assertTrue(controller.isEdgeBottomLiveRecentsReady());
+        assertEquals(0, listener.bottomLiveOutcomes.size());
 
-        // Movimientos adicionales y soltar o cancelar NO disparan HOME ni otro RECENTS.
+        // Movimientos adicionales y soltar devuelven RECENTS una sola vez (no HOME).
         controller.onEdgeStripMove(505f, 1370f, 1500L);
         controller.onEdgeStripUp(505f, 1370f, 1550L);
-        assertEquals(1, listener.edgeGestures.size());
+        assertFalse(controller.isEdgeBottomLive());
+        assertFalse(controller.isEdgeBottomLiveRecentsReady());
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.RECENTS,
+                listener.bottomLiveOutcomes.get(0)
+        );
 
+        // Cancelación del sistema tras timeout devuelve CANCEL sin lanzar RECENTS/HOME.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
         controller.onEdgeStripMove(500f, 1400f, 2060L);
         controller.onEdgeHoldTimeout(2410L);
         controller.onEdgeStripCancel();
-        assertEquals(2, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.RECENTS, listener.edgeGestures.get(1));
+        assertEquals(2, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(1)
+        );
+        assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void edgeStripBottomLiveTracksProgressAndDistinguishesQuickHomeFromHoldRecents() {
+        // liveRangePx = 72 px * 2 = 144 px (tapSlopPx = 16 px)
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1488f, 1020L); // 12 px <= 16 px -> sigue en pending
+        assertTrue(controller.isEdgeBottomPending());
+        assertEquals(0, listener.bottomLiveStarts);
+
+        controller.onEdgeStripMove(500f, 1464f, 1040L); // 36 px -> progreso 0.25 (en vivo, < 72 px)
+        assertTrue(controller.isEdgeBottomLive());
+        assertEquals(1, listener.bottomLiveStarts);
+        assertEquals(0, listener.edgeHoldSchedules);
+
+        controller.onEdgeStripMove(500f, 1428f, 1060L); // 72 px -> progreso 0.50, agenda hold
+        assertEquals(1, listener.edgeHoldSchedules);
+
+        controller.onEdgeStripMove(500f, 1392f, 1080L); // 108 px -> progreso 0.75
+        assertEquals(3, listener.bottomLiveMoves.size());
+        assertEquals(0.25f, listener.bottomLiveMoves.get(0), 0.01f);
+        assertEquals(0.50f, listener.bottomLiveMoves.get(1), 0.01f);
+        assertEquals(0.75f, listener.bottomLiveMoves.get(2), 0.01f);
+
+        controller.onEdgeStripUp(500f, 1392f, 1120L);
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.HOME,
+                listener.bottomLiveOutcomes.get(0)
+        );
+    }
+
+    @Test
+    public void edgeStripBottomLiveReturnBelowCancelThresholdCancelsHoldAndReturnsCancel() {
+        // Caso 1: antes del timeout (sube >= 72 px, devuelve abajo <= 0.25 -> cancela timer y CANCEL).
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1400f, 1060L); // 100 px -> agenda hold
+        assertEquals(1, listener.edgeHoldSchedules);
+
+        controller.onEdgeStripMove(500f, 1475f, 1150L); // 25 px -> progreso 0.17 <= 0.25
+        assertEquals(1, listener.edgeHoldCancels);
+        controller.onEdgeHoldTimeout(1450L); // timeout tardío ya no debe activar recents
+        assertFalse(controller.isEdgeBottomLiveRecentsReady());
+
+        controller.onEdgeStripUp(500f, 1475f, 1500L);
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(0)
+        );
+
+        // Caso 2: después de activar Recents (hold >= 350 ms), devolver abajo cancela sin salir.
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
+        controller.onEdgeStripMove(500f, 1380f, 2060L); // 120 px
+        controller.onEdgeHoldTimeout(2410L);
+        assertTrue(controller.isEdgeBottomLiveRecentsReady());
+
+        controller.onEdgeStripMove(500f, 1480f, 2500L); // 20 px -> progreso 0.14 <= 0.25
+        assertFalse(controller.isEdgeBottomLiveRecentsReady());
+        // Aunque vuelva a subir ligeramente antes de soltar, ya quedó abortado en este gesto.
+        controller.onEdgeStripMove(500f, 1440f, 2540L);
+        controller.onEdgeStripUp(500f, 1440f, 2580L);
+
+        assertEquals(2, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(1)
+        );
+    }
+
+    @Test
+    public void edgeStripBottomLiveShortSwipeBelowEdgeMinCancelsOnRelease() {
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1450f, 1050L); // 50 px (> 16 px tapSlop, < 72 px edgeMin)
+        assertTrue(controller.isEdgeBottomLive());
+        assertEquals(1, listener.bottomLiveStarts);
+        assertEquals(0, listener.edgeHoldSchedules);
+
+        controller.onEdgeStripUp(500f, 1450f, 1100L);
+        assertFalse(controller.isEdgeBottomLive());
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(0)
+        );
+    }
+
+    @Test
+    public void edgeStripBottomLiveResetExternalCompletionAndMaxDurationLimit() {
+        assertFalse(TrackpadGestureController.isBottomEdgeLiveDurationExceeded(
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS - 1L,
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS
+        ));
+        assertTrue(TrackpadGestureController.isBottomEdgeLiveDurationExceeded(
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS,
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS
+        ));
+
+        assertFalse(controller.completeEdgeBottomLiveExternally());
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1400f, 1060L);
+        assertTrue(controller.isEdgeBottomLive());
+
+        controller.reset();
+        assertFalse(controller.isEdgeBottomLive());
+        assertEquals(1, listener.edgeHoldCancels);
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(0)
+        );
+
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
+        controller.onEdgeStripMove(500f, 1400f, 2060L);
+        assertTrue(controller.completeEdgeBottomLiveExternally());
+        assertFalse(controller.isEdgeBottomLive());
+        assertFalse(controller.completeEdgeBottomLiveExternally());
+        assertEquals(2, listener.edgeHoldCancels);
+        // Al cerrarse externamente no dispara un outcome extra.
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+    }
+
+    @Test
+    public void edgeStripBottomLiveExternalKernelStreamCompletesHomeRecentsAndCancel() {
+        // 1) Inicia por vista, HyperOS pilfera (vista deja de reportar), lector externo completa HOME
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 1000L);
+        controller.onEdgeStripMove(500f, 1464f, 1040L); // entra a EDGE_BOTTOM_LIVE
+        assertTrue(controller.isEdgeBottomLive());
+        controller.onEdgeBottomLiveExternalMove(1400f, 1080L); // sube 100 px -> agenda hold
+        assertEquals(1, listener.edgeHoldSchedules);
+        controller.onEdgeBottomLiveExternalUp(1360f, 1130L);
+        assertFalse(controller.isEdgeBottomLive());
+        assertEquals(1, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.HOME,
+                listener.bottomLiveOutcomes.get(0)
+        );
+
+        // 2) Lector externo sostiene >= 350 ms -> RECENTS
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 2000L);
+        controller.onEdgeStripMove(500f, 1464f, 2040L);
+        controller.onEdgeBottomLiveExternalMove(1390f, 2080L);
+        controller.onEdgeHoldTimeout(2430L);
+        assertTrue(controller.isEdgeBottomLiveRecentsReady());
+        controller.onEdgeBottomLiveExternalUp(1390f, 2500L);
+        assertEquals(2, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.RECENTS,
+                listener.bottomLiveOutcomes.get(1)
+        );
+
+        // 3) Lector externo devuelve el dedo abajo -> CANCEL sin salir de la app
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 3000L);
+        controller.onEdgeStripMove(500f, 1464f, 3040L);
+        controller.onEdgeBottomLiveExternalMove(1380f, 3080L);
+        controller.onEdgeHoldTimeout(3430L);
+        controller.onEdgeBottomLiveExternalMove(1480f, 3500L); // vuelve abajo (progreso <= 0.25)
+        controller.onEdgeBottomLiveExternalUp(1480f, 3540L);
+        assertEquals(3, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.CANCEL,
+                listener.bottomLiveOutcomes.get(2)
+        );
+
+        // 4) Eventos externos mientras está IDLE son seguros (no-op) y desde PENDING transicionan
+        controller.onEdgeBottomLiveExternalMove(1400f, 4000L);
+        controller.onEdgeBottomLiveExternalUp(1400f, 4010L);
+        assertEquals(3, listener.bottomLiveOutcomes.size());
+
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.BOTTOM, 500f, 1500f, 5000L);
+        assertTrue(controller.isEdgeBottomPending());
+        controller.onEdgeBottomLiveExternalMove(1400f, 5040L);
+        assertTrue(controller.isEdgeBottomLive());
+        controller.onEdgeBottomLiveExternalUp(1400f, 5080L);
+        assertEquals(4, listener.bottomLiveOutcomes.size());
+        assertEquals(
+                TrackpadGestureController.BottomEdgeOutcome.HOME,
+                listener.bottomLiveOutcomes.get(3)
+        );
     }
 
     @Test

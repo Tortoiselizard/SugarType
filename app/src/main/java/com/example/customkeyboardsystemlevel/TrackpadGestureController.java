@@ -33,6 +33,9 @@ public final class TrackpadGestureController {
     public static final long DEFAULT_LONG_PRESS_HOLD_MS = 450L;
     public static final long DEFAULT_EDGE_HOLD_MS = 250L;
     public static final long DEFAULT_BOTTOM_EDGE_HOLD_MS = 350L;
+    public static final float DEFAULT_BOTTOM_EDGE_CANCEL_PROGRESS = 0.25f;
+    public static final float DEFAULT_BOTTOM_EDGE_LIVE_RANGE_MULTIPLIER = 2.0f;
+    public static final long DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS = 12_000L;
     public static final float DEFAULT_EDGE_PEEK_CANCEL_PROGRESS = 0.45f;
     public static final long DEFAULT_EDGE_PEEK_MAX_DURATION_MS = 12_000L;
 
@@ -52,6 +55,12 @@ public final class TrackpadGestureController {
         RIGHT,
         TOP,
         BOTTOM
+    }
+
+    public enum BottomEdgeOutcome {
+        HOME,
+        RECENTS,
+        CANCEL
     }
 
     public interface Listener {
@@ -87,6 +96,12 @@ public final class TrackpadGestureController {
 
         void onEdgeBackPeekEnd(EdgeSide side, boolean commitBack);
 
+        void onEdgeBottomLiveStart();
+
+        void onEdgeBottomLiveMove(float upwardProgress);
+
+        void onEdgeBottomLiveEnd(BottomEdgeOutcome outcome);
+
         void onSchedulePendingClick(long delayMs);
 
         void onCancelPendingClick();
@@ -117,7 +132,7 @@ public final class TrackpadGestureController {
         EDGE_BACK_PENDING,
         EDGE_BACK_PEEK,
         EDGE_BOTTOM_PENDING,
-        EDGE_BOTTOM_RECENTS_FIRED,
+        EDGE_BOTTOM_LIVE,
         EDGE_IGNORED
     }
 
@@ -159,6 +174,8 @@ public final class TrackpadGestureController {
     private boolean edgePeekShouldCommit = false;
     private boolean edgePeekAborted = false;
     private float edgePeekPeakInwardPx = 0f;
+    private boolean bottomLiveRecentsReady = false;
+    private boolean bottomLiveCancelledByReturn = false;
 
     public TrackpadGestureController(float density, Listener listener) {
         this(
@@ -281,6 +298,20 @@ public final class TrackpadGestureController {
 
     public boolean isEdgeBackPeeking() {
         return edgeState == EdgeState.EDGE_BACK_PEEK;
+    }
+
+    public boolean isEdgeBottomPending() {
+        return edgeState == EdgeState.EDGE_BOTTOM_PENDING;
+    }
+
+    public boolean isEdgeBottomLive() {
+        return edgeState == EdgeState.EDGE_BOTTOM_LIVE;
+    }
+
+    public boolean isEdgeBottomLiveRecentsReady() {
+        return edgeState == EdgeState.EDGE_BOTTOM_LIVE
+                && bottomLiveRecentsReady
+                && !bottomLiveCancelledByReturn;
     }
 
     public EdgeSide getActiveEdgeSide() {
@@ -565,6 +596,8 @@ public final class TrackpadGestureController {
         edgeHoldScheduled = false;
         edgePeekShouldCommit = false;
         edgePeekAborted = false;
+        bottomLiveRecentsReady = false;
+        bottomLiveCancelledByReturn = false;
         edgeState = (side == EdgeSide.BOTTOM)
                 ? EdgeState.EDGE_BOTTOM_PENDING
                 : EdgeState.EDGE_BACK_PENDING;
@@ -582,23 +615,25 @@ public final class TrackpadGestureController {
             float upwardDy = -totalDy;
             if (upwardDy < -tapSlopPx
                     || (Math.abs(totalDx) > tapSlopPx
-                    && Math.abs(totalDx) > Math.max(0f, upwardDy) * 1.5f
-                    && !edgeInwardReached)) {
+                    && Math.abs(totalDx) > Math.max(0f, upwardDy) * 1.5f)) {
                 cancelEdgeHoldTimerIfScheduled();
                 edgeInwardReached = false;
                 edgeState = EdgeState.EDGE_IGNORED;
                 return;
             }
-            if (upwardDy >= edgeSwipeMinPx && Math.abs(upwardDy) >= Math.abs(totalDx)) {
-                edgeInwardReached = true;
-                if (!edgeHoldScheduled) {
-                    edgeHoldScheduled = true;
-                    listener.onScheduleEdgeHold(DEFAULT_BOTTOM_EDGE_HOLD_MS);
-                }
-            } else if (edgeInwardReached && upwardDy < edgeSwipeMinPx * 0.5f) {
-                edgeInwardReached = false;
-                cancelEdgeHoldTimerIfScheduled();
+            if (upwardDy > tapSlopPx && Math.abs(upwardDy) >= Math.abs(totalDx)) {
+                edgeState = EdgeState.EDGE_BOTTOM_LIVE;
+                bottomLiveRecentsReady = false;
+                bottomLiveCancelledByReturn = false;
+                listener.onEdgeBottomLiveStart();
+                handleEdgeBottomLiveMove(totalDx, upwardDy);
             }
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE) {
+            float totalDx = rawX - edgeDownRawX;
+            float upwardDy = -(rawY - edgeDownRawY);
+            handleEdgeBottomLiveMove(totalDx, upwardDy);
             return;
         }
         if (edgeState != EdgeState.EDGE_BACK_PENDING && edgeState != EdgeState.EDGE_BACK_PEEK) {
@@ -659,10 +694,37 @@ public final class TrackpadGestureController {
             listener.onEdgeBackPeekStart(activeEdgeSide);
             return;
         }
-        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING && edgeInwardReached) {
-            edgeState = EdgeState.EDGE_BOTTOM_RECENTS_FIRED;
-            listener.onEdgeGesture(EdgeGesture.RECENTS);
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE && edgeInwardReached && !bottomLiveCancelledByReturn) {
+            bottomLiveRecentsReady = true;
         }
+    }
+
+    private void handleEdgeBottomLiveMove(float totalDx, float upwardDy) {
+        float liveRangePx = Math.max(
+                edgeSwipeMinPx * DEFAULT_BOTTOM_EDGE_LIVE_RANGE_MULTIPLIER,
+                tapSlopPx + 1f
+        );
+        float progress = upwardDy <= 0f ? 0f : Math.min(1f, upwardDy / liveRangePx);
+        if (!bottomLiveRecentsReady) {
+            if (upwardDy >= edgeSwipeMinPx && Math.abs(upwardDy) >= Math.abs(totalDx)) {
+                edgeInwardReached = true;
+                bottomLiveCancelledByReturn = false;
+                if (!edgeHoldScheduled) {
+                    edgeHoldScheduled = true;
+                    listener.onScheduleEdgeHold(DEFAULT_BOTTOM_EDGE_HOLD_MS);
+                }
+            } else if (edgeInwardReached
+                    && (progress <= DEFAULT_BOTTOM_EDGE_CANCEL_PROGRESS
+                    || upwardDy < edgeSwipeMinPx * 0.5f)) {
+                edgeInwardReached = false;
+                bottomLiveCancelledByReturn = true;
+                cancelEdgeHoldTimerIfScheduled();
+            }
+        } else if (progress <= DEFAULT_BOTTOM_EDGE_CANCEL_PROGRESS
+                || upwardDy < edgeSwipeMinPx * 0.5f) {
+            bottomLiveCancelledByReturn = true;
+        }
+        listener.onEdgeBottomLiveMove(progress);
     }
 
     public void onEdgeStripUp(float rawX, float rawY, long nowMs) {
@@ -693,19 +755,83 @@ public final class TrackpadGestureController {
 
         if (edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
             cancelEdgeHoldTimerIfScheduled();
-            float totalDx = effectiveX - edgeDownRawX;
-            float totalDy = effectiveY - edgeDownRawY;
-            float upwardDy = -totalDy;
-            boolean shouldFireHome = upwardDy >= edgeSwipeMinPx
-                    && Math.abs(upwardDy) >= Math.abs(totalDx);
             clearEdgeState();
-            if (shouldFireHome) {
-                listener.onEdgeGesture(EdgeGesture.HOME);
-            }
+            return;
+        }
+
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE) {
+            finishEdgeBottomLive(effectiveX - edgeDownRawX, effectiveY);
             return;
         }
 
         clearEdgeState();
+    }
+
+    /**
+     * Actualiza la altura {@code rawY} de un gesto inferior desde una fuente externa (el lector
+     * temporal del kernel {@code /dev/input/eventX} vía Shizuku cuando HyperOS pilfera la vista
+     * con {@code ACTION_CANCEL}, SUG-124).
+     */
+    public void onEdgeBottomLiveExternalMove(float rawY, long nowMs) {
+        if (!Float.isFinite(rawY)) {
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
+            edgeLastRawY = rawY;
+            float upwardDy = -(rawY - edgeDownRawY);
+            if (upwardDy > tapSlopPx) {
+                edgeState = EdgeState.EDGE_BOTTOM_LIVE;
+                bottomLiveRecentsReady = false;
+                bottomLiveCancelledByReturn = false;
+                listener.onEdgeBottomLiveStart();
+                handleEdgeBottomLiveMove(0f, upwardDy);
+            }
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE) {
+            edgeLastRawY = rawY;
+            float upwardDy = -(rawY - edgeDownRawY);
+            handleEdgeBottomLiveMove(0f, upwardDy);
+        }
+    }
+
+    /**
+     * Finaliza el gesto inferior usando el último {@code rawY} reportado por el lector externo
+     * del kernel al levantar el dedo físico (SUG-124).
+     */
+    public void onEdgeBottomLiveExternalUp(float rawY, long nowMs) {
+        float effectiveY = Float.isFinite(rawY) ? rawY : edgeLastRawY;
+        if (edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
+            cancelEdgeHoldTimerIfScheduled();
+            clearEdgeState();
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE) {
+            finishEdgeBottomLive(0f, effectiveY);
+        }
+    }
+
+    private void finishEdgeBottomLive(float totalDx, float effectiveY) {
+        cancelEdgeHoldTimerIfScheduled();
+        float totalDy = effectiveY - edgeDownRawY;
+        float upwardDy = -totalDy;
+        float liveRangePx = Math.max(
+                edgeSwipeMinPx * DEFAULT_BOTTOM_EDGE_LIVE_RANGE_MULTIPLIER,
+                tapSlopPx + 1f
+        );
+        float finalProgress = upwardDy <= 0f ? 0f : Math.min(1f, upwardDy / liveRangePx);
+        BottomEdgeOutcome outcome;
+        if (bottomLiveCancelledByReturn || finalProgress <= DEFAULT_BOTTOM_EDGE_CANCEL_PROGRESS) {
+            outcome = BottomEdgeOutcome.CANCEL;
+        } else if (bottomLiveRecentsReady) {
+            outcome = BottomEdgeOutcome.RECENTS;
+        } else if (upwardDy >= edgeSwipeMinPx && Math.abs(upwardDy) >= Math.abs(totalDx)) {
+            outcome = BottomEdgeOutcome.HOME;
+        } else {
+            outcome = BottomEdgeOutcome.CANCEL;
+        }
+        clearEdgeState();
+        listener.onEdgeBottomLiveEnd(outcome);
     }
 
     public void onEdgeStripCancel() {
@@ -713,6 +839,12 @@ public final class TrackpadGestureController {
                 || edgeState == EdgeState.EDGE_BOTTOM_PENDING) {
             cancelEdgeHoldTimerIfScheduled();
             clearEdgeState();
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BOTTOM_LIVE) {
+            cancelEdgeHoldTimerIfScheduled();
+            clearEdgeState();
+            listener.onEdgeBottomLiveEnd(BottomEdgeOutcome.CANCEL);
             return;
         }
         if (edgeState == EdgeState.EDGE_BACK_PEEK) {
@@ -734,6 +866,19 @@ public final class TrackpadGestureController {
         if (edgeState != EdgeState.EDGE_BACK_PEEK) {
             return false;
         }
+        clearEdgeState();
+        return true;
+    }
+
+    /**
+     * Cierra un gesto inferior en vivo cuyo trazo continuo ya concluyó externamente.
+     * Devuelve {@code true} si estaba en {@code EDGE_BOTTOM_LIVE}.
+     */
+    public boolean completeEdgeBottomLiveExternally() {
+        if (edgeState != EdgeState.EDGE_BOTTOM_LIVE) {
+            return false;
+        }
+        cancelEdgeHoldTimerIfScheduled();
         clearEdgeState();
         return true;
     }
@@ -769,6 +914,14 @@ public final class TrackpadGestureController {
         return maxDurationMs > 0L && elapsedMs >= maxDurationMs;
     }
 
+    /**
+     * Tope máximo defensivo de duración del bucle en vivo de la franja inferior para
+     * garantizar que ningún trazo continuo pueda quedar colgado indefinidamente (SUG-124).
+     */
+    public static boolean isBottomEdgeLiveDurationExceeded(long elapsedMs, long maxDurationMs) {
+        return maxDurationMs > 0L && elapsedMs >= maxDurationMs;
+    }
+
     private void cancelEdgeHoldTimerIfScheduled() {
         if (edgeHoldScheduled) {
             edgeHoldScheduled = false;
@@ -784,6 +937,8 @@ public final class TrackpadGestureController {
         edgePeekShouldCommit = false;
         edgePeekAborted = false;
         edgePeekPeakInwardPx = 0f;
+        bottomLiveRecentsReady = false;
+        bottomLiveCancelledByReturn = false;
     }
 
     private void handleFirstDownMove(

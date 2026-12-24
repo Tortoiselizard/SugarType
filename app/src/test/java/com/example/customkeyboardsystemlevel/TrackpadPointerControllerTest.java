@@ -350,4 +350,57 @@ public class TrackpadPointerControllerTest {
         assertFalse(TrackpadPointerController.shouldUseGestureNavigation(1, 33));
         assertFalse(TrackpadPointerController.shouldUseGestureNavigation(-1, 33));
     }
+
+    @Test
+    public void computeEdgeBottomLiveYMapsProgressFromBottomEdgeToHomeAndRecents() {
+        int h = 2392;
+        float maxY = h - 1f;
+        assertEquals(maxY, TrackpadPointerController.computeEdgeBottomLiveY(0f, h), 0.01f);
+        assertEquals(maxY, TrackpadPointerController.computeEdgeBottomLiveY(-0.5f, h), 0.01f);
+        assertEquals(maxY, TrackpadPointerController.computeEdgeBottomLiveY(Float.NaN, h), 0.01f);
+        assertEquals(maxY * 0.70f, TrackpadPointerController.computeEdgeBottomLiveY(0.5f, h), 0.01f);
+        assertEquals(
+                maxY * TrackpadPointerController.EDGE_BOTTOM_RECENTS_RATIO,
+                TrackpadPointerController.computeEdgeBottomLiveY(
+                        TrackpadPointerController.EDGE_BOTTOM_LIVE_RECENTS_PROGRESS,
+                        h
+                ),
+                0.01f
+        );
+        assertEquals(
+                maxY * TrackpadPointerController.EDGE_BOTTOM_HOME_RATIO,
+                TrackpadPointerController.computeEdgeBottomLiveY(1f, h),
+                0.01f
+        );
+        assertEquals(
+                maxY * TrackpadPointerController.EDGE_BOTTOM_HOME_RATIO,
+                TrackpadPointerController.computeEdgeBottomLiveY(1.8f, h),
+                0.01f
+        );
+        assertEquals(0f, TrackpadPointerController.computeEdgeBottomLiveY(0.5f, 1), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBottomLiveY(0.5f, 0), 0.01f);
+    }
+
+    @Test
+    public void computeEdgeBottomCancelOvershootYReturnsBottomMargin() {
+        assertEquals(2386f, TrackpadPointerController.computeEdgeBottomCancelOvershootY(2392), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBottomCancelOvershootY(1), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBottomCancelOvershootY(0), 0.01f);
+    }
+
+    @Test
+    public void shouldUseLiveBottomEdgeGestureRequiresMode2Api23ShizukuPhysicalDeviceAndActiveReader() {
+        assertTrue(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 23, true, 6, true));
+        assertTrue(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, true, 1, true));
+        // Dispositivo sintético (DeviceId <= 0) o lector evdev inactivo deben caer al respaldo SUG-115
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, true, -1, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, true, 0, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, true, 6, false));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, true, -1, false));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 22, true, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(2, 33, false, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(0, 33, true, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(1, 33, true, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(-1, 33, true, 6, true));
+    }
 }

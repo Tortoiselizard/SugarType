@@ -2,10 +2,13 @@ package com.example.customkeyboardsystemlevel;
 
 import android.app.Service;
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ApplicationInfo;
 import android.content.res.Configuration;
+import android.database.ContentObserver;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
@@ -21,6 +24,7 @@ import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.LayoutInflater;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
@@ -182,6 +186,12 @@ public class FloatingButtonService extends Service {
     private static final long TRACKPAD_EDGE_PEEK_SELF_CANCEL_WINDOW_MS = 150L;
     private static final long TRACKPAD_EDGE_BOTTOM_HOME_DURATION_MS = 180L;
     private static final long TRACKPAD_EDGE_BOTTOM_RECENTS_DURATION_MS = 800L;
+    private static final long TRACKPAD_EDGE_BOTTOM_MOVE_THROTTLE_MS = 6L;
+    private static final long TRACKPAD_EDGE_BOTTOM_HOME_FINISH_STEP_MS = 12L;
+    private static final long TRACKPAD_EDGE_BOTTOM_CANCEL_STEP_MS = 15L;
+    private static final long TRACKPAD_EDGE_BOTTOM_CANCEL_PAUSE_MS = 150L;
+    private static final String SETTING_EVDEV_PROBE = "sugartype_evdev_probe";
+    private static final String SETTING_SIMULAR_SIN_SHIZUKU = "sugartype_simular_sin_shizuku";
     private static final float TRACKPAD_PASSTHROUGH_MARGIN_DP = 6f;
     private final TrackpadPointerController pointerController = new TrackpadPointerController();
     private TrackpadGestureController trackpadGestureController = null;
@@ -194,6 +204,24 @@ public class FloatingButtonService extends Service {
     private boolean trackpadEdgePeekAborted = false;
     private boolean trackpadEdgePeekSelfCancelIgnored = false;
     private long trackpadEdgePeekStartUptimeMs = 0L;
+    private ShizukuTouchEventReader shizukuTouchEventReader = null;
+    private long trackpadBottomKernelSessionId = 0L;
+    private boolean trackpadBottomKernelPilfered = false;
+    private int trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int trackpadEdgeStripActiveFingerDeviceId = 0;
+    private Runnable trackpadBottomLiveFinishRunnable = null;
+    private Runnable trackpadBottomLiveTimeoutRunnable = null;
+    private boolean trackpadBottomLiveActive = false;
+    private boolean trackpadBottomLiveFallbackPending = false;
+    private boolean trackpadBottomLiveRecentsHeld = false;
+    private boolean trackpadBottomLiveDebugProbeActive = false;
+    private long trackpadBottomLiveStartUptimeMs = 0L;
+    private long trackpadBottomLiveLastMoveInjectMs = 0L;
+    private float trackpadBottomLiveX = 0f;
+    private float trackpadBottomLiveLastSentY = 0f;
+    private String lastTrackpadBottomMode = "-";
+    private ContentObserver evdevProbeObserver = null;
+    private int evdevProbeLastSeq = 0;
     private float trackpadEdgeTouchRawY = Float.NaN;
     private float trackpadEdgePeekStartX = 0f;
     private float trackpadEdgePeekEndX = 0f;
@@ -216,8 +244,6 @@ public class FloatingButtonService extends Service {
     private boolean trackpadEdgeStripAttached = false;
     private int trackpadEdgeStripDp = KeyboardConfig.DEFAULT_TRACKPAD_EDGE_STRIP_DP;
     private int trackpadEdgeStripTouchCount = 0;
-    private boolean trackpadEdgeStripFingerDown = false;
-    private boolean trackpadPendingBottomRecentsOnRelease = false;
     private final int[] trackpadEdgeStripLocationTmp = new int[2];
     private TrackpadPanelView trackpadPanelView = null;
     private WindowManager.LayoutParams trackpadPanelParams = null;
@@ -354,6 +380,10 @@ public class FloatingButtonService extends Service {
         configReloadReceiver = new ConfigReloadReceiver();
         LocalBroadcastManager.getInstance(this).registerReceiver(
                 configReloadReceiver, new IntentFilter(MainActivity.ACTION_CONFIG_IMPORTED));
+
+        if (isDebugBuild()) {
+            registerEvdevProbeObserver();
+        }
     }
 
     @Override
@@ -366,6 +396,7 @@ public class FloatingButtonService extends Service {
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
         cancelPendingTrackpadLongPress();
+        cancelTrackpadBottomLiveImmediate();
         if (trackpadGestureController != null) {
             trackpadGestureController.onCancel();
         }
@@ -472,6 +503,7 @@ public class FloatingButtonService extends Service {
 
             if (this.currentButtonState == StatefulButtonView.State.EDITING) {
                 cancelPendingTrackpadLongPress();
+                cancelTrackpadBottomLiveImmediate();
                 if (trackpadGestureController != null) {
                     trackpadGestureController.onCancel();
                 }
@@ -3620,13 +3652,423 @@ public class FloatingButtonService extends Service {
         }
     }
 
-    private void performTrackpadBottomEdgeGesture(final boolean forRecents) {
-        int navigationMode = -1;
-        try {
-            navigationMode = Settings.Secure.getInt(getContentResolver(), "navigation_mode", -1);
-        } catch (Exception ignored) {
-            navigationMode = -1;
+    private void cancelTrackpadBottomLiveFinishRunnable() {
+        if (trackpadBottomLiveFinishRunnable != null) {
+            mainHandler.removeCallbacks(trackpadBottomLiveFinishRunnable);
+            trackpadBottomLiveFinishRunnable = null;
         }
+    }
+
+    private void cancelTrackpadBottomLiveTimeoutRunnable() {
+        if (trackpadBottomLiveTimeoutRunnable != null) {
+            mainHandler.removeCallbacks(trackpadBottomLiveTimeoutRunnable);
+            trackpadBottomLiveTimeoutRunnable = null;
+        }
+    }
+
+    private void scheduleTrackpadBottomLiveTimeout() {
+        cancelTrackpadBottomLiveTimeoutRunnable();
+        trackpadBottomLiveTimeoutRunnable = new Runnable() {
+            @Override
+            public void run() {
+                trackpadBottomLiveTimeoutRunnable = null;
+                if (!trackpadBottomLiveActive) {
+                    return;
+                }
+                if (trackpadGestureController != null) {
+                    trackpadGestureController.onEdgeStripCancel();
+                } else {
+                    finishTrackpadBottomLive(TrackpadGestureController.BottomEdgeOutcome.CANCEL);
+                }
+            }
+        };
+        mainHandler.postDelayed(
+                trackpadBottomLiveTimeoutRunnable,
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS
+        );
+    }
+
+    private void ensureTouchEventReader() {
+        if (shizukuTouchEventReader == null) {
+            shizukuTouchEventReader = new ShizukuTouchEventReader(this, mainHandler);
+        }
+    }
+
+    private void stopTrackpadBottomKernelReader() {
+        trackpadBottomKernelSessionId = 0L;
+        trackpadBottomKernelPilfered = false;
+        if (shizukuTouchEventReader != null) {
+            shizukuTouchEventReader.stopSession();
+        }
+    }
+
+    private void cancelTrackpadBottomLiveImmediate() {
+        stopTrackpadBottomKernelReader();
+        cancelTrackpadBottomLiveFinishRunnable();
+        cancelTrackpadBottomLiveTimeoutRunnable();
+        trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+        trackpadEdgeStripActiveFingerDeviceId = 0;
+        trackpadBottomLiveActive = false;
+        trackpadBottomLiveFallbackPending = false;
+        trackpadBottomLiveRecentsHeld = false;
+        trackpadBottomLiveDebugProbeActive = false;
+        if (shizukuDragClient != null) {
+            shizukuDragClient.cancelTouchSwipe();
+        }
+    }
+
+    private int readDisplayRotation() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Display display = getDisplay();
+                if (display != null) {
+                    return display.getRotation();
+                }
+            }
+            if (windowManager != null) {
+                @SuppressWarnings("deprecation")
+                Display display = windowManager.getDefaultDisplay();
+                if (display != null) {
+                    return display.getRotation();
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // Fallback a rotación natural.
+        }
+        return Surface.ROTATION_0;
+    }
+
+    private boolean isBottomLiveShizukuReady() {
+        if (isDebugVerificationProbeEnabled()) {
+            try {
+                if ("1".equals(Settings.Global.getString(
+                        getContentResolver(), SETTING_SIMULAR_SIN_SHIZUKU))) {
+                    return false;
+                }
+            } catch (RuntimeException ignored) {
+                // Ignorar en fallback.
+            }
+        }
+        if (shizukuDragClient == null) {
+            shizukuDragClient = new ShizukuDragClient(this);
+        }
+        return shizukuDragClient.isLiveReady();
+    }
+
+    private void startTrackpadBottomKernelReader(float downRawX, float downRawY) {
+        stopTrackpadBottomKernelReader();
+        ensureTouchEventReader();
+        int realW = readRealScreenDimension(true);
+        int realH = readRealScreenDimension(false);
+        int rotation = readDisplayRotation();
+        final long sessionId = shizukuTouchEventReader.startSession(
+                downRawX,
+                downRawY,
+                realW,
+                realH,
+                rotation,
+                new ShizukuTouchEventReader.Listener() {
+                    @Override
+                    public void onLivePosition(long sid, float screenY) {
+                        if (sid != trackpadBottomKernelSessionId
+                                || trackpadGestureController == null
+                                || !buttonsVisible
+                                || !trackpadEdgeStripAttached
+                                || currentButtonState != StatefulButtonView.State.WORKING) {
+                            return;
+                        }
+                        if (trackpadBottomKernelPilfered) {
+                            trackpadGestureController.onEdgeBottomLiveExternalMove(
+                                    screenY,
+                                    SystemClock.uptimeMillis()
+                            );
+                        }
+                    }
+
+                    @Override
+                    public void onFingerUp(long sid, float lastScreenY) {
+                        if (sid != trackpadBottomKernelSessionId) {
+                            return;
+                        }
+                        boolean wasPilfered = trackpadBottomKernelPilfered;
+                        stopTrackpadBottomKernelReader();
+                        if (!wasPilfered) {
+                            return;
+                        }
+                        if (trackpadGestureController != null
+                                && buttonsVisible
+                                && trackpadEdgeStripAttached
+                                && currentButtonState == StatefulButtonView.State.WORKING) {
+                            trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            trackpadEdgeStripActiveFingerDeviceId = 0;
+                            trackpadGestureController.onEdgeBottomLiveExternalUp(
+                                    lastScreenY,
+                                    SystemClock.uptimeMillis()
+                            );
+                        }
+                    }
+
+                    @Override
+                    public void onReaderError(long sid) {
+                        if (sid != trackpadBottomKernelSessionId) {
+                            return;
+                        }
+                        boolean wasPilfered = trackpadBottomKernelPilfered;
+                        stopTrackpadBottomKernelReader();
+                        if (trackpadGestureController != null
+                                && (wasPilfered || trackpadGestureController.isEdgeBottomLive())) {
+                            trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            trackpadEdgeStripActiveFingerDeviceId = 0;
+                            trackpadGestureController.onEdgeStripCancel();
+                        }
+                    }
+                }
+        );
+        trackpadBottomKernelSessionId = sessionId;
+        trackpadBottomKernelPilfered = false;
+    }
+
+    private int readSystemNavigationMode() {
+        try {
+            return Settings.Secure.getInt(getContentResolver(), "navigation_mode", -1);
+        } catch (Exception ignored) {
+            return -1;
+        }
+    }
+
+    private void startTrackpadBottomLive() {
+        cancelTrackpadBottomLiveFinishRunnable();
+        cancelTrackpadBottomLiveTimeoutRunnable();
+        if (trackpadBottomLiveActive && shizukuDragClient != null) {
+            shizukuDragClient.cancelTouchSwipe();
+        }
+        trackpadBottomLiveActive = false;
+        trackpadBottomLiveFallbackPending = false;
+        trackpadBottomLiveRecentsHeld = false;
+
+        int navigationMode = readSystemNavigationMode();
+        boolean shizukuReady = isBottomLiveShizukuReady();
+        boolean probeLive = isDebugVerificationProbeEnabled() && trackpadBottomLiveDebugProbeActive;
+        int effectiveDeviceId = probeLive ? 1 : trackpadEdgeStripActiveFingerDeviceId;
+        boolean kernelReaderActive = probeLive || (trackpadBottomKernelSessionId != 0L
+                && shizukuTouchEventReader != null
+                && shizukuTouchEventReader.isSessionActive(trackpadBottomKernelSessionId));
+        if (!TrackpadPointerController.shouldUseLiveBottomEdgeGesture(
+                navigationMode,
+                Build.VERSION.SDK_INT,
+                shizukuReady,
+                effectiveDeviceId,
+                kernelReaderActive
+        )) {
+            stopTrackpadBottomKernelReader();
+            trackpadBottomLiveFallbackPending = true;
+            lastTrackpadBottomMode = TrackpadPointerController.shouldUseGestureNavigation(
+                    navigationMode,
+                    Build.VERSION.SDK_INT
+            ) ? "sug115" : "global";
+            return;
+        }
+
+        if (shizukuDragClient == null) {
+            shizukuDragClient = new ShizukuDragClient(this);
+        }
+        int realW = readRealScreenDimension(true);
+        int realH = readRealScreenDimension(false);
+        trackpadBottomLiveX = Math.max(0f, realW - 1f) * 0.5f;
+        float startY = Math.max(0f, realH - 1f);
+        if (!shizukuDragClient.startTouchSwipe(trackpadBottomLiveX, startY)) {
+            trackpadBottomLiveFallbackPending = true;
+            lastTrackpadBottomMode = "sug115";
+            stopTrackpadBottomKernelReader();
+            return;
+        }
+        trackpadBottomLiveActive = true;
+        lastTrackpadBottomMode = "shizuku";
+        trackpadBottomLiveLastSentY = startY;
+        trackpadBottomLiveStartUptimeMs = SystemClock.uptimeMillis();
+        trackpadBottomLiveLastMoveInjectMs = trackpadBottomLiveStartUptimeMs;
+        scheduleTrackpadBottomLiveTimeout();
+    }
+
+    private void updateTrackpadBottomLiveProgress(float upwardProgress) {
+        if (!trackpadBottomLiveActive || shizukuDragClient == null) {
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if (TrackpadGestureController.isBottomEdgeLiveDurationExceeded(
+                now - trackpadBottomLiveStartUptimeMs,
+                TrackpadGestureController.DEFAULT_BOTTOM_EDGE_MAX_DURATION_MS
+        )) {
+            if (trackpadGestureController != null) {
+                trackpadGestureController.onEdgeStripCancel();
+            } else {
+                finishTrackpadBottomLive(TrackpadGestureController.BottomEdgeOutcome.CANCEL);
+            }
+            return;
+        }
+        int realH = readRealScreenDimension(false);
+        float liveY = TrackpadPointerController.computeEdgeBottomLiveY(upwardProgress, realH);
+        if (upwardProgress <= TrackpadGestureController.DEFAULT_BOTTOM_EDGE_CANCEL_PROGRESS) {
+            trackpadBottomLiveRecentsHeld = false;
+        }
+        float targetY;
+        if (trackpadBottomLiveRecentsHeld) {
+            float recentsY = TrackpadPointerController.computeEdgeBottomLiveY(
+                    TrackpadPointerController.EDGE_BOTTOM_LIVE_RECENTS_PROGRESS,
+                    realH
+            );
+            targetY = Math.min(liveY, recentsY);
+        } else {
+            targetY = liveY;
+        }
+        if (Math.abs(targetY - trackpadBottomLiveLastSentY) < 0.5f) {
+            return;
+        }
+        if ((now - trackpadBottomLiveLastMoveInjectMs) < TRACKPAD_EDGE_BOTTOM_MOVE_THROTTLE_MS
+                && Math.abs(targetY - trackpadBottomLiveLastSentY) < 6f) {
+            return;
+        }
+        if (!shizukuDragClient.moveTouchSwipe(trackpadBottomLiveX, targetY)) {
+            if (trackpadGestureController != null) {
+                trackpadGestureController.onEdgeStripCancel();
+            } else {
+                finishTrackpadBottomLive(TrackpadGestureController.BottomEdgeOutcome.CANCEL);
+            }
+            return;
+        }
+        trackpadBottomLiveLastSentY = targetY;
+        trackpadBottomLiveLastMoveInjectMs = now;
+    }
+
+    private void onTrackpadBottomLiveRecentsReady() {
+        recordTrackpadGesture("edge_recents_hold");
+        if (!trackpadBottomLiveActive || shizukuDragClient == null) {
+            return;
+        }
+        trackpadBottomLiveRecentsHeld = true;
+        int realH = readRealScreenDimension(false);
+        float recentsY = TrackpadPointerController.computeEdgeBottomLiveY(
+                TrackpadPointerController.EDGE_BOTTOM_LIVE_RECENTS_PROGRESS,
+                realH
+        );
+        if (trackpadBottomLiveLastSentY > recentsY) {
+            if (shizukuDragClient.moveTouchSwipe(trackpadBottomLiveX, recentsY)) {
+                trackpadBottomLiveLastSentY = recentsY;
+                trackpadBottomLiveLastMoveInjectMs = SystemClock.uptimeMillis();
+            }
+        }
+    }
+
+    private void finishTrackpadBottomLive(TrackpadGestureController.BottomEdgeOutcome outcome) {
+        stopTrackpadBottomKernelReader();
+        cancelTrackpadBottomLiveTimeoutRunnable();
+        cancelTrackpadBottomLiveFinishRunnable();
+        boolean wasLive = trackpadBottomLiveActive;
+        boolean fallbackPending = trackpadBottomLiveFallbackPending;
+        trackpadBottomLiveActive = false;
+        trackpadBottomLiveFallbackPending = false;
+        trackpadBottomLiveRecentsHeld = false;
+        trackpadBottomLiveDebugProbeActive = false;
+
+        TrackpadGestureController.BottomEdgeOutcome safeOutcome = outcome != null
+                ? outcome
+                : TrackpadGestureController.BottomEdgeOutcome.CANCEL;
+        switch (safeOutcome) {
+            case HOME:
+                recordTrackpadGesture("edge_home");
+                break;
+            case RECENTS:
+                recordTrackpadGesture("edge_recents");
+                break;
+            case CANCEL:
+            default:
+                recordTrackpadGesture("edge_bottom_live_cancel");
+                break;
+        }
+        if (wasLive && shizukuDragClient != null && shizukuDragClient.isTouchSwipeActive()) {
+            final int realH = readRealScreenDimension(false);
+            final float injectX = trackpadBottomLiveX;
+            if (safeOutcome == TrackpadGestureController.BottomEdgeOutcome.HOME) {
+                final float homeY = TrackpadPointerController.computeEdgeBottomLiveY(1.0f, realH);
+                if (trackpadBottomLiveLastSentY > homeY + 4f) {
+                    float midY = (trackpadBottomLiveLastSentY + homeY) * 0.5f;
+                    shizukuDragClient.moveTouchSwipe(injectX, midY);
+                    trackpadBottomLiveLastSentY = midY;
+                    trackpadBottomLiveFinishRunnable = new Runnable() {
+                        @Override
+                        public void run() {
+                            trackpadBottomLiveFinishRunnable = null;
+                            if (shizukuDragClient != null && shizukuDragClient.isTouchSwipeActive()) {
+                                shizukuDragClient.moveTouchSwipe(injectX, homeY);
+                                shizukuDragClient.endTouchSwipe(injectX, homeY);
+                            }
+                        }
+                    };
+                    mainHandler.postDelayed(
+                            trackpadBottomLiveFinishRunnable,
+                            TRACKPAD_EDGE_BOTTOM_HOME_FINISH_STEP_MS
+                    );
+                } else {
+                    shizukuDragClient.endTouchSwipe(
+                            injectX,
+                            Math.min(homeY, trackpadBottomLiveLastSentY)
+                    );
+                }
+            } else if (safeOutcome == TrackpadGestureController.BottomEdgeOutcome.RECENTS) {
+                shizukuDragClient.endTouchSwipe(injectX, trackpadBottomLiveLastSentY);
+            } else {
+                final float overshootY =
+                        TrackpadPointerController.computeEdgeBottomCancelOvershootY(realH);
+                if (trackpadBottomLiveLastSentY < overshootY - 40f) {
+                    float midY = (trackpadBottomLiveLastSentY + overshootY) * 0.5f;
+                    shizukuDragClient.moveTouchSwipe(injectX, midY);
+                    trackpadBottomLiveLastSentY = midY;
+                }
+                trackpadBottomLiveFinishRunnable = new Runnable() {
+                    @Override
+                    public void run() {
+                        if (shizukuDragClient == null || !shizukuDragClient.isTouchSwipeActive()) {
+                            trackpadBottomLiveFinishRunnable = null;
+                            return;
+                        }
+                        shizukuDragClient.moveTouchSwipe(injectX, overshootY);
+                        trackpadBottomLiveLastSentY = overshootY;
+                        trackpadBottomLiveFinishRunnable = new Runnable() {
+                            @Override
+                            public void run() {
+                                trackpadBottomLiveFinishRunnable = null;
+                                if (shizukuDragClient != null
+                                        && shizukuDragClient.isTouchSwipeActive()) {
+                                    shizukuDragClient.endTouchSwipe(injectX, overshootY);
+                                }
+                            }
+                        };
+                        mainHandler.postDelayed(
+                                trackpadBottomLiveFinishRunnable,
+                                TRACKPAD_EDGE_BOTTOM_CANCEL_PAUSE_MS
+                        );
+                    }
+                };
+                mainHandler.postDelayed(
+                        trackpadBottomLiveFinishRunnable,
+                        TRACKPAD_EDGE_BOTTOM_CANCEL_STEP_MS
+                );
+            }
+            return;
+        }
+        if (fallbackPending && safeOutcome != TrackpadGestureController.BottomEdgeOutcome.CANCEL) {
+            if (!PointerAccessibilityService.isServiceActive()) {
+                showTrackpadAccessibilityRequiredNotice();
+                return;
+            }
+            performTrackpadBottomEdgeGesture(
+                    safeOutcome == TrackpadGestureController.BottomEdgeOutcome.RECENTS
+            );
+        }
+    }
+
+    private void performTrackpadBottomEdgeGesture(final boolean forRecents) {
+        int navigationMode = readSystemNavigationMode();
         if (!TrackpadPointerController.shouldUseGestureNavigation(navigationMode, Build.VERSION.SDK_INT)) {
             if (forRecents) {
                 PointerAccessibilityService.performRecents();
@@ -3839,6 +4281,7 @@ public class FloatingButtonService extends Service {
         cancelPendingTrackpadLongPress();
         cancelPendingTrackpadEdgeHold();
         cancelTrackpadEdgePeekRunnable();
+        cancelTrackpadBottomLiveImmediate();
         cancelTrackpadPassthrough(true);
         trackpadEdgePeekAborted = false;
         trackpadEdgePeekSelfCancelIgnored = false;
@@ -3846,9 +4289,10 @@ public class FloatingButtonService extends Service {
             trackpadGestureController.reset();
             trackpadGestureController = null;
         }
-        if (trackpadEdgePeekActive || trackpadEdgePeekStarted) {
-            trackpadEdgePeekActive = false;
-            trackpadEdgePeekStarted = false;
+        boolean hadLiveDrag = trackpadEdgePeekActive || trackpadEdgePeekStarted;
+        trackpadEdgePeekActive = false;
+        trackpadEdgePeekStarted = false;
+        if (hadLiveDrag) {
             PointerAccessibilityService.cancelDrag();
         }
         cancelRealTimeDrag();
@@ -4542,11 +4986,7 @@ public class FloatingButtonService extends Service {
                         performTrackpadBottomEdgeGesture(false);
                         break;
                     case RECENTS:
-                        if (trackpadEdgeStripFingerDown) {
-                            trackpadPendingBottomRecentsOnRelease = true;
-                        } else {
-                            performTrackpadBottomEdgeGesture(true);
-                        }
+                        performTrackpadBottomEdgeGesture(true);
                         break;
                     case NOTIFICATIONS:
                         PointerAccessibilityService.performNotifications();
@@ -4588,6 +5028,22 @@ public class FloatingButtonService extends Service {
                     return;
                 }
                 finishTrackpadEdgeBackPeek(commitBack);
+            }
+
+            @Override
+            public void onEdgeBottomLiveStart() {
+                recordTrackpadGesture("edge_bottom_live_start");
+                startTrackpadBottomLive();
+            }
+
+            @Override
+            public void onEdgeBottomLiveMove(float upwardProgress) {
+                updateTrackpadBottomLiveProgress(upwardProgress);
+            }
+
+            @Override
+            public void onEdgeBottomLiveEnd(TrackpadGestureController.BottomEdgeOutcome outcome) {
+                finishTrackpadBottomLive(outcome);
             }
 
             @Override
@@ -4648,6 +5104,9 @@ public class FloatingButtonService extends Service {
                                 && trackpadEdgeStripAttached
                                 && currentButtonState == StatefulButtonView.State.WORKING) {
                             trackpadGestureController.onEdgeHoldTimeout(SystemClock.uptimeMillis());
+                            if (trackpadGestureController.isEdgeBottomLiveRecentsReady()) {
+                                onTrackpadBottomLiveRecentsReady();
+                            }
                         }
                     }
                 };
@@ -4960,8 +5419,6 @@ public class FloatingButtonService extends Service {
 
     private void setupTrackpadEdgeStripTouchListener(final TrackpadEdgeStripView stripView) {
         stripView.setTouchHandler(new TrackpadEdgeStripView.TouchHandler() {
-            private int activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-            private int activeFingerDeviceId = 0;
             private int nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
             private float nonFingerStartX = 0f;
             private float nonFingerStartY = 0f;
@@ -4972,24 +5429,22 @@ public class FloatingButtonService extends Service {
             @Override
             public boolean onStripTouch(MotionEvent event) {
                 if (!buttonsVisible || !trackpadEdgeStripAttached || trackpadPassthroughActive) {
-                    activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripActiveFingerDeviceId = 0;
                     nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                    trackpadEdgeStripFingerDown = false;
-                    trackpadPendingBottomRecentsOnRelease = false;
                     return false;
                 }
                 if (currentButtonState != StatefulButtonView.State.WORKING) {
-                    activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                    trackpadEdgeStripActiveFingerDeviceId = 0;
                     nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                    trackpadEdgeStripFingerDown = false;
-                    trackpadPendingBottomRecentsOnRelease = false;
                     return false;
                 }
                 switch (event.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN: {
                         int pointerIndex = event.getActionIndex();
                         if (!TrackpadGestureController.isFingerTool(event.getToolType(pointerIndex))) {
-                            if (activeFingerPointerId == MotionEvent.INVALID_POINTER_ID) {
+                            if (trackpadEdgeStripActiveFingerPointerId == MotionEvent.INVALID_POINTER_ID) {
                                 nonFingerPointerId = event.getPointerId(pointerIndex);
                                 nonFingerStartX = resolveEventRawX(event, pointerIndex);
                                 nonFingerStartY = resolveEventRawY(event, pointerIndex);
@@ -5001,16 +5456,26 @@ public class FloatingButtonService extends Service {
                             return false;
                         }
                         nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                        activeFingerPointerId = event.getPointerId(pointerIndex);
-                        activeFingerDeviceId = event.getDeviceId();
-                        trackpadEdgeStripFingerDown = true;
-                        trackpadPendingBottomRecentsOnRelease = false;
+                        trackpadEdgeStripActiveFingerPointerId = event.getPointerId(pointerIndex);
+                        trackpadEdgeStripActiveFingerDeviceId = event.getDeviceId();
                         trackpadEdgeStripTouchCount++;
                         float rawX = resolveEventRawX(event, pointerIndex);
                         float rawY = resolveEventRawY(event, pointerIndex);
                         trackpadEdgeTouchRawY = rawY;
                         if (trackpadGestureController != null) {
                             TrackpadGestureController.EdgeSide side = classifyEdgeStripTouchSide(rawX, rawY);
+                            if (side == TrackpadGestureController.EdgeSide.BOTTOM) {
+                                cancelTrackpadBottomLiveImmediate();
+                                trackpadEdgeStripActiveFingerPointerId = event.getPointerId(pointerIndex);
+                                trackpadEdgeStripActiveFingerDeviceId = event.getDeviceId();
+                                if (trackpadEdgeStripActiveFingerDeviceId > 0
+                                        && readSystemNavigationMode() == 2
+                                        && Build.VERSION.SDK_INT
+                                                >= TrackpadPointerController.MIN_LIVE_BOTTOM_GESTURE_API_LEVEL
+                                        && isBottomLiveShizukuReady()) {
+                                    startTrackpadBottomKernelReader(rawX, rawY);
+                                }
+                            }
                             trackpadGestureController.onEdgeStripDown(
                                     side,
                                     rawX,
@@ -5021,11 +5486,11 @@ public class FloatingButtonService extends Service {
                         return true;
                     }
                     case MotionEvent.ACTION_POINTER_DOWN:
-                        return activeFingerPointerId != MotionEvent.INVALID_POINTER_ID
+                        return trackpadEdgeStripActiveFingerPointerId != MotionEvent.INVALID_POINTER_ID
                                 || nonFingerPointerId != MotionEvent.INVALID_POINTER_ID;
                     case MotionEvent.ACTION_MOVE: {
-                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
-                            int activeIndex = event.findPointerIndex(activeFingerPointerId);
+                        if (trackpadEdgeStripActiveFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int activeIndex = event.findPointerIndex(trackpadEdgeStripActiveFingerPointerId);
                             if (activeIndex < 0
                                     || !TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
                                 return false;
@@ -5036,6 +5501,10 @@ public class FloatingButtonService extends Service {
                                         resolveEventRawY(event, activeIndex),
                                         event.getEventTime()
                                 );
+                                if (!trackpadGestureController.isEdgeBottomPending()
+                                        && !trackpadGestureController.isEdgeBottomLive()) {
+                                    stopTrackpadBottomKernelReader();
+                                }
                             }
                             return true;
                         }
@@ -5052,22 +5521,17 @@ public class FloatingButtonService extends Service {
                     case MotionEvent.ACTION_POINTER_UP: {
                         int pointerIndex = event.getActionIndex();
                         int pointerId = event.getPointerId(pointerIndex);
-                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
-                            if (pointerId == activeFingerPointerId) {
-                                activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                                trackpadEdgeStripFingerDown = false;
+                        if (trackpadEdgeStripActiveFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            if (pointerId == trackpadEdgeStripActiveFingerPointerId) {
+                                trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                                trackpadEdgeStripActiveFingerDeviceId = 0;
+                                stopTrackpadBottomKernelReader();
                                 if (trackpadGestureController != null) {
                                     trackpadGestureController.onEdgeStripUp(
                                             resolveEventRawX(event, pointerIndex),
                                             resolveEventRawY(event, pointerIndex),
                                             event.getEventTime()
                                     );
-                                }
-                                if (trackpadPendingBottomRecentsOnRelease) {
-                                    trackpadPendingBottomRecentsOnRelease = false;
-                                    if (PointerAccessibilityService.isServiceActive()) {
-                                        performTrackpadBottomEdgeGesture(true);
-                                    }
                                 }
                             }
                             return true;
@@ -5091,10 +5555,11 @@ public class FloatingButtonService extends Service {
                         return false;
                     }
                     case MotionEvent.ACTION_UP: {
-                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
-                            int activeIndex = event.findPointerIndex(activeFingerPointerId);
-                            activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                            trackpadEdgeStripFingerDown = false;
+                        if (trackpadEdgeStripActiveFingerPointerId != MotionEvent.INVALID_POINTER_ID) {
+                            int activeIndex = event.findPointerIndex(trackpadEdgeStripActiveFingerPointerId);
+                            trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            trackpadEdgeStripActiveFingerDeviceId = 0;
+                            stopTrackpadBottomKernelReader();
                             if (trackpadGestureController != null) {
                                 if (activeIndex >= 0
                                         && TrackpadGestureController.isFingerTool(event.getToolType(activeIndex))) {
@@ -5105,12 +5570,6 @@ public class FloatingButtonService extends Service {
                                     );
                                 } else {
                                     trackpadGestureController.onEdgeStripCancel();
-                                }
-                            }
-                            if (trackpadPendingBottomRecentsOnRelease) {
-                                trackpadPendingBottomRecentsOnRelease = false;
-                                if (PointerAccessibilityService.isServiceActive()) {
-                                    performTrackpadBottomEdgeGesture(true);
                                 }
                             }
                             return true;
@@ -5142,20 +5601,30 @@ public class FloatingButtonService extends Service {
                                 trackpadEdgePeekSelfCancelIgnored,
                                 SystemClock.uptimeMillis() - trackpadEdgePeekStartUptimeMs,
                                 TRACKPAD_EDGE_PEEK_SELF_CANCEL_WINDOW_MS,
-                                activeFingerDeviceId,
+                                trackpadEdgeStripActiveFingerDeviceId,
                                 event.getDeviceId()
                         )) {
                             trackpadEdgePeekSelfCancelIgnored = true;
                             return true;
                         }
-                        if (activeFingerPointerId != MotionEvent.INVALID_POINTER_ID
+                        if (trackpadEdgeStripActiveFingerDeviceId > 0
+                                && trackpadBottomKernelSessionId != 0L
+                                && shizukuTouchEventReader != null
+                                && shizukuTouchEventReader.isSessionActive(trackpadBottomKernelSessionId)
+                                && trackpadGestureController != null
+                                && trackpadGestureController.isEdgeBottomLive()) {
+                            trackpadBottomKernelPilfered = true;
+                            trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                            trackpadEdgeStripActiveFingerDeviceId = 0;
+                            return true;
+                        }
+                        stopTrackpadBottomKernelReader();
+                        if (trackpadEdgeStripActiveFingerPointerId != MotionEvent.INVALID_POINTER_ID
                                 && trackpadGestureController != null) {
                             trackpadGestureController.onEdgeStripCancel();
                         }
-                        trackpadEdgeStripFingerDown = false;
-                        trackpadPendingBottomRecentsOnRelease = false;
-                        activeFingerPointerId = MotionEvent.INVALID_POINTER_ID;
-                        activeFingerDeviceId = 0;
+                        trackpadEdgeStripActiveFingerPointerId = MotionEvent.INVALID_POINTER_ID;
+                        trackpadEdgeStripActiveFingerDeviceId = 0;
                         nonFingerPointerId = MotionEvent.INVALID_POINTER_ID;
                         return false;
                     default:
@@ -5872,6 +6341,7 @@ public class FloatingButtonService extends Service {
 
                 if (FloatingButtonService.this.currentButtonState == StatefulButtonView.State.EDITING) {
                     cancelPendingTrackpadLongPress();
+                    cancelTrackpadBottomLiveImmediate();
                     if (trackpadGestureController != null) {
                         trackpadGestureController.onCancel();
                     }
@@ -6145,6 +6615,11 @@ public class FloatingButtonService extends Service {
         swipeModifierLocked = false;
         cancelActiveSwipeTrace();
         cancelTrackpadGestures();
+        unregisterEvdevProbeObserver();
+        if (shizukuTouchEventReader != null) {
+            shizukuTouchEventReader.release();
+            shizukuTouchEventReader = null;
+        }
         if (shizukuDragClient != null) {
             shizukuDragClient.release();
             shizukuDragClient = null;
@@ -6207,6 +6682,9 @@ public class FloatingButtonService extends Service {
                     ? (trackpadEdgeStripParams.x + "," + trackpadEdgeStripParams.y
                     + "," + trackpadEdgeStripParams.width + "," + trackpadEdgeStripParams.height)
                     : "-";
+            String evdevPath = shizukuTouchEventReader != null
+                    ? shizukuTouchEventReader.getCachedDevicePath()
+                    : null;
             writer.println("SugarType-trackpad: visible=" + (trackpadViewsVisible ? "si" : "no")
                     + " panel=" + (trackpadPanelAttached ? "si" : "no")
                     + " franja=" + (trackpadEdgeStripAttached ? "si" : "no")
@@ -6223,7 +6701,10 @@ public class FloatingButtonService extends Service {
                     + " a11y=" + (PointerAccessibilityService.isServiceActive() ? "si" : "no")
                     + " aviso=" + trackpadA11yNoticeCount
                     + " shizuku=" + (shizukuDragClient != null && shizukuDragClient.isLiveReady() ? "si" : "no")
-                    + " drag_modo=" + (realTimeDragController != null ? realTimeDragController.getModeDumpValue() : "-"));
+                    + " drag_modo=" + (realTimeDragController != null ? realTimeDragController.getModeDumpValue() : "-")
+                    + " evdev_activo=" + (shizukuTouchEventReader != null && shizukuTouchEventReader.isSessionActive() ? "si" : "no")
+                    + " evdev_dev=" + (evdevPath != null ? evdevPath : "-")
+                    + " bottom_modo=" + lastTrackpadBottomMode);
             for (FloatingButtonEntry entry : floatingButtons) {
                 if (entry.view.isSuggestionAction()) {
                     int w = entry.view.getCurrentWidthPx();
@@ -6244,6 +6725,166 @@ public class FloatingButtonService extends Service {
                             + " borde=" + entry.suggestionAnchorEdge.name());
                 }
             }
+        }
+    }
+
+    // --- Puente de verificación SOLO debug + sugartype_verificacion=1 (SUG-124) ---
+
+    private boolean isDebugBuild() {
+        try {
+            return (getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private boolean isDebugVerificationProbeEnabled() {
+        if (!isDebugBuild()) {
+            return false;
+        }
+        try {
+            return "1".equals(Settings.Global.getString(
+                    getContentResolver(), EstadoPrueba.AJUSTE));
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    private void registerEvdevProbeObserver() {
+        if (evdevProbeObserver != null) {
+            return;
+        }
+        try {
+            String raw = Settings.Global.getString(getContentResolver(), SETTING_EVDEV_PROBE);
+            if (raw != null && !raw.trim().isEmpty()) {
+                String[] parts = raw.trim().split(":");
+                evdevProbeLastSeq = Integer.parseInt(parts[0].trim());
+            }
+        } catch (RuntimeException ignored) {
+            evdevProbeLastSeq = 0;
+        }
+        evdevProbeObserver = new ContentObserver(mainHandler) {
+            @Override
+            public void onChange(boolean selfChange) {
+                handlePendingEvdevProbeCommand();
+            }
+        };
+        ContentResolver resolver = getContentResolver();
+        resolver.registerContentObserver(
+                Settings.Global.getUriFor(SETTING_EVDEV_PROBE),
+                false,
+                evdevProbeObserver
+        );
+    }
+
+    private void unregisterEvdevProbeObserver() {
+        if (evdevProbeObserver != null) {
+            try {
+                getContentResolver().unregisterContentObserver(evdevProbeObserver);
+            } catch (RuntimeException ignored) {
+                // Ignorar al cerrar.
+            }
+            evdevProbeObserver = null;
+        }
+    }
+
+    private void handlePendingEvdevProbeCommand() {
+        if (!isDebugVerificationProbeEnabled()) {
+            return;
+        }
+        String raw;
+        try {
+            raw = Settings.Global.getString(getContentResolver(), SETTING_EVDEV_PROBE);
+        } catch (RuntimeException e) {
+            return;
+        }
+        if (raw == null || raw.trim().isEmpty()) {
+            return;
+        }
+        String[] parts = raw.trim().split(":");
+        if (parts.length < 2) {
+            return;
+        }
+        final int seq;
+        try {
+            seq = Integer.parseInt(parts[0].trim());
+        } catch (NumberFormatException e) {
+            return;
+        }
+        if (seq <= evdevProbeLastSeq) {
+            return;
+        }
+        evdevProbeLastSeq = seq;
+        String action = parts[1].trim();
+        if ("reader_stop".equals(action)) {
+            stopTrackpadBottomKernelReader();
+            return;
+        }
+        if (!buttonsVisible
+                || !trackpadEdgeStripAttached
+                || currentButtonState != StatefulButtonView.State.WORKING
+                || trackpadGestureController == null) {
+            return;
+        }
+        if ("discover".equals(action)) {
+            ensureTouchEventReader();
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    if (shizukuTouchEventReader != null) {
+                        shizukuTouchEventReader.discoverTouchDeviceSync();
+                    }
+                }
+            }, "SugarType-EvdevDiscover");
+            t.setDaemon(true);
+            t.start();
+            return;
+        }
+        if ("reader_start".equals(action) && parts.length >= 4) {
+            try {
+                float x = Float.parseFloat(parts[2].trim());
+                float y = Float.parseFloat(parts[3].trim());
+                startTrackpadBottomKernelReader(x, y);
+            } catch (NumberFormatException ignored) {
+                // Ignorar comando inválido.
+            }
+            return;
+        }
+        long now = SystemClock.uptimeMillis();
+        if ("sim_down".equals(action) && parts.length >= 4) {
+            try {
+                float x = Float.parseFloat(parts[2].trim());
+                float y = Float.parseFloat(parts[3].trim());
+                cancelTrackpadBottomLiveImmediate();
+                trackpadBottomLiveDebugProbeActive = true;
+                trackpadGestureController.onEdgeStripDown(
+                        TrackpadGestureController.EdgeSide.BOTTOM,
+                        x,
+                        y,
+                        now
+                );
+            } catch (NumberFormatException ignored) {
+                trackpadBottomLiveDebugProbeActive = false;
+            }
+        } else if ("sim_move".equals(action) && parts.length >= 3) {
+            try {
+                float y = Float.parseFloat(parts[2].trim());
+                trackpadGestureController.onEdgeBottomLiveExternalMove(y, now);
+            } catch (NumberFormatException ignored) {
+                // Ignorar comando inválido.
+            }
+        } else if ("sim_up".equals(action) && parts.length >= 3) {
+            try {
+                float y = Float.parseFloat(parts[2].trim());
+                trackpadGestureController.onEdgeBottomLiveExternalUp(y, now);
+            } catch (NumberFormatException ignored) {
+                // Ignorar comando inválido.
+            } finally {
+                trackpadBottomLiveDebugProbeActive = false;
+            }
+        } else if ("sim_cancel".equals(action)) {
+            trackpadGestureController.onEdgeStripCancel();
+            trackpadBottomLiveDebugProbeActive = false;
         }
     }
 }

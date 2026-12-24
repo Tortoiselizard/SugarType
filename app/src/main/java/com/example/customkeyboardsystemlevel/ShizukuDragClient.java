@@ -50,6 +50,10 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
             new MotionEvent.PointerProperties[1];
     private final MotionEvent.PointerCoords[] pointerCoords =
             new MotionEvent.PointerCoords[1];
+    private final MotionEvent.PointerProperties[] touchPointerProperties =
+            new MotionEvent.PointerProperties[1];
+    private final MotionEvent.PointerCoords[] touchPointerCoords =
+            new MotionEvent.PointerCoords[1];
 
     private boolean listenersRegistered = false;
     private boolean dragActive = false;
@@ -58,6 +62,12 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
     private long lastEventTimeMs = 0L;
     private float lastX = 0f;
     private float lastY = 0f;
+
+    private boolean touchSwipeActive = false;
+    private long touchDownTimeMs = 0L;
+    private long touchLastEventTimeMs = 0L;
+    private float touchLastX = 0f;
+    private float touchLastY = 0f;
 
     @Nullable
     private IBinder wrappedInputBinder = null;
@@ -90,6 +100,16 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
         coords.size = 1.0f;
         coords.pressure = 1.0f;
         pointerCoords[0] = coords;
+
+        MotionEvent.PointerProperties touchProps = new MotionEvent.PointerProperties();
+        touchProps.id = 0;
+        touchProps.toolType = MotionEvent.TOOL_TYPE_FINGER;
+        touchPointerProperties[0] = touchProps;
+
+        MotionEvent.PointerCoords touchCoords = new MotionEvent.PointerCoords();
+        touchCoords.size = 1.0f;
+        touchCoords.pressure = 1.0f;
+        touchPointerCoords[0] = touchCoords;
     }
 
     public static Status queryStatus(@NonNull Context context) {
@@ -305,8 +325,116 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
         }
     }
 
+    public boolean isTouchSwipeActive() {
+        synchronized (lock) {
+            return touchSwipeActive;
+        }
+    }
+
+    public boolean startTouchSwipe(float x, float y) {
+        if (!isValidCoord(x, y) || !isLiveReady()) {
+            return false;
+        }
+        synchronized (lock) {
+            if (!ensureInputBinderLocked()) {
+                return false;
+            }
+            if (touchSwipeActive) {
+                releaseTouchSwipeLocked(touchLastX, touchLastY, true);
+            }
+            long now = SystemClock.uptimeMillis();
+            touchDownTimeMs = now;
+            touchLastEventTimeMs = now;
+            touchLastX = x;
+            touchLastY = y;
+
+            if (!injectTouchEventLocked(
+                    touchDownTimeMs,
+                    now,
+                    MotionEvent.ACTION_DOWN,
+                    x,
+                    y,
+                    1.0f
+            )) {
+                return false;
+            }
+            touchSwipeActive = true;
+            return true;
+        }
+    }
+
+    public boolean moveTouchSwipe(float x, float y) {
+        if (!isValidCoord(x, y)) {
+            return false;
+        }
+        synchronized (lock) {
+            if (!touchSwipeActive || !ensureInputBinderLocked()) {
+                touchSwipeActive = false;
+                return false;
+            }
+            long now = nextTouchEventTimeLocked();
+            boolean ok = injectTouchEventLocked(
+                    touchDownTimeMs,
+                    now,
+                    MotionEvent.ACTION_MOVE,
+                    x,
+                    y,
+                    1.0f
+            );
+            if (!ok) {
+                releaseTouchSwipeLocked(touchLastX, touchLastY, true);
+                return false;
+            }
+            touchLastX = x;
+            touchLastY = y;
+            return true;
+        }
+    }
+
+    public boolean endTouchSwipe(float x, float y) {
+        synchronized (lock) {
+            if (!touchSwipeActive) {
+                return false;
+            }
+            if (!isValidCoord(x, y)) {
+                releaseTouchSwipeLocked(touchLastX, touchLastY, true);
+                return false;
+            }
+            if (!ensureInputBinderLocked()) {
+                touchSwipeActive = false;
+                return false;
+            }
+            if (x != touchLastX || y != touchLastY) {
+                long moveTime = nextTouchEventTimeLocked();
+                injectTouchEventLocked(
+                        touchDownTimeMs,
+                        moveTime,
+                        MotionEvent.ACTION_MOVE,
+                        x,
+                        y,
+                        1.0f
+                );
+            }
+            return releaseTouchSwipeLocked(x, y, false);
+        }
+    }
+
+    public void cancelTouchSwipe() {
+        synchronized (lock) {
+            if (!touchSwipeActive) {
+                return;
+            }
+            if (!ensureInputBinderLocked()) {
+                touchSwipeActive = false;
+                return;
+            }
+            releaseTouchSwipeLocked(touchLastX, touchLastY, true);
+        }
+    }
+
     public void release() {
         cancelDrag();
+        cancelTouchSwipe();
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
             return;
         }
@@ -418,7 +546,82 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
         return now;
     }
 
+    private long nextTouchEventTimeLocked() {
+        long now = SystemClock.uptimeMillis();
+        if (now < touchLastEventTimeMs) {
+            now = touchLastEventTimeMs;
+        }
+        touchLastEventTimeMs = now;
+        return now;
+    }
+
+    private boolean releaseTouchSwipeLocked(float x, float y, boolean cancel) {
+        long upTime = nextTouchEventTimeLocked();
+        int finalAction = cancel ? MotionEvent.ACTION_CANCEL : MotionEvent.ACTION_UP;
+        boolean ok = injectTouchEventLocked(
+                touchDownTimeMs,
+                upTime,
+                finalAction,
+                x,
+                y,
+                0.0f
+        );
+        touchSwipeActive = false;
+        return ok;
+    }
+
+    private boolean injectTouchEventLocked(
+            long downTime,
+            long eventTime,
+            int action,
+            float x,
+            float y,
+            float pressure
+    ) {
+        return injectMotionEventLocked(
+                touchPointerProperties,
+                touchPointerCoords,
+                InputDevice.SOURCE_TOUCHSCREEN,
+                downTime,
+                eventTime,
+                action,
+                x,
+                y,
+                0,
+                pressure,
+                0
+        );
+    }
+
     private boolean injectMouseEventLocked(
+            long downTime,
+            long eventTime,
+            int action,
+            float x,
+            float y,
+            int buttonState,
+            float pressure,
+            int actionButton
+    ) {
+        return injectMotionEventLocked(
+                pointerProperties,
+                pointerCoords,
+                InputDevice.SOURCE_MOUSE,
+                downTime,
+                eventTime,
+                action,
+                x,
+                y,
+                buttonState,
+                pressure,
+                actionButton
+        );
+    }
+
+    private boolean injectMotionEventLocked(
+            MotionEvent.PointerProperties[] props,
+            MotionEvent.PointerCoords[] coords,
+            int source,
             long downTime,
             long eventTime,
             int action,
@@ -431,23 +634,23 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
         if (wrappedInputBinder == null) {
             return false;
         }
-        pointerCoords[0].x = x;
-        pointerCoords[0].y = y;
-        pointerCoords[0].pressure = pressure;
+        coords[0].x = x;
+        coords[0].y = y;
+        coords[0].pressure = pressure;
         MotionEvent event = MotionEvent.obtain(
                 downTime,
                 eventTime,
                 action,
                 1,
-                pointerProperties,
-                pointerCoords,
+                props,
+                coords,
                 0,
                 buttonState,
                 1.0f,
                 1.0f,
                 0,
                 0,
-                InputDevice.SOURCE_MOUSE,
+                source,
                 0
         );
         if (event == null) {
@@ -544,6 +747,7 @@ public final class ShizukuDragClient implements RealTimeDragController.LiveDragB
             injectTransactionCode = null;
             dragActive = false;
             buttonPressSent = false;
+            touchSwipeActive = false;
         }
     }
 

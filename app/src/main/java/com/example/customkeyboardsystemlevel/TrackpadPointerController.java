@@ -10,6 +10,11 @@ public final class TrackpadPointerController {
     public static final float DEFAULT_SENSITIVITY = 1.6f;
     public static final float MIN_SENSITIVITY = 0.25f;
     public static final float MAX_SENSITIVITY = 5.0f;
+    public static final float EDGE_BOTTOM_HOME_RATIO = 0.40f;
+    public static final float EDGE_BOTTOM_RECENTS_RATIO = 0.58f;
+    public static final float EDGE_BOTTOM_LIVE_RECENTS_PROGRESS = 0.70f;
+    public static final float EDGE_BOTTOM_CANCEL_OVERSHOOT_PX = 6f;
+    public static final int MIN_LIVE_BOTTOM_GESTURE_API_LEVEL = 23;
 
     private int screenWidthPx;
     private int screenHeightPx;
@@ -344,9 +349,35 @@ public final class TrackpadPointerController {
         float maxY = Math.max(0f, screenHeightPx - 1f);
         float centerX = maxX * 0.5f;
         float startY = maxY;
-        float endRatio = forRecents ? 0.58f : 0.40f;
+        float endRatio = forRecents ? EDGE_BOTTOM_RECENTS_RATIO : EDGE_BOTTOM_HOME_RATIO;
         float endY = maxY * endRatio;
         return new float[]{centerX, startY, endY};
+    }
+
+    /**
+     * Mapea el progreso vertical {@code [0..1]} hacia arriba desde el borde físico inferior
+     * {@code screenHeightPx - 1} ({@code 0.0}) hasta la altura objetivo de Inicio ({@code 1.0}, ~40 %),
+     * pasando por la altura de Recientes ({@code 0.70}, ~58 %) (SUG-124).
+     */
+    public static float computeEdgeBottomLiveY(float upwardProgress, int screenHeightPx) {
+        if (screenHeightPx <= 1) {
+            return 0f;
+        }
+        float maxY = screenHeightPx - 1f;
+        float clamped = clamp(upwardProgress, 0f, 1f);
+        float minY = maxY * EDGE_BOTTOM_HOME_RATIO;
+        return maxY - (maxY - minY) * clamped;
+    }
+
+    /**
+     * Devuelve la coordenada Y de aterrizaje cerca del borde inferior ({@code H - 6}) verificada
+     * en HyperOS para cancelar la animación en vivo sin salir de la app (SUG-124).
+     */
+    public static float computeEdgeBottomCancelOvershootY(int screenHeightPx) {
+        if (screenHeightPx <= 1) {
+            return 0f;
+        }
+        return Math.max(0f, screenHeightPx - EDGE_BOTTOM_CANCEL_OVERSHOOT_PX);
     }
 
     /**
@@ -355,5 +386,25 @@ public final class TrackpadPointerController {
      */
     public static boolean shouldUseGestureNavigation(int navigationMode, int apiLevel) {
         return navigationMode == 2 && apiLevel >= 24;
+    }
+
+    /**
+     * Devuelve {@code true} cuando el teléfono usa navegación por gestos ({@code navigation_mode == 2}),
+     * la API soporta Shizuku (API >= 23), el canal en vivo por Shizuku está listo, el toque
+     * proviene de un dispositivo táctil físico ({@code downDeviceId > 0}) y el lector temporal
+     * {@code /dev/input/eventX} está activo (SUG-124). Si falla cualquiera, cae al respaldo SUG-115.
+     */
+    public static boolean shouldUseLiveBottomEdgeGesture(
+            int navigationMode,
+            int apiLevel,
+            boolean shizukuLiveReady,
+            int downDeviceId,
+            boolean kernelReaderActive
+    ) {
+        return shizukuLiveReady
+                && downDeviceId > 0
+                && kernelReaderActive
+                && navigationMode == 2
+                && apiLevel >= MIN_LIVE_BOTTOM_GESTURE_API_LEVEL;
     }
 }

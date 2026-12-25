@@ -35,6 +35,9 @@ import android.widget.Toast;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
+import com.example.customkeyboardsystemlevel.clipboard.ClipboardHistoryManager;
+import com.example.customkeyboardsystemlevel.clipboard.ClipboardPanelController;
+import com.example.customkeyboardsystemlevel.clipboard.SharedPrefsClipboardStorage;
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.ButtonStyle;
@@ -113,6 +116,8 @@ public class FloatingButtonService extends Service {
     private final EnumMap<ModifierKey, ModifierStateManager.ModifierState> currentModifierStates =
             new EnumMap<>(ModifierKey.class);
     private ArrayList<Integer> currentItems = null;
+    private ClipboardPanelController clipboardPanelController = null;
+    private ClipboardHistoryManager clipboardPanelHistoryManager = null;
     private boolean buttonsVisible = false;
     private int viewCreationCount = 0;
     
@@ -506,6 +511,7 @@ public class FloatingButtonService extends Service {
             }
 
             if (this.currentButtonState == StatefulButtonView.State.EDITING) {
+                hideClipboardPanel();
                 cancelPendingTrackpadLongPress();
                 cancelTrackpadBottomLiveImmediate();
                 if (trackpadGestureController != null) {
@@ -761,6 +767,9 @@ public class FloatingButtonService extends Service {
             return;
         }
         removeAllFloatingViews();
+        hideClipboardPanel();
+        clipboardPanelController = null;
+        clipboardPanelHistoryManager = null;
         buttonsVisible = false;
         editingOrientation = null;
         editingLayoutId = null;
@@ -1205,6 +1214,59 @@ public class FloatingButtonService extends Service {
         CustomKeyboardApp.cancelVoiceDictationOnEditing();
     }
 
+    static void toggleClipboardPanel(ClipboardHistoryManager historyManager) {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.toggleClipboardPanelInternal(historyManager);
+        } else {
+            service.mainHandler.post(() -> service.toggleClipboardPanelInternal(historyManager));
+        }
+    }
+
+    static void closeClipboardPanel() {
+        WeakReference<FloatingButtonService> ref = activeInstanceRef;
+        FloatingButtonService service = (ref != null) ? ref.get() : null;
+        if (service == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            service.hideClipboardPanel();
+        } else {
+            service.mainHandler.post(service::hideClipboardPanel);
+        }
+    }
+
+    private void toggleClipboardPanelInternal(ClipboardHistoryManager historyManager) {
+        if (currentButtonState == StatefulButtonView.State.EDITING || !buttonsVisible || windowManager == null) {
+            hideClipboardPanel();
+            return;
+        }
+        ClipboardHistoryManager resolvedManager = historyManager != null
+                ? historyManager
+                : new ClipboardHistoryManager(new SharedPrefsClipboardStorage(this));
+        if (clipboardPanelController == null || clipboardPanelHistoryManager != resolvedManager) {
+            hideClipboardPanel();
+            clipboardPanelHistoryManager = resolvedManager;
+            clipboardPanelController = new ClipboardPanelController(
+                    this,
+                    windowManager,
+                    resolvedManager,
+                    CustomKeyboardApp::commitClipboardText
+            );
+        }
+        clipboardPanelController.toggle();
+    }
+
+    private void hideClipboardPanel() {
+        if (clipboardPanelController != null) {
+            clipboardPanelController.hide();
+        }
+    }
+
     private void applyVoiceDictationListening(boolean listening) {
         boolean effectiveListening = VoiceDictationPolicy.shouldAllowListeningInState(
                 listening,
@@ -1493,6 +1555,7 @@ public class FloatingButtonService extends Service {
         cancelPendingMount();
         hideEditSizeBar();
         hideTrackpadViews();
+        hideClipboardPanel();
         currentModifierStates.clear();
         swipeTypingModeActive = false;
         latestSwipeTypingModeActive = false;
@@ -1579,6 +1642,7 @@ public class FloatingButtonService extends Service {
         cancelPendingMount();
         hideEditSizeBar();
         hideTrackpadViews();
+        hideClipboardPanel();
         for (FloatingButtonEntry entry : floatingButtons) {
             if (entry.view != null) {
                 entry.view.setModifierPressed(false);
@@ -6939,6 +7003,9 @@ public class FloatingButtonService extends Service {
         latestVoiceDictationListening = false;
         activeLayerId = null;
         removeAllFloatingViews();
+        hideClipboardPanel();
+        clipboardPanelController = null;
+        clipboardPanelHistoryManager = null;
         buttonsVisible = false;
 
         if (dataUpdateReceiver != null) {

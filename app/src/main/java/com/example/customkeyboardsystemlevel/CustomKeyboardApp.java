@@ -689,9 +689,11 @@ public class CustomKeyboardApp extends InputMethodService {
         resetSwipeTypingMode();
         swipeAlternativeTracker.clear();
         if (!floatingButtonsVisible) {
+            FloatingButtonService.closeClipboardPanel();
             return;
         }
         floatingButtonsVisible = false;
+        FloatingButtonService.closeClipboardPanel();
         clearAllModifiers();
         activeLayerController.resetToBase();
         if (floatingServiceRequested) {
@@ -1097,7 +1099,10 @@ public class CustomKeyboardApp extends InputMethodService {
             return;
         }
         if (type == ActionType.CLIPBOARD) {
-            // El panel flotante del portapapeles se implementa en SUG-132.
+            if (clipboardMonitor != null) {
+                clipboardMonitor.captureCurrentClip();
+            }
+            FloatingButtonService.toggleClipboardPanel(clipboardHistoryManager);
             return;
         }
         if (type == ActionType.VOICE_DICTATION) {
@@ -1618,6 +1623,22 @@ public class CustomKeyboardApp extends InputMethodService {
         if (ic != null) {
             ic.commitText(textToWrite, 1);
             EstadoPrueba.escrito(); // señal de pruebas (SUG-37): solo suma una cuenta
+        }
+    }
+
+    static void commitClipboardText(String textToWrite) {
+        if (textToWrite == null || textToWrite.isEmpty()) {
+            return;
+        }
+        WeakReference<CustomKeyboardApp> ref = activeAppRef;
+        CustomKeyboardApp app = (ref != null) ? ref.get() : null;
+        if (app == null) {
+            return;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            app.commitKeyText(textToWrite);
+        } else {
+            new Handler(Looper.getMainLooper()).post(() -> app.commitKeyText(textToWrite));
         }
     }
 

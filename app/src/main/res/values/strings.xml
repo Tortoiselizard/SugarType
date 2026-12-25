@@ -244,4 +244,17 @@
     <string name="voice_dictation_service_unavailable">El dictado por voz no está disponible en este teléfono.</string>
     <string name="voice_dictation_password_blocked">El dictado por voz no está disponible en contraseñas.</string>
     <string name="voice_dictation_error_generic">No se pudo completar el dictado por voz.</string>
+
+    <string name="clipboard_panel_title">Portapapeles</string>
+    <string name="clipboard_panel_clear">Limpiar</string>
+    <string name="clipboard_panel_close">Cerrar portapapeles</string>
+    <string name="clipboard_panel_close_symbol">✕</string>
+    <string name="clipboard_section_pinned">Fijados</string>
+    <string name="clipboard_section_recent">Recientes</string>
+    <string name="clipboard_empty_icon">📋</string>
+    <string name="clipboard_empty_title">El portapapeles está vacío</string>
+    <string name="clipboard_empty_subtitle">Los textos que copies aparecerán aquí.</string>
+    <string name="clipboard_action_pin">Fijar o desfijar elemento</string>
+    <string name="clipboard_action_pin_symbol">📌</string>
+    <string name="clipboard_action_delete">Borrar elemento</string>
 </resources>

@@ -26,6 +26,7 @@ public final class TrackpadGestureController {
     public static final float DEFAULT_EDGE_MARGIN_DP = 18f;
     public static final float DEFAULT_EDGE_SWIPE_MIN_DP = 36f;
     public static final float DEFAULT_TAP_SLOP_DP = 8f;
+    public static final float MIN_TAP_SLOP_DP = 12f;
     public static final float DEFAULT_DOUBLE_TAP_SLOP_DP = 36f;
     public static final long DEFAULT_MAX_TAP_DURATION_MS = 220L;
     public static final long DEFAULT_DOUBLE_TAP_TIMEOUT_MS = 220L;
@@ -1100,10 +1101,11 @@ public final class TrackpadGestureController {
     }
 
     private static float resolveTapSlopPx(float density, float tapSlopPx) {
+        float minTapSlopPx = MIN_TAP_SLOP_DP * safeDensity(density);
         if (Float.isFinite(tapSlopPx) && tapSlopPx > 0f) {
-            return tapSlopPx;
+            return Math.max(tapSlopPx, minTapSlopPx);
         }
-        return DEFAULT_TAP_SLOP_DP * safeDensity(density);
+        return minTapSlopPx;
     }
 
     private static float sanitizeFinite(float value, float fallback) {

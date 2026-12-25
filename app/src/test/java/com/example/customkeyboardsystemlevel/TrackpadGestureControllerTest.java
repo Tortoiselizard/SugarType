@@ -708,7 +708,7 @@ public class TrackpadGestureControllerTest {
         TrackpadGestureController negative = new TrackpadGestureController(DENSITY, -10f, listener);
         TrackpadGestureController nan = new TrackpadGestureController(DENSITY, Float.NaN, listener);
 
-        float expectedDefault = TrackpadGestureController.DEFAULT_TAP_SLOP_DP * DENSITY;
+        float expectedDefault = TrackpadGestureController.MIN_TAP_SLOP_DP * DENSITY;
         assertEquals(expectedDefault, zero.getTapSlopPx(), 0.001f);
         assertEquals(expectedDefault, negative.getTapSlopPx(), 0.001f);
         assertEquals(expectedDefault, nan.getTapSlopPx(), 0.001f);
@@ -1731,5 +1731,28 @@ public class TrackpadGestureControllerTest {
         assertFalse(controller.isLongPressing());
         assertEquals(1, listener.secondDownHoldCancels);
         assertEquals(3, listener.longPressStarts);
+    }
+
+    @Test
+    public void quickTapWithRealisticFingerDriftWithinTrackpadSlopFiresSingleClick() {
+        // Simula ViewConfiguration.getScaledTouchSlop() = 8 dp (16 px con DENSITY = 2f):
+        // TrackpadGestureController debe aplicar el piso mínimo de 12 dp (24 px) para absorber
+        // el micro-desplazamiento del dedo al tocar rápido (SUG-126).
+        TrackpadGestureController trackpad = new TrackpadGestureController(DENSITY, 8f * DENSITY, listener);
+
+        trackpad.onDown(260f, 170f, 300f, 500f, PANEL_W, PANEL_H, 1000L);
+        trackpad.onMove(315f, 514f, 275f, 184f, 1045L); // hypot(15, 14) = 20.5 px (entre 8 dp y 12 dp)
+        trackpad.onUp(315f, 514f, 1090L);
+
+        assertTrue(trackpad.isWaitingDoubleTap());
+        assertEquals(1, listener.pendingClickSchedules);
+        assertEquals(0, listener.absoluteMoves.size());
+        assertEquals(0, listener.singleClicks);
+
+        trackpad.onPendingClickTimeout(1310L);
+
+        assertFalse(trackpad.isWaitingDoubleTap());
+        assertEquals(1, listener.singleClicks);
+        assertEquals(0, listener.absoluteMoves.size());
     }
 }

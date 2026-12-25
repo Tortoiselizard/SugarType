@@ -360,4 +360,16 @@ public class PointerActionControllerTest {
 
         assertFalse(PointerAccessibilityService.performRecents());
     }
+
+    @Test
+    public void performClickDispatchesAtExactPointerCoordinatesWithDefaultDuration() {
+        FakeBackend backend = new FakeBackend();
+        PointerActionController controller = new PointerActionController(backend);
+
+        assertTrue(controller.performClick(911f, 207f));
+        assertEquals(1, backend.clickCalls);
+        assertEquals(911f, backend.lastX, 0.001f);
+        assertEquals(207f, backend.lastY, 0.001f);
+        assertEquals(PointerActionController.DEFAULT_CLICK_DURATION_MS, backend.lastDurationMs);
+    }
 }

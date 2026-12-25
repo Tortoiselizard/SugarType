@@ -25,6 +25,9 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.core.view.WindowCompat;
 
+import com.example.customkeyboardsystemlevel.clipboard.ClipboardHistoryManager;
+import com.example.customkeyboardsystemlevel.clipboard.ClipboardMonitor;
+import com.example.customkeyboardsystemlevel.clipboard.SharedPrefsClipboardStorage;
 import com.example.customkeyboardsystemlevel.config.ActionType;
 import com.example.customkeyboardsystemlevel.config.ButtonConfig;
 import com.example.customkeyboardsystemlevel.config.GestureType;
@@ -112,6 +115,8 @@ public class CustomKeyboardApp extends InputMethodService {
     private UserBigramStore userBigramStore;
     private VoiceDictationCoordinator voiceDictationCoordinator;
     private Toast voiceDictationToast;
+    private ClipboardHistoryManager clipboardHistoryManager;
+    private ClipboardMonitor clipboardMonitor;
 
     static boolean isServiceRunning() {
         WeakReference<CustomKeyboardApp> ref = activeAppRef;
@@ -306,6 +311,9 @@ public class CustomKeyboardApp extends InputMethodService {
                 () -> VoicePermissionHelper.hasRecordAudioPermission(this),
                 createVoiceDictationHost()
         );
+        clipboardHistoryManager = new ClipboardHistoryManager(new SharedPrefsClipboardStorage(this));
+        clipboardMonitor = new ClipboardMonitor(this, clipboardHistoryManager);
+        clipboardMonitor.start();
     }
 
     @Override
@@ -352,6 +360,9 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onStartInput(EditorInfo attribute, boolean restarting) {
         super.onStartInput(attribute, restarting);
+        if (clipboardMonitor != null) {
+            clipboardMonitor.captureCurrentClip();
+        }
         cancelVoiceDictationSession();
         swipeAlternativeTracker.clear();
         hasActiveSelection = hasInitialSelection(attribute);
@@ -693,6 +704,11 @@ public class CustomKeyboardApp extends InputMethodService {
     @Override
     public void onDestroy() {
         super.onDestroy();
+        if (clipboardMonitor != null) {
+            clipboardMonitor.stop();
+            clipboardMonitor = null;
+        }
+        clipboardHistoryManager = null;
         releaseVoiceDictationCoordinator();
         clearAllModifiers();
         resetSwipeTypingMode();

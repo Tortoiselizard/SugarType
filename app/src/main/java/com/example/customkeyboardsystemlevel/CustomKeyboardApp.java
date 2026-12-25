@@ -1080,6 +1080,10 @@ public class CustomKeyboardApp extends InputMethodService {
         if (type == ActionType.REPEAT_PRIMARY) {
             return;
         }
+        if (type == ActionType.CLIPBOARD) {
+            // El panel flotante del portapapeles se implementa en SUG-132.
+            return;
+        }
         if (type == ActionType.VOICE_DICTATION) {
             handleVoiceDictationAction();
             return;

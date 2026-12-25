@@ -76,6 +76,7 @@ public final class ActionPickerDialog {
     private TextView buttonTypeSuggestion;
     private TextView buttonTypeSwipeTypingMode;
     private TextView buttonTypeVoiceDictation;
+    private TextView buttonTypeClipboard;
     private TextView buttonTypeRepeatPrimary;
 
     private View panelNone;
@@ -88,6 +89,7 @@ public final class ActionPickerDialog {
     private View panelSuggestion;
     private View panelSwipeTypingMode;
     private View panelVoiceDictation;
+    private View panelClipboard;
 
     private EditText editTextActionValue;
     private TextView tabKeyNav;
@@ -282,8 +284,9 @@ public final class ActionPickerDialog {
         buttonTypeSuggestion = root.findViewById(R.id.buttonTypeSuggestion);
         buttonTypeSwipeTypingMode = root.findViewById(R.id.buttonTypeSwipeTypingMode);
         buttonTypeVoiceDictation = root.findViewById(R.id.buttonTypeVoiceDictation);
+        buttonTypeClipboard = root.findViewById(R.id.buttonTypeClipboard);
         buttonTypeRepeatPrimary = root.findViewById(R.id.buttonTypeRepeatPrimary);
-        View typeGridRow5 = root.findViewById(R.id.typeGridRow5);
+        View typeGridRow6 = root.findViewById(R.id.typeGridRow6);
 
         buttonTypeNone.setOnClickListener(v -> selectType(ActionType.NONE));
         buttonTypeText.setOnClickListener(v -> selectType(ActionType.TEXT));
@@ -294,18 +297,13 @@ public final class ActionPickerDialog {
         buttonTypeSuggestion.setOnClickListener(v -> selectType(ActionType.SUGGESTION));
         buttonTypeSwipeTypingMode.setOnClickListener(v -> selectType(ActionType.SWIPE_TYPING_MODE));
         buttonTypeVoiceDictation.setOnClickListener(v -> selectType(ActionType.VOICE_DICTATION));
+        buttonTypeClipboard.setOnClickListener(v -> selectType(ActionType.CLIPBOARD));
         buttonTypeRepeatPrimary.setOnClickListener(v -> selectType(ActionType.REPEAT_PRIMARY));
         boolean isHoldGesture = gesture == GestureType.HOLD;
-        if (typeGridRow5 != null) {
-            typeGridRow5.setVisibility(View.VISIBLE);
+        if (typeGridRow6 != null) {
+            typeGridRow6.setVisibility(isHoldGesture ? View.VISIBLE : View.GONE);
         }
         buttonTypeRepeatPrimary.setVisibility(isHoldGesture ? View.VISIBLE : View.GONE);
-        if (buttonTypeVoiceDictation.getLayoutParams() instanceof LinearLayout.LayoutParams) {
-            LinearLayout.LayoutParams voiceLp =
-                    (LinearLayout.LayoutParams) buttonTypeVoiceDictation.getLayoutParams();
-            voiceLp.setMarginEnd(isHoldGesture ? dpToPx(6) : 0);
-            buttonTypeVoiceDictation.setLayoutParams(voiceLp);
-        }
 
         View panelConfig = root.findViewById(R.id.panelActionConfig);
         panelConfig.setBackground(makeRoundedDrawable(
@@ -325,6 +323,7 @@ public final class ActionPickerDialog {
         panelSuggestion = root.findViewById(R.id.panelSuggestion);
         panelSwipeTypingMode = root.findViewById(R.id.panelSwipeTypingMode);
         panelVoiceDictation = root.findViewById(R.id.panelVoiceDictation);
+        panelClipboard = root.findViewById(R.id.panelClipboard);
 
         View panelHideHighlight = root.findViewById(R.id.panelHideKeyboardHighlight);
         panelHideHighlight.setBackground(makeRoundedDrawable(
@@ -428,6 +427,21 @@ public final class ActionPickerDialog {
                 999
         ));
 
+        View panelClipboardHighlight = root.findViewById(R.id.panelClipboardHighlight);
+        panelClipboardHighlight.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.action_chip_clipboard_bg),
+                ContextCompat.getColor(context, R.color.action_chip_clipboard_border),
+                1,
+                10
+        ));
+        View panelClipboardIcon = root.findViewById(R.id.panelClipboardIcon);
+        panelClipboardIcon.setBackground(makeRoundedDrawable(
+                ContextCompat.getColor(context, R.color.style_sheet_bg),
+                ContextCompat.getColor(context, R.color.action_chip_clipboard_border),
+                1,
+                999
+        ));
+
         editTextActionValue = root.findViewById(R.id.editTextActionValue);
         editTextActionValue.setBackground(makeRoundedDrawable(
                 ContextCompat.getColor(context, R.color.style_sheet_bg),
@@ -522,6 +536,8 @@ public final class ActionPickerDialog {
                 return KeyAction.swipeTypingMode();
             case VOICE_DICTATION:
                 return KeyAction.voiceDictation();
+            case CLIPBOARD:
+                return KeyAction.clipboard();
             case NONE:
             default:
                 return KeyAction.none();
@@ -538,6 +554,7 @@ public final class ActionPickerDialog {
         styleSuggestionTypeOption(buttonTypeSuggestion, draftType == ActionType.SUGGESTION);
         styleSwipeTypingModeTypeOption(buttonTypeSwipeTypingMode, draftType == ActionType.SWIPE_TYPING_MODE);
         styleVoiceDictationTypeOption(buttonTypeVoiceDictation, draftType == ActionType.VOICE_DICTATION);
+        styleClipboardTypeOption(buttonTypeClipboard, draftType == ActionType.CLIPBOARD);
         styleRepeatPrimaryTypeOption(buttonTypeRepeatPrimary, draftType == ActionType.REPEAT_PRIMARY);
 
         panelNone.setVisibility(draftType == ActionType.NONE ? View.VISIBLE : View.GONE);
@@ -550,6 +567,7 @@ public final class ActionPickerDialog {
         panelSuggestion.setVisibility(draftType == ActionType.SUGGESTION ? View.VISIBLE : View.GONE);
         panelSwipeTypingMode.setVisibility(draftType == ActionType.SWIPE_TYPING_MODE ? View.VISIBLE : View.GONE);
         panelVoiceDictation.setVisibility(draftType == ActionType.VOICE_DICTATION ? View.VISIBLE : View.GONE);
+        panelClipboard.setVisibility(draftType == ActionType.CLIPBOARD ? View.VISIBLE : View.GONE);
 
         if (draftType == ActionType.KEY) {
             renderKeyPanel();
@@ -659,6 +677,20 @@ public final class ActionPickerDialog {
                     10
             ));
             button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_voice_text));
+        } else {
+            styleTypeOption(button, false);
+        }
+    }
+
+    private void styleClipboardTypeOption(TextView button, boolean selected) {
+        if (selected) {
+            button.setBackground(makeRoundedDrawable(
+                    ContextCompat.getColor(context, R.color.action_chip_clipboard_bg),
+                    ContextCompat.getColor(context, R.color.action_chip_clipboard_border),
+                    1.5f,
+                    10
+            ));
+            button.setTextColor(ContextCompat.getColor(context, R.color.action_chip_clipboard_text));
         } else {
             styleTypeOption(button, false);
         }

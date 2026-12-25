@@ -275,6 +275,64 @@ public class KeyboardConfigSerializerTest {
     }
 
     @Test
+    public void roundTripsClipboardActionAndPreservesLegacyConfigWithoutIt() {
+        LayerConfig base = new LayerConfig("base", "Base");
+        base.setAction("1", GestureType.CLICK, KeyAction.clipboard());
+        base.setAction("1", GestureType.HOLD, KeyAction.clipboard());
+        base.setAction("2", GestureType.UP, KeyAction.clipboard());
+        base.setAction("2", GestureType.CLICK, KeyAction.text("hola"));
+
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                Arrays.asList(
+                        new ButtonConfig("1", 40, 200),
+                        new ButtonConfig("2", 140, 200)
+                ),
+                Collections.singletonList(base),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+
+        KeyboardConfig original = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(layout),
+                activeIds
+        );
+
+        String json = KeyboardConfigSerializer.toJson(original);
+        assertTrue(json.contains("\"CLIPBOARD\""));
+
+        KeyboardConfig restored = KeyboardConfigSerializer.fromJson(json);
+        assertEquals(original, restored);
+        LayerConfig restoredBase = restored.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.clipboard(), restoredBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.clipboard(), restoredBase.getAction("1", GestureType.HOLD));
+        assertEquals(KeyAction.clipboard(), restoredBase.getAction("2", GestureType.UP));
+        assertEquals(KeyAction.text("hola"), restoredBase.getAction("2", GestureType.CLICK));
+
+        String legacyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"activeLayoutIds\": {\"PORTRAIT\": \"p1\"},"
+                + "\"layouts\": [{"
+                + "\"id\": \"p1\","
+                + "\"name\": \"Vertical\","
+                + "\"orientation\": \"PORTRAIT\","
+                + "\"baseLayerId\": \"base\","
+                + "\"buttons\": [{\"id\": \"1\", \"x\": 100, \"y\": 200, \"widthDp\": 60, \"heightDp\": 60}],"
+                + "\"layers\": [{\"id\": \"base\", \"name\": \"Base\", \"buttonActions\": {\"1\": {\"CLICK\": {\"type\": \"TEXT\", \"value\": \"a\"}, \"HOLD\": {\"type\": \"REPEAT_PRIMARY\", \"value\": \"\"}}}}]"
+                + "}]"
+                + "}";
+        KeyboardConfig restoredLegacy = KeyboardConfigSerializer.fromJson(legacyJson);
+        LayerConfig legacyBase = restoredLegacy.getActiveLayout(Orientation.PORTRAIT).getBaseLayer();
+        assertEquals(KeyAction.text("a"), legacyBase.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.repeatPrimary(), legacyBase.getAction("1", GestureType.HOLD));
+    }
+
+    @Test
     public void roundTripsIndependentButtonsPerNormalLayerAndRespectsExplicitEmptyList() {
         LayerConfig base = new LayerConfig("base", "Base");
         base.setButtons(Arrays.asList(

@@ -9,6 +9,7 @@ public final class KeyAction {
     private static final KeyAction SUGGESTION_INSTANCE = new KeyAction(ActionType.SUGGESTION, "");
     private static final KeyAction SWIPE_TYPING_MODE_INSTANCE = new KeyAction(ActionType.SWIPE_TYPING_MODE, "");
     private static final KeyAction VOICE_DICTATION_INSTANCE = new KeyAction(ActionType.VOICE_DICTATION, "");
+    private static final KeyAction CLIPBOARD_INSTANCE = new KeyAction(ActionType.CLIPBOARD, "");
 
     private final ActionType type;
     private final String value;
@@ -21,6 +22,7 @@ public final class KeyAction {
                 || this.type == ActionType.SUGGESTION
                 || this.type == ActionType.SWIPE_TYPING_MODE
                 || this.type == ActionType.VOICE_DICTATION
+                || this.type == ActionType.CLIPBOARD
                 || value == null)
                 ? ""
                 : value;
@@ -76,6 +78,10 @@ public final class KeyAction {
 
     public static KeyAction voiceDictation() {
         return VOICE_DICTATION_INSTANCE;
+    }
+
+    public static KeyAction clipboard() {
+        return CLIPBOARD_INSTANCE;
     }
 
     public ActionType getType() {

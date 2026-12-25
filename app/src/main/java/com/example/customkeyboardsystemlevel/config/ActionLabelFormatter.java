@@ -14,10 +14,12 @@ public final class ActionLabelFormatter {
     public static final String SUMMARY_SUGGESTION = "Sugerencia";
     public static final String SUMMARY_SWIPE_TYPING_MODE = "Modo trazo";
     public static final String SUMMARY_VOICE_DICTATION = "Dictado por voz";
+    public static final String SUMMARY_CLIPBOARD = "Portapapeles";
     public static final String LABEL_HIDE_KEYBOARD = "▼";
     public static final String LABEL_SUGGESTION = "✦";
     public static final String LABEL_SWIPE_TYPING_MODE = "〰";
     public static final String LABEL_VOICE_DICTATION = "🎤";
+    public static final String LABEL_CLIPBOARD = "📋";
     private static final int MAX_SHORT_LAYER_NAME_LEN = 5;
     private static final int MAX_HINT_LABEL_LEN = 4;
     private static final int MAX_HINT_LAYER_NAME_LEN = 4;
@@ -92,6 +94,8 @@ public final class ActionLabelFormatter {
                 return LABEL_SWIPE_TYPING_MODE;
             case VOICE_DICTATION:
                 return LABEL_VOICE_DICTATION;
+            case CLIPBOARD:
+                return LABEL_CLIPBOARD;
             case REPEAT_PRIMARY:
             case NONE:
             default:
@@ -156,6 +160,8 @@ public final class ActionLabelFormatter {
                 return LABEL_SWIPE_TYPING_MODE;
             case VOICE_DICTATION:
                 return LABEL_VOICE_DICTATION;
+            case CLIPBOARD:
+                return LABEL_CLIPBOARD;
             case REPEAT_PRIMARY:
             case NONE:
             default:
@@ -269,6 +275,8 @@ public final class ActionLabelFormatter {
                 return SUMMARY_SWIPE_TYPING_MODE;
             case VOICE_DICTATION:
                 return SUMMARY_VOICE_DICTATION;
+            case CLIPBOARD:
+                return SUMMARY_CLIPBOARD;
             case NONE:
             default:
                 return SUMMARY_NONE;

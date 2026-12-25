@@ -93,6 +93,7 @@
     <string name="action_type_suggestion">Sugerencia</string>
     <string name="action_type_swipe_typing_mode">Modo trazo</string>
     <string name="action_type_voice_dictation">Dictado por voz</string>
+    <string name="action_type_clipboard">Portapapeles</string>
     <string name="action_panel_none_hint">Este gesto quedará sin acción asignada. Si es el toque principal, la tecla mostrará su número.</string>
     <string name="action_panel_text_hint">Escribe una letra, símbolo o texto libre:</string>
     <string name="action_panel_text_placeholder">Ej. a, @, hola</string>
@@ -118,6 +119,9 @@
     <string name="action_panel_voice_hint">Al hacer este gesto en modo normal, activará el dictado por voz para escribir lo que digas.</string>
     <string name="action_panel_voice_icon">🎤</string>
     <string name="action_panel_voice_badge">Etiqueta en la tecla: «🎤» · Sin opciones extra</string>
+    <string name="action_panel_clipboard_hint">Al hacer este gesto en modo normal, abrirá el panel del portapapeles para pegar elementos recientes (próximamente).</string>
+    <string name="action_panel_clipboard_icon">📋</string>
+    <string name="action_panel_clipboard_badge">Etiqueta en la tecla: «📋» · Sin opciones extra</string>
     <string name="action_layer_selected_mark">✓</string>
     <string name="action_layer_arrow_mark">→</string>
     <string name="action_layer_choice_desc">Cambiar a la capa %1$s</string>

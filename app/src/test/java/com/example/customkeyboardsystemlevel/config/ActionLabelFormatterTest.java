@@ -229,4 +229,17 @@ public class ActionLabelFormatterTest {
         assertEquals("🎤", ActionLabelFormatter.formatDirectionalHintLabel(voiceAction));
         assertEquals("Dictado por voz", ActionLabelFormatter.formatListSummary(voiceAction));
     }
+
+    @Test
+    public void formatClipboardActionReturnsCompactSymbolAndReadableSummary() {
+        KeyAction clipboardAction = KeyAction.clipboard();
+        assertEquals(ActionType.CLIPBOARD, clipboardAction.getType());
+        assertEquals("", clipboardAction.getValue());
+        assertEquals(ActionType.CLIPBOARD, ActionLabelFormatter.effectiveType(clipboardAction));
+        assertEquals(clipboardAction, new KeyAction(ActionType.CLIPBOARD, "ignored"));
+
+        assertEquals("📋", ActionLabelFormatter.formatButtonLabel(clipboardAction, "6"));
+        assertEquals("📋", ActionLabelFormatter.formatDirectionalHintLabel(clipboardAction));
+        assertEquals("Portapapeles", ActionLabelFormatter.formatListSummary(clipboardAction));
+    }
 }

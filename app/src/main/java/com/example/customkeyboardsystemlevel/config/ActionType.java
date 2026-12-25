@@ -10,7 +10,8 @@ public enum ActionType {
     REPEAT_PRIMARY,
     SUGGESTION,
     SWIPE_TYPING_MODE,
-    VOICE_DICTATION;
+    VOICE_DICTATION,
+    CLIPBOARD;
 
     public static ActionType fromName(String name, ActionType fallback) {
         if (name == null || name.isEmpty()) {

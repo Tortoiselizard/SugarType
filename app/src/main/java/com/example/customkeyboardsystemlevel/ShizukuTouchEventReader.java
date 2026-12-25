@@ -34,9 +34,9 @@ import rikka.shizuku.Shizuku;
 public final class ShizukuTouchEventReader {
 
     public interface Listener {
-        void onLivePosition(long sessionId, float screenY);
+        void onLivePosition(long sessionId, float screenX, float screenY);
 
-        void onFingerUp(long sessionId, float lastScreenY);
+        void onFingerUp(long sessionId, float lastScreenX, float lastScreenY);
 
         void onReaderError(long sessionId);
     }
@@ -301,7 +301,7 @@ public final class ShizukuTouchEventReader {
                     is64BitKernel(),
                     new EvdevTouchParser.Listener() {
                         @Override
-                        public void onLivePosition(final float screenY) {
+                        public void onLivePosition(final float screenX, final float screenY) {
                             if (token.stoppedByCaller) {
                                 return;
                             }
@@ -309,14 +309,14 @@ public final class ShizukuTouchEventReader {
                                 @Override
                                 public void run() {
                                     if (!token.stoppedByCaller) {
-                                        listener.onLivePosition(token.id, screenY);
+                                        listener.onLivePosition(token.id, screenX, screenY);
                                     }
                                 }
                             });
                         }
 
                         @Override
-                        public void onFingerUp(final float lastScreenY) {
+                        public void onFingerUp(final float lastScreenX, final float lastScreenY) {
                             fingerUpDelivered[0] = true;
                             if (token.stoppedByCaller) {
                                 return;
@@ -325,7 +325,7 @@ public final class ShizukuTouchEventReader {
                                 @Override
                                 public void run() {
                                     if (!token.stoppedByCaller) {
-                                        listener.onFingerUp(token.id, lastScreenY);
+                                        listener.onFingerUp(token.id, lastScreenX, lastScreenY);
                                     }
                                 }
                             });

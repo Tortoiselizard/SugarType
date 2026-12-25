@@ -55,16 +55,20 @@ public class EvdevTouchParserTest {
     }
 
     private static final class RecordingListener implements EvdevTouchParser.Listener {
+        final List<Float> positionsX = new ArrayList<>();
         final List<Float> positions = new ArrayList<>();
+        final List<Float> fingerUpsX = new ArrayList<>();
         final List<Float> fingerUps = new ArrayList<>();
 
         @Override
-        public void onLivePosition(float screenY) {
+        public void onLivePosition(float screenX, float screenY) {
+            positionsX.add(screenX);
             positions.add(screenY);
         }
 
         @Override
-        public void onFingerUp(float lastScreenY) {
+        public void onFingerUp(float lastScreenX, float lastScreenY) {
+            fingerUpsX.add(lastScreenX);
             fingerUps.add(lastScreenY);
         }
     }
@@ -345,5 +349,41 @@ public class EvdevTouchParserTest {
         assertTrue(listenerBtn.positions.isEmpty());
         assertEquals(1, listenerBtn.fingerUps.size());
         assertTrue(Float.isNaN(listenerBtn.fingerUps.get(0)));
+        assertTrue(Float.isNaN(listenerBtn.fingerUpsX.get(0)));
+    }
+
+    @Test
+    public void tracksHorizontalScreenXForLateralEdgeGestures() {
+        RecordingListener listener = new RecordingListener();
+        EvdevTouchParser parser = new EvdevTouchParser(
+                defaultDevice(),
+                10f,
+                1500f,
+                1080,
+                2392,
+                EvdevTouchParser.ROTATION_0,
+                true,
+                listener
+        );
+
+        ByteArrayOutputStream stream = new ByteArrayOutputStream();
+        // Movimiento puramente horizontal hacia adentro: rawX = 4320 -> ~270 px, rawX = 8640 -> ~540 px
+        appendPacket(stream, true, EvdevTouchParser.EV_ABS, EvdevTouchParser.ABS_MT_POSITION_X, 4320);
+        appendPacket(stream, true, EvdevTouchParser.EV_SYN, EvdevTouchParser.SYN_REPORT, 0);
+        appendPacket(stream, true, EvdevTouchParser.EV_ABS, EvdevTouchParser.ABS_MT_POSITION_X, 8640);
+        appendPacket(stream, true, EvdevTouchParser.EV_SYN, EvdevTouchParser.SYN_REPORT, 0);
+        appendPacket(stream, true, EvdevTouchParser.EV_ABS, EvdevTouchParser.ABS_MT_TRACKING_ID, -1);
+        appendPacket(stream, true, EvdevTouchParser.EV_SYN, EvdevTouchParser.SYN_REPORT, 0);
+
+        byte[] bytes = stream.toByteArray();
+        parser.feedBytes(bytes, bytes.length);
+
+        assertTrue(parser.isFinished());
+        assertEquals(2, listener.positionsX.size());
+        assertEquals(269.75f, listener.positionsX.get(0), 1.0f);
+        assertEquals(539.5f, listener.positionsX.get(1), 1.0f);
+        assertEquals(539.5f, parser.getLastEmittedX(), 1.0f);
+        assertEquals(1, listener.fingerUpsX.size());
+        assertEquals(539.5f, listener.fingerUpsX.get(0), 1.0f);
     }
 }

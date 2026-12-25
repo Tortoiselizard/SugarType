@@ -50,9 +50,9 @@ public final class EvdevTouchParser {
             Pattern.compile("ABS_MT_SLOT\\s*:\\s*value\\s*-?\\d+,\\s*min\\s*-?\\d+,\\s*max\\s*(-?\\d+)");
 
     public interface Listener {
-        void onLivePosition(float screenY);
+        void onLivePosition(float screenX, float screenY);
 
-        void onFingerUp(float lastScreenY);
+        void onFingerUp(float lastScreenX, float lastScreenY);
     }
 
     public static final class TouchDeviceInfo {
@@ -115,6 +115,7 @@ public final class EvdevTouchParser {
     private int matchedSlot = -1;
     private boolean btnTouchUpInBatch = false;
     private boolean hasPositionInStream = false;
+    private float lastEmittedX;
     private float lastEmittedY;
     private boolean finished = false;
 
@@ -152,6 +153,7 @@ public final class EvdevTouchParser {
         );
         this.initialNormX = initNorm[0];
         this.initialNormY = initNorm[1];
+        this.lastEmittedX = this.downScreenX;
         this.lastEmittedY = this.downScreenY;
         this.packetSize = is64Bit ? PACKET_SIZE_64 : PACKET_SIZE_32;
         this.pendingBytes = new byte[this.packetSize];
@@ -300,6 +302,10 @@ public final class EvdevTouchParser {
         return matchedSlot;
     }
 
+    public float getLastEmittedX() {
+        return lastEmittedX;
+    }
+
     public float getLastEmittedY() {
         return lastEmittedY;
     }
@@ -399,33 +405,37 @@ public final class EvdevTouchParser {
 
         if (matchedSlot >= 0) {
             SlotState slot = slots[matchedSlot];
-            boolean screenYAxisUpdated = (displayRotation == ROTATION_90 || displayRotation == ROTATION_270)
-                    ? (slot.updatedInBatch && slot.hasX)
-                    : (slot.updatedInBatch && slot.hasY);
-            if (slot.updatedInBatch && (slot.hasX || slot.hasY)) {
+            boolean screenAxisUpdated = slot.updatedInBatch && (slot.hasX || slot.hasY);
+            if (screenAxisUpdated) {
                 float[] screenPt = mapSlotToScreen(slot);
+                float nextX = screenPt[0];
                 float nextY = screenPt[1];
-                if (screenYAxisUpdated) {
-                    hasPositionInStream = true;
-                }
-                if (Float.isFinite(nextY) && nextY != lastEmittedY) {
+                hasPositionInStream = true;
+                if (Float.isFinite(nextX) && Float.isFinite(nextY)
+                        && (nextX != lastEmittedX
+                        || nextY != lastEmittedY
+                        || (!slot.upInBatch && !btnTouchUpInBatch))) {
+                    lastEmittedX = nextX;
                     lastEmittedY = nextY;
-                    listener.onLivePosition(nextY);
-                } else if (Float.isFinite(nextY) && !slot.upInBatch && !btnTouchUpInBatch) {
-                    lastEmittedY = nextY;
-                    listener.onLivePosition(nextY);
+                    listener.onLivePosition(nextX, nextY);
                 }
             }
             if (slot.upInBatch || btnTouchUpInBatch) {
                 finished = true;
                 clearBatchFlags();
-                listener.onFingerUp(hasPositionInStream ? lastEmittedY : Float.NaN);
+                listener.onFingerUp(
+                        hasPositionInStream ? lastEmittedX : Float.NaN,
+                        hasPositionInStream ? lastEmittedY : Float.NaN
+                );
                 return;
             }
         } else if (btnTouchUpInBatch) {
             finished = true;
             clearBatchFlags();
-            listener.onFingerUp(hasPositionInStream ? lastEmittedY : Float.NaN);
+            listener.onFingerUp(
+                    hasPositionInStream ? lastEmittedX : Float.NaN,
+                    hasPositionInStream ? lastEmittedY : Float.NaN
+            );
             return;
         }
 

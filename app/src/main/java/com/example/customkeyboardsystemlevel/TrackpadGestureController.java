@@ -647,54 +647,58 @@ public final class TrackpadGestureController {
         if (edgeState == EdgeState.EDGE_BACK_PENDING) {
             if (inwardDx < -tapSlopPx
                     || (Math.abs(totalDy) > tapSlopPx
-                    && Math.abs(totalDy) > Math.max(0f, inwardDx) * 1.5f
-                    && !edgeInwardReached)) {
+                    && Math.abs(totalDy) > Math.max(0f, inwardDx) * 1.5f)) {
                 cancelEdgeHoldTimerIfScheduled();
                 edgeInwardReached = false;
                 edgeState = EdgeState.EDGE_IGNORED;
                 return;
             }
-            if (inwardDx >= edgeSwipeMinPx && Math.abs(inwardDx) >= Math.abs(totalDy)) {
-                edgeInwardReached = true;
-                if (!edgeHoldScheduled) {
-                    edgeHoldScheduled = true;
-                    listener.onScheduleEdgeHold(edgeHoldMs);
-                }
-            } else if (edgeInwardReached && inwardDx < edgeSwipeMinPx * 0.5f) {
-                edgeInwardReached = false;
-                cancelEdgeHoldTimerIfScheduled();
+            if (inwardDx > tapSlopPx && Math.abs(inwardDx) >= Math.abs(totalDy)) {
+                startEdgeBackPeekImmediate(inwardDx);
             }
             return;
         }
 
-        // EDGE_BACK_PEEK: si el usuario devuelve el dedo hacia el borde, se cancela Atrás con
-        // el mismo umbral de progreso que aborta el pellizco visual en HyperOS.
+        handleEdgeBackPeekMove(inwardDx);
+    }
+
+    private void startEdgeBackPeekImmediate(float inwardDx) {
+        edgeState = EdgeState.EDGE_BACK_PEEK;
+        edgeInwardReached = false;
+        edgePeekShouldCommit = false;
+        edgePeekAborted = false;
+        edgePeekPeakInwardPx = Math.max(0f, inwardDx);
+        listener.onEdgeBackPeekStart(activeEdgeSide);
+        handleEdgeBackPeekMove(inwardDx);
+    }
+
+    private float updateEdgeBackPeekCommitState(float inwardDx) {
         if (inwardDx > edgePeekPeakInwardPx) {
             edgePeekPeakInwardPx = inwardDx;
         }
         float denom = Math.max(edgeSwipeMinPx, edgePeekPeakInwardPx);
         float progress = denom > 0f ? Math.max(0f, Math.min(1f, inwardDx / denom)) : 0f;
-        if (inwardDx < edgeSwipeMinPx * 0.5f || progress <= DEFAULT_EDGE_PEEK_CANCEL_PROGRESS) {
+        if (inwardDx >= edgeSwipeMinPx && !edgePeekAborted) {
+            edgeInwardReached = true;
+            edgePeekShouldCommit = true;
+        } else if (edgeInwardReached
+                && (inwardDx < edgeSwipeMinPx * 0.5f
+                || progress <= DEFAULT_EDGE_PEEK_CANCEL_PROGRESS)) {
             edgePeekAborted = true;
             edgePeekShouldCommit = false;
-        } else if (!edgePeekAborted) {
-            edgePeekShouldCommit = true;
+        } else if (!edgeInwardReached) {
+            edgePeekShouldCommit = false;
         }
+        return progress;
+    }
+
+    private void handleEdgeBackPeekMove(float inwardDx) {
+        float progress = updateEdgeBackPeekCommitState(inwardDx);
         listener.onEdgeBackPeekMove(activeEdgeSide, progress);
     }
 
     public void onEdgeHoldTimeout(long nowMs) {
         edgeHoldScheduled = false;
-        if (edgeState == EdgeState.EDGE_BACK_PENDING && edgeInwardReached) {
-            edgeState = EdgeState.EDGE_BACK_PEEK;
-            edgePeekShouldCommit = true;
-            edgePeekAborted = false;
-            float totalDx = edgeLastRawX - edgeDownRawX;
-            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
-            edgePeekPeakInwardPx = Math.max(edgeSwipeMinPx, inwardDx);
-            listener.onEdgeBackPeekStart(activeEdgeSide);
-            return;
-        }
         if (edgeState == EdgeState.EDGE_BOTTOM_LIVE && edgeInwardReached && !bottomLiveCancelledByReturn) {
             bottomLiveRecentsReady = true;
         }
@@ -747,8 +751,11 @@ public final class TrackpadGestureController {
         }
 
         if (edgeState == EdgeState.EDGE_BACK_PEEK) {
+            float totalDx = effectiveX - edgeDownRawX;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            updateEdgeBackPeekCommitState(inwardDx);
             EdgeSide side = activeEdgeSide;
-            boolean commit = edgePeekShouldCommit;
+            boolean commit = edgePeekShouldCommit && !edgePeekAborted;
             clearEdgeState();
             listener.onEdgeBackPeekEnd(side, commit);
             return;
@@ -766,6 +773,54 @@ public final class TrackpadGestureController {
         }
 
         clearEdgeState();
+    }
+
+    /**
+     * Actualiza la posición horizontal {@code rawX} de un gesto lateral desde una fuente externa
+     * (el lector temporal del kernel {@code /dev/input/eventX} vía Shizuku cuando HyperOS pilfera
+     * la vista con {@code ACTION_CANCEL}, SUG-127).
+     */
+    public void onEdgeBackPeekExternalMove(float rawX, long nowMs) {
+        if (!Float.isFinite(rawX)) {
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+            edgeLastRawX = rawX;
+            float totalDx = rawX - edgeDownRawX;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            if (inwardDx > tapSlopPx) {
+                startEdgeBackPeekImmediate(inwardDx);
+            }
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BACK_PEEK) {
+            edgeLastRawX = rawX;
+            float totalDx = rawX - edgeDownRawX;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            handleEdgeBackPeekMove(inwardDx);
+        }
+    }
+
+    /**
+     * Finaliza el gesto lateral usando el último {@code rawX} reportado por el lector externo
+     * del kernel al levantar el dedo físico (SUG-127).
+     */
+    public void onEdgeBackPeekExternalUp(float rawX, long nowMs) {
+        float effectiveX = Float.isFinite(rawX) ? rawX : edgeLastRawX;
+        if (edgeState == EdgeState.EDGE_BACK_PENDING) {
+            cancelEdgeHoldTimerIfScheduled();
+            clearEdgeState();
+            return;
+        }
+        if (edgeState == EdgeState.EDGE_BACK_PEEK) {
+            float totalDx = effectiveX - edgeDownRawX;
+            float inwardDx = (activeEdgeSide == EdgeSide.LEFT) ? totalDx : -totalDx;
+            updateEdgeBackPeekCommitState(inwardDx);
+            EdgeSide side = activeEdgeSide;
+            boolean commit = edgePeekShouldCommit && !edgePeekAborted;
+            clearEdgeState();
+            listener.onEdgeBackPeekEnd(side, commit);
+        }
     }
 
     /**

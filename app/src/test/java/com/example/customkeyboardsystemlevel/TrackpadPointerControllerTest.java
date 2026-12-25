@@ -403,4 +403,40 @@ public class TrackpadPointerControllerTest {
         assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(1, 33, true, 6, true));
         assertFalse(TrackpadPointerController.shouldUseLiveBottomEdgeGesture(-1, 33, true, 6, true));
     }
+
+    @Test
+    public void computeEdgeBackLiveXMapsProgressForLeftAndRightBorders() {
+        int w = 1080;
+        float maxX = w - 1f;
+        float density = 3.0f; // 80 * 3 = 240 px (< 0.28 * 1079 = 302.12 px)
+        assertEquals(0f, TrackpadPointerController.computeEdgeBackLiveX(true, 0f, w, density), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBackLiveX(true, -0.5f, w, density), 0.01f);
+        assertEquals(120f, TrackpadPointerController.computeEdgeBackLiveX(true, 0.5f, w, density), 0.01f);
+        assertEquals(240f, TrackpadPointerController.computeEdgeBackLiveX(true, 1.0f, w, density), 0.01f);
+        assertEquals(240f, TrackpadPointerController.computeEdgeBackLiveX(true, 1.5f, w, density), 0.01f);
+
+        assertEquals(maxX, TrackpadPointerController.computeEdgeBackLiveX(false, 0f, w, density), 0.01f);
+        assertEquals(maxX - 120f, TrackpadPointerController.computeEdgeBackLiveX(false, 0.5f, w, density), 0.01f);
+        assertEquals(maxX - 240f, TrackpadPointerController.computeEdgeBackLiveX(false, 1.0f, w, density), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBackLiveX(true, 0.5f, 1, density), 0.01f);
+    }
+
+    @Test
+    public void computeEdgeBackCancelXReturnsPhysicalEdgeCoordinate() {
+        assertEquals(0f, TrackpadPointerController.computeEdgeBackCancelX(true, 1080), 0.01f);
+        assertEquals(1079f, TrackpadPointerController.computeEdgeBackCancelX(false, 1080), 0.01f);
+        assertEquals(0f, TrackpadPointerController.computeEdgeBackCancelX(false, 1), 0.01f);
+    }
+
+    @Test
+    public void shouldUseLiveEdgeBackGestureRequiresMode2Api23ShizukuPhysicalDeviceAndActiveReader() {
+        assertTrue(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 23, true, 6, true));
+        assertTrue(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 33, true, 1, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 33, true, -1, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 33, true, 0, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 33, true, 6, false));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 22, true, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(2, 33, false, 6, true));
+        assertFalse(TrackpadPointerController.shouldUseLiveEdgeBackGesture(1, 33, true, 6, true));
+    }
 }

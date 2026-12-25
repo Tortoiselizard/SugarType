@@ -316,12 +316,7 @@ public final class TrackpadPointerController {
     ) {
         float maxX = Math.max(0f, screenWidthPx - 1f);
         float maxY = Math.max(0f, screenHeightPx - 1f);
-        float safeDensity = (Float.isFinite(density) && density > 0f)
-                ? Math.max(0.5f, density)
-                : 1f;
-        float desiredPeekPx = Math.max(120f, 80f * safeDensity);
-        float maxPeekPx = maxX * 0.28f;
-        float peekDistPx = Math.min(desiredPeekPx, maxPeekPx);
+        float peekDistPx = computeEdgeBackPeekDistancePx(maxX, density);
 
         float startX = isLeftSide ? 0f : maxX;
         float endX = isLeftSide ? peekDistPx : Math.max(0f, maxX - peekDistPx);
@@ -332,6 +327,45 @@ public final class TrackpadPointerController {
         float targetY = Float.isFinite(touchRawY) ? clamp(touchRawY, minY, safeMaxY) : defaultY;
 
         return new float[]{startX, endX, targetY};
+    }
+
+    private static float computeEdgeBackPeekDistancePx(float maxX, float density) {
+        float safeDensity = (Float.isFinite(density) && density > 0f)
+                ? Math.max(0.5f, density)
+                : 1f;
+        float desiredPeekPx = Math.max(120f, 80f * safeDensity);
+        float maxPeekPx = maxX * 0.28f;
+        return Math.min(desiredPeekPx, maxPeekPx);
+    }
+
+    /**
+     * Mapea el progreso horizontal {@code [0..1]} hacia adentro desde el borde físico lateral
+     * ({@code 0.0}) hasta la distancia objetivo del pellizco de Atrás ({@code 1.0}) (SUG-127).
+     */
+    public static float computeEdgeBackLiveX(
+            boolean isLeftSide,
+            float inwardProgress,
+            int screenWidthPx,
+            float density
+    ) {
+        if (screenWidthPx <= 1) {
+            return 0f;
+        }
+        float maxX = screenWidthPx - 1f;
+        float peekDistPx = computeEdgeBackPeekDistancePx(maxX, density);
+        float clamped = clamp(inwardProgress, 0f, 1f);
+        return isLeftSide ? (peekDistPx * clamped) : Math.max(0f, maxX - peekDistPx * clamped);
+    }
+
+    /**
+     * Devuelve la coordenada X de retorno al borde físico ({@code 0} o {@code W - 1}) para
+     * cancelar el gesto lateral en vivo sin disparar Atrás (SUG-127).
+     */
+    public static float computeEdgeBackCancelX(boolean isLeftSide, int screenWidthPx) {
+        if (screenWidthPx <= 1) {
+            return 0f;
+        }
+        return isLeftSide ? 0f : (screenWidthPx - 1f);
     }
 
     /**
@@ -395,6 +429,44 @@ public final class TrackpadPointerController {
      * {@code /dev/input/eventX} está activo (SUG-124). Si falla cualquiera, cae al respaldo SUG-115.
      */
     public static boolean shouldUseLiveBottomEdgeGesture(
+            int navigationMode,
+            int apiLevel,
+            boolean shizukuLiveReady,
+            int downDeviceId,
+            boolean kernelReaderActive
+    ) {
+        return shouldUseLiveEdgeGesture(
+                navigationMode,
+                apiLevel,
+                shizukuLiveReady,
+                downDeviceId,
+                kernelReaderActive
+        );
+    }
+
+    /**
+     * Devuelve {@code true} cuando el teléfono usa navegación por gestos ({@code navigation_mode == 2}),
+     * la API soporta Shizuku (API >= 23), el canal en vivo por Shizuku está listo, el toque
+     * proviene de un dispositivo táctil físico ({@code downDeviceId > 0}) y el lector temporal
+     * {@code /dev/input/eventX} está activo para las franjas laterales (SUG-127).
+     */
+    public static boolean shouldUseLiveEdgeBackGesture(
+            int navigationMode,
+            int apiLevel,
+            boolean shizukuLiveReady,
+            int downDeviceId,
+            boolean kernelReaderActive
+    ) {
+        return shouldUseLiveEdgeGesture(
+                navigationMode,
+                apiLevel,
+                shizukuLiveReady,
+                downDeviceId,
+                kernelReaderActive
+        );
+    }
+
+    private static boolean shouldUseLiveEdgeGesture(
             int navigationMode,
             int apiLevel,
             boolean shizukuLiveReady,

@@ -729,66 +729,71 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void leftEdgeStripInwardSwipeAndReleaseFiresBackOnUpOnly() {
-        // Franja izquierda: deslizar hacia adentro (dx = +90 >= 72 px) no dispara en onMove, sino al soltar.
+    public void leftEdgeStripInwardSwipeAndReleaseCommitsPeekBackOnUp() {
+        // Franja izquierda: deslizar hacia adentro arranca la vista previa continua de inmediato
+        // sin esperar pausa y confirma Atrás al soltar si superó el umbral (dx = +90 >= 72 px).
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
         assertTrue(controller.isEdgeBackPending());
         assertFalse(controller.isEdgeBackPeeking());
 
         controller.onEdgeStripMove(190f, 1505f, 1080L);
+        assertFalse(controller.isEdgeBackPending());
+        assertTrue(controller.isEdgeBackPeeking());
+        assertEquals(0, listener.edgeHoldSchedules);
+        assertEquals(1, listener.peekStarts.size());
+        assertEquals(TrackpadGestureController.EdgeSide.LEFT, listener.peekStarts.get(0));
         assertEquals(0, listener.edgeGestures.size());
-        assertEquals(0, listener.peekStarts.size());
-        assertEquals(1, listener.edgeHoldSchedules);
-        assertEquals(TrackpadGestureController.DEFAULT_EDGE_HOLD_MS, listener.lastEdgeHoldDelayMs);
 
         controller.onEdgeStripUp(190f, 1505f, 1120L);
         assertFalse(controller.isEdgeBackPending());
         assertFalse(controller.isEdgeBackPeeking());
-        assertEquals(1, listener.edgeHoldCancels);
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(0, listener.peekStarts.size());
+        assertEquals(1, listener.peekEnds.size());
+        assertEquals("LEFT:true", listener.peekEnds.get(0));
+        assertEquals(0, listener.edgeGestures.size());
         assertEquals(0f, listener.totalMoveDx, 0.001f);
         assertEquals(0, listener.absoluteMoves.size());
         assertEquals(0, listener.singleClicks);
     }
 
     @Test
-    public void rightEdgeStripInwardSwipeAndReleaseFiresBackOnUpOnly() {
-        // Franja derecha: deslizar hacia adentro (dx = -95 <= -72 px) dispara Atrás al soltar.
+    public void rightEdgeStripInwardSwipeAndReleaseCommitsPeekBackOnUp() {
+        // Franja derecha: deslizar hacia adentro (dx = -95 <= -72 px) confirma Atrás al soltar.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.RIGHT, 920f, 1500f, 1000L);
         controller.onEdgeStripMove(825f, 1495f, 1090L);
-        assertEquals(0, listener.edgeGestures.size());
+        assertTrue(controller.isEdgeBackPeeking());
+        assertEquals(1, listener.peekStarts.size());
+        assertEquals(TrackpadGestureController.EdgeSide.RIGHT, listener.peekStarts.get(0));
 
         controller.onEdgeStripUp(825f, 1495f, 1140L);
-        assertEquals(1, listener.edgeGestures.size());
-        assertEquals(TrackpadGestureController.EdgeGesture.BACK, listener.edgeGestures.get(0));
-        assertEquals(0, listener.peekStarts.size());
+        assertFalse(controller.isEdgeBackPeeking());
+        assertEquals(1, listener.peekEnds.size());
+        assertEquals("RIGHT:true", listener.peekEnds.get(0));
+        assertEquals(0, listener.edgeGestures.size());
         assertEquals(0f, listener.totalMoveDx, 0.001f);
     }
 
     @Test
-    public void edgeStripSwipeBelowThresholdDoesNothingOnRelease() {
-        // Recorrido menor a 36 dp (72 px) -> no dispara Atrás ni pellizco ni mueve puntero.
+    public void edgeStripSwipeBelowThresholdCancelsOnReleaseWithoutBack() {
+        // Recorrido menor a 36 dp (72 px) -> no confirma Atrás al soltar ni mueve puntero.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
         controller.onEdgeStripMove(145f, 1500f, 1060L);
+        assertTrue(controller.isEdgeBackPeeking());
         controller.onEdgeStripUp(145f, 1500f, 1100L);
 
+        assertFalse(controller.isEdgeBackPeeking());
         assertEquals(0, listener.edgeGestures.size());
-        assertEquals(0, listener.peekStarts.size());
+        assertEquals(1, listener.peekStarts.size());
+        assertEquals(1, listener.peekEnds.size());
+        assertEquals("LEFT:false", listener.peekEnds.get(0));
         assertEquals(0, listener.edgeHoldSchedules);
         assertEquals(0f, listener.totalMoveDx, 0.001f);
     }
 
     @Test
-    public void edgeStripHoldEntersPeekStateAndCommitsOnReleaseWithoutDoubleBack() {
-        // Deslizar hacia adentro y mantener (>= 250 ms) -> entra a estado pellizco.
+    public void edgeStripImmediatePeekCommitsOnReleaseWithoutDoubleBack() {
+        // Deslizar hacia adentro entra de inmediato a estado pellizco y confirma al soltar.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
         controller.onEdgeStripMove(200f, 1502f, 1080L);
-        assertEquals(1, listener.edgeHoldSchedules);
-        assertTrue(controller.isEdgeBackPending());
-
-        controller.onEdgeHoldTimeout(1330L);
         assertFalse(controller.isEdgeBackPending());
         assertTrue(controller.isEdgeBackPeeking());
         assertEquals(1, listener.peekStarts.size());
@@ -804,10 +809,9 @@ public class TrackpadGestureControllerTest {
     }
 
     @Test
-    public void edgeStripRightHoldAndCancelEndsPeekWithoutBack() {
+    public void edgeStripRightPeekAndCancelEndsPeekWithoutBack() {
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.RIGHT, 920f, 1500f, 1000L);
         controller.onEdgeStripMove(810f, 1500f, 1080L);
-        controller.onEdgeHoldTimeout(1330L);
         assertTrue(controller.isEdgeBackPeeking());
         assertEquals(TrackpadGestureController.EdgeSide.RIGHT, listener.peekStarts.get(0));
 
@@ -822,7 +826,6 @@ public class TrackpadGestureControllerTest {
     public void edgeStripPeekReturnedToBorderEndsWithoutCommit() {
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
         controller.onEdgeStripMove(200f, 1500f, 1080L);
-        controller.onEdgeHoldTimeout(1330L);
         assertTrue(controller.isEdgeBackPeeking());
 
         // Usuario devuelve el dedo cerca del borde antes de soltar -> cancela Atrás.
@@ -880,8 +883,7 @@ public class TrackpadGestureControllerTest {
     @Test
     public void edgeStripPeekMoveReportsDecreasingProgressWhenReturningToBorder() {
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
-        controller.onEdgeStripMove(300f, 1500f, 1080L);
-        controller.onEdgeHoldTimeout(1330L);
+        controller.onEdgeStripMove(300f, 1500f, 1080L); // entra directo a peek con 1.00
         assertTrue(controller.isEdgeBackPeeking());
 
         controller.onEdgeStripMove(240f, 1500f, 1380L); // 140 / 200 = 0.70
@@ -889,10 +891,11 @@ public class TrackpadGestureControllerTest {
         controller.onEdgeStripMove(100f, 1500f, 1460L); // 0 / 200 = 0.00
         controller.onEdgeStripUp(100f, 1500f, 1500L);
 
-        assertEquals(3, listener.peekMoves.size());
-        assertEquals(0.70f, listener.peekMoves.get(0), 0.01f);
-        assertEquals(0.30f, listener.peekMoves.get(1), 0.01f);
-        assertEquals(0.00f, listener.peekMoves.get(2), 0.01f);
+        assertEquals(4, listener.peekMoves.size());
+        assertEquals(1.00f, listener.peekMoves.get(0), 0.01f);
+        assertEquals(0.70f, listener.peekMoves.get(1), 0.01f);
+        assertEquals(0.30f, listener.peekMoves.get(2), 0.01f);
+        assertEquals(0.00f, listener.peekMoves.get(3), 0.01f);
         assertEquals(1, listener.peekEnds.size());
         assertEquals("LEFT:false", listener.peekEnds.get(0));
     }
@@ -903,7 +906,6 @@ public class TrackpadGestureControllerTest {
         // Al cruzar progress <= 0.45, el pellizco se marca abortado y soltar NO debe hacer commit.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 100f, 1500f, 1000L);
         controller.onEdgeStripMove(300f, 1500f, 1080L); // peak = 200 px
-        controller.onEdgeHoldTimeout(1330L);
         assertTrue(controller.isEdgeBackPeeking());
 
         // Devuelve el dedo a inwardDx = 60 px (> 36 px / 18 dp, pero progress = 0.30 <= 0.45).
@@ -919,7 +921,6 @@ public class TrackpadGestureControllerTest {
         // el pellizco ya abortado permanece cancelado y nunca cae en commit/fallback.
         controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.RIGHT, 900f, 1500f, 2000L);
         controller.onEdgeStripMove(700f, 1500f, 2080L); // peak = 200 px
-        controller.onEdgeHoldTimeout(2330L);
         controller.onEdgeStripMove(840f, 1500f, 2400L); // inwardDx = 60 px (progress = 0.30 <= 0.45)
         controller.onEdgeStripMove(720f, 1500f, 2440L); // vuelve a 180 px
         controller.onEdgeStripUp(720f, 1500f, 2480L);
@@ -927,6 +928,34 @@ public class TrackpadGestureControllerTest {
         assertEquals(2, listener.peekEnds.size());
         assertEquals("RIGHT:false", listener.peekEnds.get(1));
         assertEquals(0, listener.edgeGestures.size());
+    }
+
+    @Test
+    public void edgeBackPeekExternalMoveAndUpCommitAndCancelOnReturn() {
+        // Lector externo en franja izquierda: supera umbral y suelta -> commitBack = true
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.LEFT, 20f, 1500f, 1000L);
+        controller.onEdgeBackPeekExternalMove(60f, 1040L); // +40 px (> tapSlopPx, < 72 px)
+        assertTrue(controller.isEdgeBackPeeking());
+        controller.onEdgeBackPeekExternalMove(180f, 1080L); // +160 px (>= 72 px)
+        controller.onEdgeBackPeekExternalUp(180f, 1120L);
+
+        assertFalse(controller.isEdgeBackPeeking());
+        assertEquals(1, listener.peekStarts.size());
+        assertEquals(TrackpadGestureController.EdgeSide.LEFT, listener.peekStarts.get(0));
+        assertEquals(1, listener.peekEnds.size());
+        assertEquals("LEFT:true", listener.peekEnds.get(0));
+
+        // Lector externo en franja derecha: desliza hacia adentro y devuelve al borde -> commitBack = false
+        controller.onEdgeStripDown(TrackpadGestureController.EdgeSide.RIGHT, 1060f, 1500f, 2000L);
+        controller.onEdgeBackPeekExternalMove(860f, 2060L); // -200 px
+        controller.onEdgeBackPeekExternalMove(1040f, 2120L); // devuelve cerca del borde (-20 px)
+        controller.onEdgeBackPeekExternalUp(1040f, 2160L);
+
+        assertFalse(controller.isEdgeBackPeeking());
+        assertEquals(2, listener.peekStarts.size());
+        assertEquals(TrackpadGestureController.EdgeSide.RIGHT, listener.peekStarts.get(1));
+        assertEquals(2, listener.peekEnds.size());
+        assertEquals("RIGHT:false", listener.peekEnds.get(1));
     }
 
     @Test

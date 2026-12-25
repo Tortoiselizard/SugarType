@@ -409,6 +409,14 @@ public final class ConfigImportExport {
                     return false;
                 }
             }
+            if (layerObj.has(KeyboardConfigSerializer.KEY_BUTTONS)
+                    && !layerObj.isNull(KeyboardConfigSerializer.KEY_BUTTONS)) {
+                Object rawLayerButtons = layerObj.opt(KeyboardConfigSerializer.KEY_BUTTONS);
+                if (!(rawLayerButtons instanceof JSONArray)
+                        || !isValidButtonsArray((JSONArray) rawLayerButtons)) {
+                    return false;
+                }
+            }
             if (layerObj.has(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS)
                     && !layerObj.isNull(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS)) {
                 Object rawTrackpadButtons = layerObj.opt(KeyboardConfigSerializer.KEY_TRACKPAD_BUTTONS);

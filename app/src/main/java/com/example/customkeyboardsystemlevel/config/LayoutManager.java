@@ -45,6 +45,7 @@ public final class LayoutManager {
                 LegacyConfigMigrator.DEFAULT_BASE_LAYER_ID,
                 LegacyConfigMigrator.DEFAULT_BASE_LAYER_NAME
         );
+        baseLayer.setButtons(Collections.singletonList(initialButton));
         KeyboardLayoutConfig newLayout = new KeyboardLayoutConfig(
                 uniqueId,
                 cleanName,

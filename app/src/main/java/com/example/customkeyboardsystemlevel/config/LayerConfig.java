@@ -20,11 +20,12 @@ public final class LayerConfig {
     private LayerType type;
     private TrackpadPanelConfig trackpadPanel;
     private ButtonConfig trackpadSwitchButton;
+    private final List<ButtonConfig> buttons;
     private final List<ButtonConfig> trackpadButtons;
     private final Map<String, Map<GestureType, KeyAction>> buttonActions;
 
     public LayerConfig(String id, String name) {
-        this(id, name, null, LayerType.NORMAL, null, null, null);
+        this(id, name, null, LayerType.NORMAL, null, null, null, null);
     }
 
     public LayerConfig(
@@ -32,7 +33,7 @@ public final class LayerConfig {
             String name,
             Map<String, Map<GestureType, KeyAction>> buttonActions
     ) {
-        this(id, name, buttonActions, LayerType.NORMAL, null, null, null);
+        this(id, name, buttonActions, LayerType.NORMAL, null, null, null, null);
     }
 
     public LayerConfig(
@@ -43,7 +44,7 @@ public final class LayerConfig {
             TrackpadPanelConfig trackpadPanel,
             ButtonConfig trackpadSwitchButton
     ) {
-        this(id, name, buttonActions, type, trackpadPanel, trackpadSwitchButton, null);
+        this(id, name, buttonActions, type, trackpadPanel, trackpadSwitchButton, null, null);
     }
 
     public LayerConfig(
@@ -54,6 +55,19 @@ public final class LayerConfig {
             TrackpadPanelConfig trackpadPanel,
             ButtonConfig trackpadSwitchButton,
             List<ButtonConfig> trackpadButtons
+    ) {
+        this(id, name, buttonActions, type, trackpadPanel, trackpadSwitchButton, trackpadButtons, null);
+    }
+
+    public LayerConfig(
+            String id,
+            String name,
+            Map<String, Map<GestureType, KeyAction>> buttonActions,
+            LayerType type,
+            TrackpadPanelConfig trackpadPanel,
+            ButtonConfig trackpadSwitchButton,
+            List<ButtonConfig> trackpadButtons,
+            List<ButtonConfig> buttons
     ) {
         if (id == null || id.trim().isEmpty()) {
             throw new IllegalArgumentException("LayerConfig id must not be empty");
@@ -74,6 +88,8 @@ public final class LayerConfig {
                     ? trackpadSwitchButton.copy()
                     : null;
         }
+        this.buttons = new ArrayList<>();
+        setButtons(buttons);
         this.trackpadButtons = new ArrayList<>();
         setTrackpadButtons(trackpadButtons);
         this.buttonActions = new LinkedHashMap<>();
@@ -159,6 +175,68 @@ public final class LayerConfig {
         } else {
             this.trackpadSwitchButton = null;
         }
+    }
+
+    public List<ButtonConfig> getButtons() {
+        List<ButtonConfig> copies = new ArrayList<>(buttons.size());
+        for (ButtonConfig button : buttons) {
+            copies.add(button.copy());
+        }
+        return Collections.unmodifiableList(copies);
+    }
+
+    public void setButtons(List<ButtonConfig> buttons) {
+        List<ButtonConfig> validated = new ArrayList<>();
+        if (buttons != null) {
+            Set<String> seenIds = new HashSet<>();
+            for (ButtonConfig button : buttons) {
+                if (button == null) {
+                    throw new IllegalArgumentException("Button must not be null");
+                }
+                String buttonId = button.getId();
+                if (!seenIds.add(buttonId)) {
+                    throw new IllegalArgumentException("Duplicate button id: " + buttonId);
+                }
+                validated.add(button.copy());
+            }
+        }
+        this.buttons.clear();
+        this.buttons.addAll(validated);
+    }
+
+    public ButtonConfig findButtonById(String buttonId) {
+        if (buttonId == null || buttonId.trim().isEmpty()) {
+            return null;
+        }
+        String normalizedId = buttonId.trim();
+        for (ButtonConfig button : buttons) {
+            if (normalizedId.equals(button.getId())) {
+                return button.copy();
+            }
+        }
+        return null;
+    }
+
+    public boolean addButton(ButtonConfig button) {
+        if (button == null || findButtonById(button.getId()) != null) {
+            return false;
+        }
+        buttons.add(button.copy());
+        return true;
+    }
+
+    public boolean removeButton(String buttonId) {
+        if (buttonId == null || buttonId.trim().isEmpty()) {
+            return false;
+        }
+        String normalizedId = buttonId.trim();
+        for (int i = 0; i < buttons.size(); i++) {
+            if (normalizedId.equals(buttons.get(i).getId())) {
+                buttons.remove(i);
+                return true;
+            }
+        }
+        return false;
     }
 
     public List<ButtonConfig> getTrackpadButtons() {
@@ -257,7 +335,8 @@ public final class LayerConfig {
                 type,
                 trackpadPanel,
                 trackpadSwitchButton,
-                trackpadButtons
+                trackpadButtons,
+                buttons
         );
     }
 
@@ -275,6 +354,7 @@ public final class LayerConfig {
                 && type == that.type
                 && Objects.equals(trackpadPanel, that.trackpadPanel)
                 && Objects.equals(trackpadSwitchButton, that.trackpadSwitchButton)
+                && Objects.equals(buttons, that.buttons)
                 && Objects.equals(trackpadButtons, that.trackpadButtons)
                 && Objects.equals(buttonActions, that.buttonActions);
     }
@@ -287,6 +367,7 @@ public final class LayerConfig {
                 type,
                 trackpadPanel,
                 trackpadSwitchButton,
+                buttons,
                 trackpadButtons,
                 buttonActions
         );

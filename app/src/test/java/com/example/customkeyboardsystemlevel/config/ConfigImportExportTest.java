@@ -1242,6 +1242,88 @@ public class ConfigImportExportTest {
         assertEquals(savedBefore, storage.getConfigJson());
     }
 
+    @Test
+    public void exportsAndImportsIndependentLayerButtonsAndRejectsInvalidLayerButtons() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        KeyboardConfigRepository repo = new KeyboardConfigRepository(storage);
+
+        LayerConfig base = new LayerConfig("base", "Base");
+        base.setButtons(Arrays.asList(
+                new ButtonConfig("1", 40, 120, 60, 60, null),
+                new ButtonConfig("2", 160, 120, 60, 60, null)
+        ));
+        base.setAction("1", GestureType.CLICK, KeyAction.text("a"));
+
+        LayerConfig symbols = new LayerConfig("symbols", "Símbolos");
+        symbols.setButtons(Collections.singletonList(
+                new ButtonConfig("1", 90, 300, 76, 54, null)
+        ));
+        symbols.setAction("1", GestureType.CLICK, KeyAction.text("@"));
+
+        KeyboardLayoutConfig portrait = new KeyboardLayoutConfig(
+                "p1",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                base.getButtons(),
+                Arrays.asList(base, symbols),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "p1");
+        KeyboardConfig original = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(portrait),
+                activeIds
+        );
+
+        String exported = ConfigImportExport.exportConfig(original);
+        ConfigImportExport.ImportResult imported = repo.importConfigJson(exported);
+        assertTrue(imported.isSuccess());
+
+        KeyboardLayoutConfig loadedPortrait = repo.load().getActiveLayout(Orientation.PORTRAIT);
+        LayerConfig loadedBase = loadedPortrait.findLayerById("base");
+        LayerConfig loadedSymbols = loadedPortrait.findLayerById("symbols");
+        assertEquals(2, loadedBase.getButtons().size());
+        assertEquals(40, loadedBase.findButtonById("1").getX());
+        assertEquals(160, loadedBase.findButtonById("2").getX());
+        assertEquals(1, loadedSymbols.getButtons().size());
+        assertEquals(90, loadedSymbols.findButtonById("1").getX());
+        assertEquals(300, loadedSymbols.findButtonById("1").getY());
+
+        // Importar JSON viejo sin buttons en cada capa migra layout.buttons a cada capa normal.
+        String legacyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"layouts\": [{"
+                + "  \"id\": \"p1\","
+                + "  \"orientation\": \"PORTRAIT\","
+                + "  \"baseLayerId\": \"base\","
+                + "  \"buttons\": [{\"id\": \"1\", \"x\": 30, \"y\": 120}, {\"id\": \"2\", \"x\": 140, \"y\": 120}],"
+                + "  \"layers\": [{\"id\": \"base\", \"name\": \"Base\"}, {\"id\": \"sym\", \"name\": \"Símbolos\"}]"
+                + "}]}";
+        ConfigImportExport.ImportResult legacyResult = ConfigImportExport.parseAndValidate(legacyJson);
+        assertTrue(legacyResult.isSuccess());
+        KeyboardLayoutConfig legacyLayout = legacyResult.getConfig().getActiveLayout(Orientation.PORTRAIT);
+        assertEquals(2, legacyLayout.findLayerById("base").getButtons().size());
+        assertEquals(2, legacyLayout.findLayerById("sym").getButtons().size());
+
+        // Rechaza arreglo buttons inválido dentro de una capa sin alterar lo guardado.
+        String savedBefore = storage.getConfigJson();
+        int saveCountBefore = storage.saveCount;
+        String notArray = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"buttons\": {}}]}]}";
+        String duplicateId = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"buttons\": [{\"id\": \"1\", \"x\": 10}, {\"id\": \"1\", \"x\": 20}]}]}]}";
+        String badCoord = "{\"schemaVersion\": 1, \"layouts\": [{\"id\": \"p1\", \"orientation\": \"PORTRAIT\","
+                + " \"layers\": [{\"id\": \"base\", \"buttons\": [{\"id\": \"1\", \"x\": \"mal\"}]}]}]}";
+
+        assertRejected(repo, notArray, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, duplicateId, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertRejected(repo, badCoord, ConfigImportExport.ErrorCode.INVALID_STRUCTURE);
+        assertEquals(saveCountBefore, storage.saveCount);
+        assertEquals(savedBefore, storage.getConfigJson());
+    }
+
     private void assertRejected(
             KeyboardConfigRepository repo,
             String input,

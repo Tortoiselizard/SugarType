@@ -273,4 +273,100 @@ public class KeyboardConfigSerializerTest {
         assertEquals(KeyAction.text("a"), legacyBase.getAction("1", GestureType.CLICK));
         assertEquals(KeyAction.repeatPrimary(), legacyBase.getAction("1", GestureType.HOLD));
     }
+
+    @Test
+    public void roundTripsIndependentButtonsPerNormalLayerAndRespectsExplicitEmptyList() {
+        LayerConfig base = new LayerConfig("base", "Base");
+        base.setButtons(Arrays.asList(
+                new ButtonConfig("1", 40, 200, 60, 60, null),
+                new ButtonConfig("2", 180, 200, 72, 60, null)
+        ));
+        base.setAction("1", GestureType.CLICK, KeyAction.text("a"));
+
+        LayerConfig symbols = new LayerConfig("symbols", "Símbolos");
+        symbols.setButtons(Collections.singletonList(
+                new ButtonConfig("1", 90, 340, 80, 56, null)
+        ));
+        symbols.setAction("1", GestureType.CLICK, KeyAction.text("@"));
+
+        LayerConfig empty = new LayerConfig("empty", "Vacía");
+
+        KeyboardLayoutConfig layout = new KeyboardLayoutConfig(
+                "portrait_main",
+                "Vertical",
+                Orientation.PORTRAIT,
+                ButtonStyle.defaultTranslucent(),
+                base.getButtons(),
+                Arrays.asList(base, symbols, empty),
+                "base"
+        );
+        Map<Orientation, String> activeIds = new EnumMap<>(Orientation.class);
+        activeIds.put(Orientation.PORTRAIT, "portrait_main");
+        KeyboardConfig original = new KeyboardConfig(
+                KeyboardConfig.CURRENT_SCHEMA_VERSION,
+                Collections.singletonList(layout),
+                activeIds
+        );
+
+        String json = KeyboardConfigSerializer.toJson(original);
+        KeyboardConfig restored = KeyboardConfigSerializer.fromJson(json);
+        assertEquals(original, restored);
+
+        KeyboardLayoutConfig restoredLayout = restored.getActiveLayout(Orientation.PORTRAIT);
+        LayerConfig restoredBase = restoredLayout.findLayerById("base");
+        LayerConfig restoredSymbols = restoredLayout.findLayerById("symbols");
+        LayerConfig restoredEmpty = restoredLayout.findLayerById("empty");
+
+        assertEquals(2, restoredBase.getButtons().size());
+        assertEquals(40, restoredBase.findButtonById("1").getX());
+        assertEquals(180, restoredBase.findButtonById("2").getX());
+
+        assertEquals(1, restoredSymbols.getButtons().size());
+        assertEquals(90, restoredSymbols.findButtonById("1").getX());
+        assertEquals(340, restoredSymbols.findButtonById("1").getY());
+
+        assertTrue(restoredEmpty.getButtons().isEmpty());
+    }
+
+    @Test
+    public void migratesLegacyLayoutButtonsToEveryNormalLayerWithoutTouchingTrackpadOrActions() {
+        String legacyJson = "{"
+                + "\"schemaVersion\": 1,"
+                + "\"activeLayoutIds\": {\"PORTRAIT\": \"p1\"},"
+                + "\"layouts\": [{"
+                + "\"id\": \"p1\","
+                + "\"name\": \"Vertical\","
+                + "\"orientation\": \"PORTRAIT\","
+                + "\"baseLayerId\": \"base\","
+                + "\"buttons\": ["
+                + "  {\"id\": \"1\", \"x\": 100, \"y\": 200, \"widthDp\": 60, \"heightDp\": 60},"
+                + "  {\"id\": \"2\", \"x\": 220, \"y\": 260, \"widthDp\": 70, \"heightDp\": 60}"
+                + "],"
+                + "\"layers\": ["
+                + "  {\"id\": \"base\", \"name\": \"Base\", \"buttonActions\": {\"1\": {\"CLICK\": {\"type\": \"TEXT\", \"value\": \"a\"}}}},"
+                + "  {\"id\": \"symbols\", \"name\": \"Símbolos\", \"buttonActions\": {\"2\": {\"CLICK\": {\"type\": \"TEXT\", \"value\": \"@\"}}}},"
+                + "  {\"id\": \"tp\", \"name\": \"Trackpad\", \"layerType\": \"TRACKPAD\"}"
+                + "]"
+                + "}]"
+                + "}";
+
+        KeyboardConfig restored = KeyboardConfigSerializer.fromJson(legacyJson);
+        KeyboardLayoutConfig layout = restored.getActiveLayout(Orientation.PORTRAIT);
+        LayerConfig base = layout.findLayerById("base");
+        LayerConfig symbols = layout.findLayerById("symbols");
+        LayerConfig tp = layout.findLayerById("tp");
+
+        assertEquals(2, base.getButtons().size());
+        assertEquals(2, symbols.getButtons().size());
+        assertEquals(100, base.findButtonById("1").getX());
+        assertEquals(220, symbols.findButtonById("2").getX());
+        assertEquals(KeyAction.text("a"), base.getAction("1", GestureType.CLICK));
+        assertEquals(KeyAction.text("@"), symbols.getAction("2", GestureType.CLICK));
+        assertTrue(tp.getButtons().isEmpty());
+
+        // Editar los botones de base no afecta a symbols (copias independientes).
+        base.removeButton("2");
+        assertEquals(1, base.getButtons().size());
+        assertEquals(2, symbols.getButtons().size());
+    }
 }

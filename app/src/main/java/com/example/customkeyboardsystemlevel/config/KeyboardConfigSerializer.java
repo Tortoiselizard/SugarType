@@ -217,7 +217,12 @@ public final class KeyboardConfigSerializer {
             for (int i = 0; i < layersArray.length(); i++) {
                 JSONObject layerObj = layersArray.optJSONObject(i);
                 if (layerObj != null) {
-                    layers.add(layerFromJson(layerObj));
+                    LayerConfig layer = layerFromJson(layerObj);
+                    boolean hasExplicitButtons = layerObj.has(KEY_BUTTONS) && !layerObj.isNull(KEY_BUTTONS);
+                    if (!hasExplicitButtons && !layer.isTrackpad() && !buttons.isEmpty()) {
+                        layer.setButtons(buttons);
+                    }
+                    layers.add(layer);
                 }
             }
         }
@@ -312,6 +317,14 @@ public final class KeyboardConfigSerializer {
         if (layer.getTrackpadSwitchButton() != null) {
             obj.put(KEY_TRACKPAD_SWITCH_BUTTON, buttonToJson(layer.getTrackpadSwitchButton()));
         }
+        List<ButtonConfig> buttons = layer.getButtons();
+        if (!layer.isTrackpad() || !buttons.isEmpty()) {
+            JSONArray buttonsArray = new JSONArray();
+            for (ButtonConfig button : buttons) {
+                buttonsArray.put(buttonToJson(button));
+            }
+            obj.put(KEY_BUTTONS, buttonsArray);
+        }
         List<ButtonConfig> trackpadButtons = layer.getTrackpadButtons();
         if (!trackpadButtons.isEmpty()) {
             JSONArray trackpadButtonsArray = new JSONArray();
@@ -353,6 +366,16 @@ public final class KeyboardConfigSerializer {
         TrackpadPanelConfig trackpadPanel = panelObj != null ? trackpadPanelFromJson(panelObj) : null;
         JSONObject switchButtonObj = obj.optJSONObject(KEY_TRACKPAD_SWITCH_BUTTON);
         ButtonConfig trackpadSwitchButton = switchButtonObj != null ? buttonFromJson(switchButtonObj) : null;
+        List<ButtonConfig> buttons = new ArrayList<>();
+        JSONArray buttonsArray = obj.optJSONArray(KEY_BUTTONS);
+        if (buttonsArray != null) {
+            for (int i = 0; i < buttonsArray.length(); i++) {
+                JSONObject buttonObj = buttonsArray.optJSONObject(i);
+                if (buttonObj != null) {
+                    buttons.add(buttonFromJson(buttonObj));
+                }
+            }
+        }
         List<ButtonConfig> trackpadButtons = new ArrayList<>();
         JSONArray trackpadButtonsArray = obj.optJSONArray(KEY_TRACKPAD_BUTTONS);
         if (trackpadButtonsArray != null) {
@@ -371,7 +394,8 @@ public final class KeyboardConfigSerializer {
                 layerType,
                 trackpadPanel,
                 trackpadSwitchButton,
-                trackpadButtons
+                trackpadButtons,
+                buttons
         );
 
         JSONObject actionsObj = obj.optJSONObject(KEY_BUTTON_ACTIONS);

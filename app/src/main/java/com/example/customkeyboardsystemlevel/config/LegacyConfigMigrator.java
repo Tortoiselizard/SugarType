@@ -94,6 +94,7 @@ public final class LegacyConfigMigrator {
             }
         }
 
+        baseLayer.setButtons(buttons);
         return new KeyboardLayoutConfig(
                 DEFAULT_PORTRAIT_LAYOUT_ID,
                 DEFAULT_PORTRAIT_LAYOUT_NAME,
@@ -115,6 +116,7 @@ public final class LegacyConfigMigrator {
                 null
         );
         LayerConfig baseLayer = new LayerConfig(DEFAULT_BASE_LAYER_ID, DEFAULT_BASE_LAYER_NAME);
+        baseLayer.setButtons(Collections.singletonList(defaultButton));
         return new KeyboardLayoutConfig(
                 id,
                 name,

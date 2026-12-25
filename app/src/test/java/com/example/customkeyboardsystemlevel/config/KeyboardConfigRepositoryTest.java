@@ -695,4 +695,51 @@ public class KeyboardConfigRepositoryTest {
                 reloadedTrackpad.getAction(LayerConfig.TRACKPAD_SWITCH_BUTTON_ID, GestureType.CLICK)
         );
     }
+
+    @Test
+    public void legacyMigrationAndNewLayoutAssignButtonsToBaseLayerAndAddLayerCopiesFromSource() {
+        InMemoryConfigStorage storage = new InMemoryConfigStorage();
+        storage.legacyDataList = "1,2";
+        storage.legacyTexts.put("1", "hola");
+        storage.legacyX.put(1, 55);
+        storage.legacyY.put(1, 180);
+
+        KeyboardConfigRepository repository = new KeyboardConfigRepository(storage);
+        KeyboardConfig initial = repository.load();
+        KeyboardLayoutConfig portrait = initial.getActiveLayout(Orientation.PORTRAIT);
+        assertNotNull(portrait);
+        LayerConfig base = portrait.getBaseLayer();
+        assertNotNull(base);
+        assertEquals(2, base.getButtons().size());
+        assertEquals(55, base.findButtonById("1").getX());
+        assertEquals(180, base.findButtonById("1").getY());
+        assertEquals(KeyAction.text("hola"), base.getAction("1", GestureType.CLICK));
+
+        // Agregar nueva distribución asigna su botón inicial a su capa Base.
+        KeyboardLayoutConfig addedLayout = repository.addLayout(Orientation.PORTRAIT, "Trabajo");
+        assertNotNull(addedLayout);
+        assertEquals(1, addedLayout.getBaseLayer().getButtons().size());
+        assertEquals("1", addedLayout.getBaseLayer().getButtons().get(0).getId());
+
+        // Crear nueva capa desde la capa Base copia los botones de forma independiente.
+        LayerConfig symbols = repository.addLayer(
+                Orientation.PORTRAIT,
+                portrait.getId(),
+                "Símbolos",
+                LayerType.NORMAL,
+                base.getId()
+        );
+        assertNotNull(symbols);
+        assertEquals(2, symbols.getButtons().size());
+
+        KeyboardConfig beforeEdit = repository.load();
+        LayerConfig loadedSymbols = beforeEdit.findLayoutById(portrait.getId()).findLayerById(symbols.getId());
+        assertTrue(loadedSymbols.removeButton("2"));
+        repository.save(beforeEdit);
+
+        KeyboardConfig reloaded = repository.load();
+        KeyboardLayoutConfig reloadedPortrait = reloaded.findLayoutById(portrait.getId());
+        assertEquals(2, reloadedPortrait.getBaseLayer().getButtons().size());
+        assertEquals(1, reloadedPortrait.findLayerById(symbols.getId()).getButtons().size());
+    }
 }

@@ -409,4 +409,82 @@ public class LayerManagerTest {
         assertTrue(LayerManager.deleteLayer(layout, trackpad.getId()));
         assertNull(layout.findLayerById(trackpad.getId()));
     }
+
+    @Test
+    public void addNormalLayerCopiesButtonsIndependentlyFromSourceLayer() {
+        KeyboardLayoutConfig layout = createDefaultLayout();
+        LayerConfig base = layout.findLayerById("layer_base");
+        assertNotNull(base);
+        base.setButtons(Arrays.asList(
+                new ButtonConfig("1", 40, 200, 60, 60, null),
+                new ButtonConfig("2", 180, 200, 72, 60, null)
+        ));
+
+        LayerConfig extra = LayerManager.addLayer(layout, "Extra");
+        assertNotNull(extra);
+        assertEquals(2, extra.getButtons().size());
+        assertEquals(40, extra.findButtonById("1").getX());
+        assertEquals(180, extra.findButtonById("2").getX());
+        assertTrue(extra.getButtonActions().isEmpty());
+
+        // Editar o borrar botones en la capa nueva no afecta la capa origen.
+        assertTrue(extra.removeButton("2"));
+        ButtonConfig edited = extra.findButtonById("1");
+        edited.setX(300);
+        extra.setButtons(Collections.singletonList(edited));
+
+        assertEquals(2, base.getButtons().size());
+        assertEquals(40, base.findButtonById("1").getX());
+        assertEquals(180, base.findButtonById("2").getX());
+
+        // Crear desde una capa origen específica copia sus botones, no los de base.
+        LayerConfig fromExtra = LayerManager.addLayer(
+                layout,
+                "Desde Extra",
+                LayerType.NORMAL,
+                extra.getId()
+        );
+        assertNotNull(fromExtra);
+        assertEquals(1, fromExtra.getButtons().size());
+        assertEquals(300, fromExtra.findButtonById("1").getX());
+
+        // Crear capa TRACKPAD no copia botones normales.
+        LayerConfig trackpad = LayerManager.addLayer(layout, "Trackpad", LayerType.TRACKPAD);
+        assertNotNull(trackpad);
+        assertTrue(trackpad.getButtons().isEmpty());
+    }
+
+    @Test
+    public void layerConfigButtonsValidateAndReturnDefensiveCopies() {
+        LayerConfig layer = new LayerConfig("layer_1", "Capa 1");
+        assertTrue(layer.getButtons().isEmpty());
+        assertNull(layer.findButtonById("1"));
+
+        ButtonConfig btn1 = new ButtonConfig("1", 50, 120, 60, 60, null);
+        assertTrue(layer.addButton(btn1));
+        assertFalse(layer.addButton(new ButtonConfig("1", 90, 90)));
+        btn1.setX(999);
+        assertEquals(50, layer.findButtonById("1").getX());
+
+        layer.getButtons().get(0).setY(888);
+        assertEquals(120, layer.findButtonById("1").getY());
+
+        try {
+            layer.setButtons(Arrays.asList(
+                    new ButtonConfig("dup", 10, 10),
+                    new ButtonConfig("dup", 20, 20)
+            ));
+            fail("Expected IllegalArgumentException for duplicate button id");
+        } catch (IllegalArgumentException expected) {
+            assertEquals(1, layer.getButtons().size());
+            assertNotNull(layer.findButtonById("1"));
+        }
+
+        LayerConfig copy = layer.copy();
+        assertEquals(layer, copy);
+        assertTrue(copy.removeButton("1"));
+        assertEquals(1, layer.getButtons().size());
+        assertTrue(copy.getButtons().isEmpty());
+        assertNotEquals(layer, copy);
+    }
 }

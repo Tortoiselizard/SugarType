@@ -1,6 +1,7 @@
 package com.example.customkeyboardsystemlevel.config;
 
 import java.text.Normalizer;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -19,10 +20,19 @@ public final class LayerManager {
     }
 
     public static LayerConfig addLayer(KeyboardLayoutConfig layout, String rawName) {
-        return addLayer(layout, rawName, LayerType.NORMAL);
+        return addLayer(layout, rawName, LayerType.NORMAL, null);
     }
 
     public static LayerConfig addLayer(KeyboardLayoutConfig layout, String rawName, LayerType type) {
+        return addLayer(layout, rawName, type, null);
+    }
+
+    public static LayerConfig addLayer(
+            KeyboardLayoutConfig layout,
+            String rawName,
+            LayerType type,
+            String sourceLayerId
+    ) {
         if (layout == null || rawName == null) {
             return null;
         }
@@ -53,11 +63,45 @@ public final class LayerManager {
             }
         } else {
             newLayer = new LayerConfig(uniqueId, cleanName);
+            List<ButtonConfig> copiedButtons = resolveSourceButtonsForNewNormalLayer(layout, sourceLayerId);
+            newLayer.setButtons(copiedButtons);
         }
         if (!layout.addLayer(newLayer)) {
             return null;
         }
         return layout.findLayerById(uniqueId);
+    }
+
+    private static List<ButtonConfig> resolveSourceButtonsForNewNormalLayer(
+            KeyboardLayoutConfig layout,
+            String sourceLayerId
+    ) {
+        LayerConfig sourceLayer = null;
+        if (sourceLayerId != null && !sourceLayerId.trim().isEmpty()) {
+            LayerConfig candidate = layout.findLayerById(sourceLayerId.trim());
+            if (candidate != null && !candidate.isTrackpad()) {
+                sourceLayer = candidate;
+            }
+        }
+        if (sourceLayer == null) {
+            LayerConfig baseLayer = layout.getBaseLayer();
+            if (baseLayer != null && !baseLayer.isTrackpad()) {
+                sourceLayer = baseLayer;
+            }
+        }
+        if (sourceLayer == null) {
+            for (LayerConfig candidate : layout.getLayers()) {
+                if (!candidate.isTrackpad()) {
+                    sourceLayer = candidate;
+                    break;
+                }
+            }
+        }
+        if (sourceLayer != null) {
+            return sourceLayer.getButtons();
+        }
+        List<ButtonConfig> layoutButtons = layout.getButtons();
+        return layoutButtons != null ? layoutButtons : Collections.<ButtonConfig>emptyList();
     }
 
     public static boolean updateTrackpadPanel(

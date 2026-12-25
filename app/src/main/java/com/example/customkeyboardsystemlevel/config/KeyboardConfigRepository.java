@@ -77,9 +77,19 @@ public final class KeyboardConfigRepository {
             String name,
             LayerType type
     ) {
+        return addLayer(orientation, layoutId, name, type, null);
+    }
+
+    public LayerConfig addLayer(
+            Orientation orientation,
+            String layoutId,
+            String name,
+            LayerType type,
+            String sourceLayerId
+    ) {
         KeyboardConfig config = load();
         KeyboardLayoutConfig targetLayout = LayoutManager.resolveLayout(config, orientation, layoutId);
-        LayerConfig created = LayerManager.addLayer(targetLayout, name, type);
+        LayerConfig created = LayerManager.addLayer(targetLayout, name, type, sourceLayerId);
         if (created == null) {
             return null;
         }

@@ -28,11 +28,14 @@ import com.example.customkeyboardsystemlevel.config.ButtonStyle;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfig;
 import com.example.customkeyboardsystemlevel.config.KeyboardConfigRepository;
 import com.example.customkeyboardsystemlevel.config.KeyboardLayoutConfig;
+import com.example.customkeyboardsystemlevel.config.LayerConfig;
+import com.example.customkeyboardsystemlevel.config.LayerManager;
 import com.example.customkeyboardsystemlevel.config.Orientation;
 
 import java.io.FileDescriptor;
 import java.io.PrintWriter;
 import java.util.ArrayList;
+import java.util.List;
 
 /**
  * Servicio independiente que mantiene la bola flotante lateral de SugarType encima de otras apps,
@@ -495,8 +498,15 @@ public class FloatingBallService extends Service {
                 activeLayout,
                 CustomKeyboardApp.hasActiveInput()
         );
+        LayerConfig targetLayer = LayerManager.resolveLayer(activeLayout, targetLayerId);
+        List<ButtonConfig> sourceButtons = (targetLayer != null && !targetLayer.isTrackpad())
+                ? targetLayer.getButtons()
+                : activeLayout.getButtons();
         ArrayList<Integer> dataList = new ArrayList<>();
-        for (ButtonConfig button : activeLayout.getButtons()) {
+        for (ButtonConfig button : sourceButtons) {
+            if (button == null) {
+                continue;
+            }
             try {
                 dataList.add(Integer.parseInt(button.getId().trim()));
             } catch (NumberFormatException ignored) {

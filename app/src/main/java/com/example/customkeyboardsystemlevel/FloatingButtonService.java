@@ -469,14 +469,8 @@ public class FloatingButtonService extends Service {
         }
         workingLayoutId = activeLayout.getId();
         activeLayerId = activeLayout.getBaseLayerId();
-        ArrayList<Integer> newItems = new ArrayList<>();
-        for (ButtonConfig button : activeLayout.getButtons()) {
-            try {
-                newItems.add(Integer.parseInt(button.getId().trim()));
-            } catch (NumberFormatException e) {
-                // Ignorar valores no numéricos si los hubiera
-            }
-        }
+        LayerConfig baseLayer = resolveActiveLayerConfig(activeLayout);
+        ArrayList<Integer> newItems = extractNormalButtonIds(activeLayout, baseLayer);
         showButtons(newItems, true);
     }
 
@@ -604,18 +598,110 @@ public class FloatingButtonService extends Service {
         }
     }
 
+    static ArrayList<Integer> extractNormalButtonIds(KeyboardLayoutConfig layout, LayerConfig layer) {
+        ArrayList<Integer> ids = new ArrayList<>();
+        if (layout == null) {
+            return ids;
+        }
+        List<ButtonConfig> sourceButtons = (layer != null && !layer.isTrackpad())
+                ? layer.getButtons()
+                : layout.getButtons();
+        for (ButtonConfig button : sourceButtons) {
+            if (button == null) {
+                continue;
+            }
+            try {
+                ids.add(Integer.parseInt(button.getId().trim()));
+            } catch (NumberFormatException e) {
+                // Ignorar valores no numéricos si los hubiera
+            }
+        }
+        return ids;
+    }
+
+    static ButtonConfig findButtonForLayer(
+            KeyboardLayoutConfig layout,
+            String layerId,
+            String buttonId
+    ) {
+        if (layout == null || buttonId == null) {
+            return null;
+        }
+        LayerConfig layer = LayerManager.resolveLayer(layout, layerId);
+        if (layer != null && !layer.isTrackpad()) {
+            return layer.findButtonById(buttonId);
+        }
+        return layout.findButtonById(buttonId);
+    }
+
+    static void upsertButtonPositionInLayer(LayerConfig layer, String buttonId, int x, int y) {
+        if (layer == null || layer.isTrackpad() || buttonId == null) {
+            return;
+        }
+        List<ButtonConfig> updated = new ArrayList<>();
+        boolean found = false;
+        for (ButtonConfig existing : layer.getButtons()) {
+            if (existing == null) {
+                continue;
+            }
+            if (buttonId.equals(existing.getId())) {
+                existing.setX(x);
+                existing.setY(y);
+                found = true;
+            }
+            updated.add(existing);
+        }
+        if (found) {
+            layer.setButtons(updated);
+        } else {
+            layer.addButton(new ButtonConfig(buttonId, x, y));
+        }
+    }
+
+    static void upsertButtonSizeAndPositionInLayer(
+            LayerConfig layer,
+            String buttonId,
+            int sizeDp,
+            int x,
+            int y
+    ) {
+        if (layer == null || layer.isTrackpad() || buttonId == null) {
+            return;
+        }
+        int clampedSizeDp = ButtonConfig.clampSizeDp(sizeDp);
+        List<ButtonConfig> updated = new ArrayList<>();
+        boolean found = false;
+        for (ButtonConfig existing : layer.getButtons()) {
+            if (existing == null) {
+                continue;
+            }
+            if (buttonId.equals(existing.getId())) {
+                existing.setSizeDp(clampedSizeDp);
+                existing.setX(x);
+                existing.setY(y);
+                found = true;
+            }
+            updated.add(existing);
+        }
+        if (found) {
+            layer.setButtons(updated);
+        } else {
+            layer.addButton(new ButtonConfig(buttonId, x, y, clampedSizeDp, clampedSizeDp, null));
+        }
+    }
+
     private ButtonStyle resolveButtonStyle(KeyboardLayoutConfig activeLayout, String buttonId) {
         if (activeLayout == null) {
             return ButtonStyle.defaultTranslucent();
         }
-        return activeLayout.resolveStyle(activeLayout.findButtonById(buttonId));
+        return activeLayout.resolveStyle(findButtonForLayer(activeLayout, activeLayerId, buttonId));
     }
 
     private int resolveButtonSizeDp(KeyboardLayoutConfig activeLayout, String buttonId) {
         if (activeLayout == null) {
             return ButtonConfig.DEFAULT_SIZE_DP;
         }
-        ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
+        ButtonConfig buttonConfig = findButtonForLayer(activeLayout, activeLayerId, buttonId);
         if (buttonConfig == null) {
             return ButtonConfig.DEFAULT_SIZE_DP;
         }
@@ -806,20 +892,43 @@ public class FloatingButtonService extends Service {
             return;
         }
         hideTrackpadViews();
-        if (floatingButtons.isEmpty()) {
+        ArrayList<Integer> targetItems = extractNormalButtonIds(activeLayout, targetLayer);
+        if (floatingButtons.isEmpty() || !targetItems.equals(currentItems)) {
+            if (buttonsVisible) {
+                updateButtons(targetItems, false);
+            } else {
+                removeAllFloatingViews();
+                currentItems = targetItems;
+            }
             return;
         }
         for (FloatingButtonEntry entry : floatingButtons) {
+            String buttonId = entry.view.getButtonValue();
+            ButtonConfig buttonConfig = findButtonForLayer(activeLayout, activeLayerId, buttonId);
+            if (buttonConfig != null) {
+                entry.params.x = buttonConfig.getX();
+                entry.params.y = buttonConfig.getY();
+                entry.baseLeftX = buttonConfig.getX();
+            }
+            entry.view.applyStyle(resolveButtonStyle(activeLayout, buttonId));
+            entry.view.setSizeDp(resolveButtonSizeDp(activeLayout, buttonId));
             entry.view.refreshForLayer(activeLayout, activeLayerId);
             entry.baseWidthPx = entry.view.getBaseWidthPx();
             entry.suggestionAnchorEdge = resolveButtonSuggestionAnchorEdge(
                     activeLayout,
-                    entry.view.getButtonValue()
+                    buttonId
             );
             applyModifierStateToView(entry.view);
             applySwipeTypingModeToView(entry.view);
             applyVoiceDictationListeningToView(entry.view);
             applySuggestionToEntry(entry, latestSuggestion, true);
+            if (entry.view.getParent() != null && windowManager != null) {
+                try {
+                    windowManager.updateViewLayout(entry.view, entry.params);
+                } catch (IllegalArgumentException e) {
+                    // La vista ya fue desadjuntada.
+                }
+            }
         }
         if (buttonsVisible) {
             setNormalButtonsVisibility(true);
@@ -1025,7 +1134,7 @@ public class FloatingButtonService extends Service {
         if (layout == null || buttonId == null) {
             return ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
         }
-        ButtonConfig button = layout.findButtonById(buttonId);
+        ButtonConfig button = findButtonForLayer(layout, activeLayerId, buttonId);
         return button != null
                 ? button.getSuggestionAnchorEdge()
                 : ButtonConfig.DEFAULT_SUGGESTION_ANCHOR_EDGE;
@@ -1329,10 +1438,10 @@ public class FloatingButtonService extends Service {
             hideTrackpadViews();
             for (FloatingButtonEntry entry : floatingButtons) {
                 String buttonId = entry.view.getButtonValue();
-                ButtonConfig buttonConfig = activeLayout != null
-                        ? activeLayout.findButtonById(buttonId)
-                        : null;
+                ButtonConfig buttonConfig = findButtonForLayer(activeLayout, activeLayerId, buttonId);
                 if (buttonConfig != null) {
+                    entry.params.x = buttonConfig.getX();
+                    entry.params.y = buttonConfig.getY();
                     entry.baseLeftX = buttonConfig.getX();
                 }
                 entry.view.setState(currentButtonState);
@@ -1599,9 +1708,7 @@ public class FloatingButtonService extends Service {
 
             // ************ MODIFICACIÓN CLAVE (CARGA DE POSICIÓN) ************
             // Cargar posición guardada desde el repositorio o usar posición por defecto si no existe.
-            ButtonConfig buttonConfig = activeLayout != null
-                    ? activeLayout.findButtonById(buttonId)
-                    : null;
+            ButtonConfig buttonConfig = findButtonForLayer(activeLayout, activeLayerId, buttonId);
             int defaultY = DEFAULT_INITIAL_Y_OFFSET + verticalOffset;
             int savedX = buttonConfig != null ? buttonConfig.getX() : DEFAULT_INITIAL_X;
             int savedY = buttonConfig != null ? buttonConfig.getY() : defaultY;
@@ -1683,6 +1790,7 @@ public class FloatingButtonService extends Service {
             private float initialTouchY;
             private long startTime;
             private int touchGeneration = -1;
+            private String touchLayerId = null;
             private boolean dragCancelledByRotation = false;
             private boolean isMoving = false; // Bandera para rastrear si realmente hubo arrastre.
             private boolean repeatEligibleOnDown = false;
@@ -1727,6 +1835,7 @@ public class FloatingButtonService extends Service {
                         initialTouchY = event.getRawY();
                         startTime = System.currentTimeMillis();
                         touchGeneration = mountGeneration;
+                        touchLayerId = mountedLayerId;
                         dragCancelledByRotation = false;
                         isMoving = false; // Reiniciar la bandera
                         repeatEligibleOnDown = false;
@@ -2117,7 +2226,7 @@ public class FloatingButtonService extends Service {
                                 // ************ MODIFICACIÓN CLAVE (GUARDADO DE POSICIÓN) ************
                                 // Si fue un arrastre en modo EDITING, guardar la posición final en el repositorio
                                 // usando explícitamente el (orientation, layoutId) con el que se montó esta vista.
-                                saveButtonPosition(itemNumber, viewParams.x, viewParams.y, viewOrientation, viewLayoutId, touchGeneration);
+                                saveButtonPosition(itemNumber, viewParams.x, viewParams.y, viewOrientation, viewLayoutId, touchLayerId, touchGeneration);
                                 FloatingButtonEntry draggedEntry = findFloatingButtonEntry(buttonId);
                                 if (draggedEntry != null) {
                                     draggedEntry.baseLeftX = viewParams.x;
@@ -2365,6 +2474,7 @@ public class FloatingButtonService extends Service {
             int y,
             Orientation targetOrientation,
             String targetLayoutId,
+            String targetLayerId,
             int expectedGeneration
     ) {
         if (configRepository == null || targetOrientation == null || expectedGeneration != mountGeneration) {
@@ -2376,12 +2486,17 @@ public class FloatingButtonService extends Service {
             return;
         }
         String buttonId = String.valueOf(itemNumber);
-        ButtonConfig button = activeLayout.findButtonById(buttonId);
-        if (button != null) {
-            button.setX(x);
-            button.setY(y);
+        LayerConfig targetLayer = LayerManager.resolveLayer(activeLayout, targetLayerId);
+        if (targetLayer != null && !targetLayer.isTrackpad()) {
+            upsertButtonPositionInLayer(targetLayer, buttonId, x, y);
         } else {
-            activeLayout.addButton(new ButtonConfig(buttonId, x, y));
+            ButtonConfig button = activeLayout.findButtonById(buttonId);
+            if (button != null) {
+                button.setX(x);
+                button.setY(y);
+            } else {
+                activeLayout.addButton(new ButtonConfig(buttonId, x, y));
+            }
         }
         configRepository.save(config);
     }
@@ -3087,6 +3202,7 @@ public class FloatingButtonService extends Service {
                     target.params.y,
                     editSizeBarOrientation,
                     editSizeBarLayoutId,
+                    editSizeBarLayerId,
                     editSizeBarGeneration
             );
         }
@@ -3099,6 +3215,7 @@ public class FloatingButtonService extends Service {
             int y,
             Orientation targetOrientation,
             String targetLayoutId,
+            String targetLayerId,
             int expectedGeneration
     ) {
         if (configRepository == null
@@ -3113,13 +3230,18 @@ public class FloatingButtonService extends Service {
             return;
         }
         int clampedSizeDp = ButtonConfig.clampSizeDp(sizeDp);
-        ButtonConfig button = activeLayout.findButtonById(buttonId);
-        if (button != null) {
-            button.setSizeDp(clampedSizeDp);
-            button.setX(x);
-            button.setY(y);
+        LayerConfig targetLayer = LayerManager.resolveLayer(activeLayout, targetLayerId);
+        if (targetLayer != null && !targetLayer.isTrackpad()) {
+            upsertButtonSizeAndPositionInLayer(targetLayer, buttonId, clampedSizeDp, x, y);
         } else {
-            activeLayout.addButton(new ButtonConfig(buttonId, x, y, clampedSizeDp, clampedSizeDp, null));
+            ButtonConfig button = activeLayout.findButtonById(buttonId);
+            if (button != null) {
+                button.setSizeDp(clampedSizeDp);
+                button.setX(x);
+                button.setY(y);
+            } else {
+                activeLayout.addButton(new ButtonConfig(buttonId, x, y, clampedSizeDp, clampedSizeDp, null));
+            }
         }
         configRepository.save(config);
     }
@@ -6543,6 +6665,14 @@ public class FloatingButtonService extends Service {
                             return;
                         }
                     }
+                    if (intent.hasExtra(EXTRA_ACTIVE_LAYER_ID)) {
+                        String broadcastLayerId = intent.getStringExtra(EXTRA_ACTIVE_LAYER_ID);
+                        String currentLayerId = mountedLayerId != null ? mountedLayerId : activeLayerId;
+                        if (broadcastLayerId != null && currentLayerId != null
+                                && !Objects.equals(broadcastLayerId, currentLayerId)) {
+                            return;
+                        }
+                    }
                 }
 
                 if (dataList != null) {
@@ -6551,14 +6681,15 @@ public class FloatingButtonService extends Service {
                         KeyboardConfig cfg = configRepository.load();
                         activeIsTrackpad = isTrackpadLayer(resolveCurrentLayout(cfg));
                     }
+                    boolean layerChanged = !Objects.equals(activeLayerId, mountedLayerId);
                     if (buttonsVisible) {
-                        if (!dataList.equals(currentItems) || activeIsTrackpad) {
+                        if (!dataList.equals(currentItems) || activeIsTrackpad || layerChanged) {
                             updateButtons(dataList);
                         }
                     } else {
                         // Si las teclas están ocultas y cambió la lista, descartar las viejas sin mostrar nada
                         // para reconstruirlas recién al abrir el teclado.
-                        if (!dataList.equals(currentItems) || activeIsTrackpad) {
+                        if (!dataList.equals(currentItems) || activeIsTrackpad || layerChanged) {
                             removeAllFloatingViews();
                         }
                     }

@@ -764,14 +764,21 @@ public class CustomKeyboardApp extends InputMethodService {
             return;
         }
         currentLayoutId = activeLayout.getId();
-        for (ButtonConfig button : activeLayout.getButtons()) {
+        activeLayerController.loadLayout(activeLayout);
+        LayerConfig activeLayer = activeLayerController.getActiveLayer();
+        List<ButtonConfig> sourceButtons = (activeLayer != null && !activeLayer.isTrackpad())
+                ? activeLayer.getButtons()
+                : activeLayout.getButtons();
+        for (ButtonConfig button : sourceButtons) {
+            if (button == null) {
+                continue;
+            }
             try {
                 dataList.add(Integer.parseInt(button.getId().trim()));
             } catch (NumberFormatException e) {
                 // Ignorar valores no numéricos si los hubiera
             }
         }
-        activeLayerController.loadLayout(activeLayout);
         if (previousLearningEnabled != userWordLearningEnabled) {
             syncLearningPreferenceChange();
         }

@@ -58,6 +58,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
@@ -226,7 +227,13 @@ public class MainActivity extends AppCompatActivity {
         selectedOrientation = activeLayout.getOrientation();
         selectedLayoutId = activeLayout.getId();
 
-        if (activeLayout.getButtons().isEmpty()) {
+        LayerConfig baseLayer = activeLayout.getBaseLayer();
+        if (baseLayer != null && !baseLayer.isTrackpad()) {
+            if (baseLayer.getButtons().isEmpty()) {
+                baseLayer.addButton(new ButtonConfig("1", DEFAULT_INITIAL_X, DEFAULT_INITIAL_Y_OFFSET));
+                configRepository.save(config);
+            }
+        } else if (activeLayout.getButtons().isEmpty()) {
             activeLayout.addButton(new ButtonConfig("1", DEFAULT_INITIAL_X, DEFAULT_INITIAL_Y_OFFSET));
             configRepository.save(config);
         }
@@ -245,14 +252,25 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    private List<ButtonConfig> resolveButtonsForLayer(KeyboardLayoutConfig activeLayout, LayerConfig layer) {
+        if (activeLayout == null) {
+            return Collections.emptyList();
+        }
+        if (layer != null && layer.isTrackpad()) {
+            return layer.getTrackpadButtons();
+        }
+        if (layer != null) {
+            return layer.getButtons();
+        }
+        return activeLayout.getButtons();
+    }
+
     private void populateDataListForLayer(KeyboardLayoutConfig activeLayout, LayerConfig currentLayer) {
         dataList.clear();
         if (activeLayout == null) {
             return;
         }
-        List<ButtonConfig> sourceButtons = (currentLayer != null && currentLayer.isTrackpad())
-                ? currentLayer.getTrackpadButtons()
-                : activeLayout.getButtons();
+        List<ButtonConfig> sourceButtons = resolveButtonsForLayer(activeLayout, currentLayer);
         for (ButtonConfig button : sourceButtons) {
             if (button == null || LayerConfig.TRACKPAD_SWITCH_BUTTON_ID.equals(button.getId())) {
                 continue;
@@ -272,7 +290,14 @@ public class MainActivity extends AppCompatActivity {
         if (activeLayout == null) {
             return ids;
         }
-        for (ButtonConfig button : activeLayout.getButtons()) {
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        List<ButtonConfig> sourceButtons = (currentLayer != null && !currentLayer.isTrackpad())
+                ? currentLayer.getButtons()
+                : activeLayout.getButtons();
+        for (ButtonConfig button : sourceButtons) {
+            if (button == null) {
+                continue;
+            }
             try {
                 ids.add(Integer.parseInt(button.getId().trim()));
             } catch (NumberFormatException e) {
@@ -387,6 +412,13 @@ public class MainActivity extends AppCompatActivity {
             }
             return;
         }
+        if (currentLayer != null) {
+            int defaultY = DEFAULT_INITIAL_Y_OFFSET + (currentLayer.getButtons().size() * OFFSET_INCREMENT);
+            if (currentLayer.addButton(new ButtonConfig(buttonId, DEFAULT_INITIAL_X, defaultY))) {
+                configRepository.save(config);
+            }
+            return;
+        }
         int defaultY = DEFAULT_INITIAL_Y_OFFSET + (activeLayout.getButtons().size() * OFFSET_INCREMENT);
         if (activeLayout.addButton(new ButtonConfig(buttonId, DEFAULT_INITIAL_X, defaultY))) {
             configRepository.save(config);
@@ -412,6 +444,15 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
             if (removed && LayerManager.updateTrackpadButtons(activeLayout, currentLayer.getId(), updated)) {
+                for (GestureType gesture : GestureType.values()) {
+                    currentLayer.setAction(buttonId, gesture, KeyAction.none());
+                }
+                configRepository.save(config);
+            }
+            return;
+        }
+        if (currentLayer != null) {
+            if (currentLayer.removeButton(buttonId)) {
                 for (GestureType gesture : GestureType.values()) {
                     currentLayer.setAction(buttonId, gesture, KeyAction.none());
                 }
@@ -528,7 +569,36 @@ public class MainActivity extends AppCompatActivity {
         if (activeLayer != null && activeLayer.isTrackpad()) {
             return activeLayer.findTrackpadButton(buttonId);
         }
+        if (activeLayer != null) {
+            return activeLayer.findButtonById(buttonId);
+        }
         return activeLayout.findButtonById(buttonId);
+    }
+
+    private boolean updateNormalLayerButtonStyleOverride(
+            LayerConfig activeLayer,
+            String buttonId,
+            ButtonStyle newStyle
+    ) {
+        if (activeLayer == null || activeLayer.isTrackpad() || buttonId == null) {
+            return false;
+        }
+        List<ButtonConfig> updated = new ArrayList<>();
+        boolean found = false;
+        for (ButtonConfig existing : activeLayer.getButtons()) {
+            if (existing == null) {
+                continue;
+            }
+            if (buttonId.equals(existing.getId())) {
+                existing.setStyleOverride(newStyle);
+                found = true;
+            }
+            updated.add(existing);
+        }
+        if (found) {
+            activeLayer.setButtons(updated);
+        }
+        return found;
     }
 
     private boolean updateTrackpadButtonStyleOverride(
@@ -597,6 +667,10 @@ public class MainActivity extends AppCompatActivity {
             if (!updateTrackpadButtonStyleOverride(activeLayout, activeLayer, buttonId, newStyle)) {
                 return;
             }
+        } else if (activeLayer != null) {
+            if (!updateNormalLayerButtonStyleOverride(activeLayer, buttonId, newStyle)) {
+                return;
+            }
         } else {
             ButtonConfig button = activeLayout.findButtonById(buttonId);
             if (button == null) {
@@ -619,6 +693,10 @@ public class MainActivity extends AppCompatActivity {
         LayerConfig activeLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
         if (activeLayer != null && activeLayer.isTrackpad()) {
             if (!updateTrackpadButtonStyleOverride(activeLayout, activeLayer, buttonId, null)) {
+                return;
+            }
+        } else if (activeLayer != null) {
+            if (!updateNormalLayerButtonStyleOverride(activeLayer, buttonId, null)) {
                 return;
             }
         } else {
@@ -767,7 +845,8 @@ public class MainActivity extends AppCompatActivity {
         if (layout == null) {
             return;
         }
-        int buttonCount = layout.getButtons().size();
+        LayerConfig currentLayer = LayerManager.resolveLayer(layout, selectedLayerId);
+        int buttonCount = resolveButtonsForLayer(layout, currentLayer).size();
         int layerCount = layout.getLayers().size();
         String buttonsLabel = buttonCount == 1
                 ? getString(R.string.layout_button_count_single)
@@ -1199,8 +1278,13 @@ public class MainActivity extends AppCompatActivity {
             return;
         }
         selectedLayerId = layerId;
+        KeyboardConfig config = configRepository.load();
+        KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+        LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+        populateDataListForLayer(activeLayout, currentLayer);
         adapter.setSelectedLayerId(selectedLayerId);
-        refreshLayersUi();
+        updateLayoutMeta(activeLayout);
+        refreshLayersUi(activeLayout, currentLayer);
         if (isFloatingButtonServiceActive) {
             sendLayoutUpdateBroadcast();
         }
@@ -1212,14 +1296,20 @@ public class MainActivity extends AppCompatActivity {
                     selectedOrientation,
                     selectedLayoutId,
                     cleanName,
-                    layerType
+                    layerType,
+                    selectedLayerId
             );
             if (created == null) {
                 return;
             }
             selectedLayerId = created.getId();
+            KeyboardConfig config = configRepository.load();
+            KeyboardLayoutConfig activeLayout = resolveSelectedLayout(config);
+            LayerConfig currentLayer = LayerManager.resolveLayer(activeLayout, selectedLayerId);
+            populateDataListForLayer(activeLayout, currentLayer);
             adapter.setSelectedLayerId(selectedLayerId);
-            refreshLayersUi();
+            updateLayoutMeta(activeLayout);
+            refreshLayersUi(activeLayout, currentLayer);
             if (isFloatingButtonServiceActive) {
                 sendLayoutUpdateBroadcast();
             }

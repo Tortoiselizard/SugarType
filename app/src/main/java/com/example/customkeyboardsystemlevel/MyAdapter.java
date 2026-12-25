@@ -410,9 +410,20 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
                     LayerManager.updateTrackpadButtons(activeLayout, targetLayer.getId(), updated);
                 }
             } else {
-                ButtonConfig buttonConfig = activeLayout.findButtonById(buttonId);
-                if (buttonConfig != null) {
-                    buttonConfig.setSuggestionAnchorEdge(suggestionAnchorEdge);
+                List<ButtonConfig> updated = new ArrayList<>();
+                boolean found = false;
+                for (ButtonConfig existing : targetLayer.getButtons()) {
+                    if (existing == null) {
+                        continue;
+                    }
+                    if (buttonId.equals(existing.getId())) {
+                        existing.setSuggestionAnchorEdge(suggestionAnchorEdge);
+                        found = true;
+                    }
+                    updated.add(existing);
+                }
+                if (found) {
+                    targetLayer.setButtons(updated);
                 }
             }
         }
@@ -429,6 +440,9 @@ public class MyAdapter extends RecyclerView.Adapter<MyAdapter.MyViewHolder> {
         }
         if (currentLayer != null && currentLayer.isTrackpad()) {
             return currentLayer.findTrackpadButton(buttonId);
+        }
+        if (currentLayer != null) {
+            return currentLayer.findButtonById(buttonId);
         }
         return activeLayout.findButtonById(buttonId);
     }

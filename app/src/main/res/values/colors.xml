@@ -1,2 +1,63 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources></resources>
+<resources>
+    <color name="style_sheet_bg">#FFFFFF</color>
+    <color name="style_surface_bg">#F7F7F9</color>
+    <color name="style_text_main">#1C1B1F</color>
+    <color name="style_text_muted">#6C6A74</color>
+    <color name="style_border_soft">#CCCCCC</color>
+    <color name="style_primary">#6750A4</color>
+    <color name="style_on_primary">#FFFFFF</color>
+    <color name="style_tonal_bg">#E8DEF8</color>
+    <color name="style_tonal_text">#1D192B</color>
+    <color name="style_sheet_handle">#C4C0CB</color>
+    <color name="style_checker_a">#E3E6EC</color>
+    <color name="style_checker_b">#F4F6FA</color>
+    <color name="style_danger_text">#B3261E</color>
+    <color name="style_badge_ring">#FFFFFF</color>
+
+    <color name="action_chip_none_bg">#EDF0F4</color>
+    <color name="action_chip_none_text">#5F6B7A</color>
+    <color name="action_chip_text_bg">#EDE7F6</color>
+    <color name="action_chip_text_text">#4527A0</color>
+    <color name="action_chip_key_bg">#E3F2FD</color>
+    <color name="action_chip_key_text">#1565C0</color>
+    <color name="action_chip_mod_bg">#E0F7FA</color>
+    <color name="action_chip_mod_text">#006064</color>
+    <color name="action_chip_layer_bg">#FFF3E0</color>
+    <color name="action_chip_layer_text">#B45309</color>
+    <color name="action_chip_layer_border">#F59E0B</color>
+    <color name="action_chip_hide_bg">#E8F5E9</color>
+    <color name="action_chip_hide_text">#1B5E20</color>
+    <color name="action_chip_hide_border">#43A047</color>
+    <color name="action_chip_repeat_bg">#FCE4EC</color>
+    <color name="action_chip_repeat_text">#AD1457</color>
+    <color name="action_chip_repeat_border">#EC407A</color>
+    <color name="action_chip_suggestion_bg">#E8EAF6</color>
+    <color name="action_chip_suggestion_text">#283593</color>
+    <color name="action_chip_suggestion_border">#5C6BC0</color>
+    <color name="action_chip_swipe_bg">#E0F2F1</color>
+    <color name="action_chip_swipe_text">#00695C</color>
+    <color name="action_chip_swipe_border">#26A69A</color>
+    <color name="action_chip_voice_bg">#FBE9E7</color>
+    <color name="action_chip_voice_text">#BF360C</color>
+    <color name="action_chip_voice_border">#FF7043</color>
+    <color name="action_chip_clipboard_bg">#EFEBE9</color>
+    <color name="action_chip_clipboard_text">#4E342E</color>
+    <color name="action_chip_clipboard_border">#8D6E63</color>
+
+    <color name="layer_danger_btn_bg">#B3261E</color>
+    <color name="layer_danger_btn_text">#FFFFFF</color>
+
+    <color name="layout_active_badge_bg">#E8F5E9</color>
+    <color name="layout_active_badge_text">#1B5E20</color>
+
+    <color name="layer_trackpad_bg">#E0F2F1</color>
+    <color name="layer_trackpad_text">#00695C</color>
+    <color name="layer_trackpad_border">#26A69A</color>
+    <color name="layer_normal_badge_bg">#EDF0F4</color>
+    <color name="layer_normal_badge_text">#5F6B7A</color>
+    <color name="layer_chip_tag_selected_bg">#38FFFFFF</color>
+    <color name="trackpad_warn_bg">#FFF3E0</color>
+    <color name="trackpad_warn_text">#B45309</color>
+    <color name="trackpad_warn_border">#F59E0B</color>
+</resources>
